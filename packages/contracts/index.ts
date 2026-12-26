@@ -53,6 +53,17 @@ export type CaseMessage = {
   audit: string | null;
   mine?: boolean;
 };
+export type ThreadQuota = {
+  cooldown_until: string | null;
+  unanswered_remaining: number;
+  hour_remaining: number;
+  day_remaining: number;
+  episode_remaining: number;
+  can_escalate: boolean;
+  escalate_reason: "overdue_or_24h_required" | "cooldown" | "ok";
+  escalate_available_at: string | null;
+  callback_updates_remaining: number;
+};
 export type CaseThreadState = {
   ref: string;
   restricted: boolean;
@@ -60,6 +71,7 @@ export type CaseThreadState = {
   callback_state: "none" | "requested" | "shared" | "expired" | "unavailable";
   callback_expires: string | null;
   messages: CaseMessage[];
+  quota?: ThreadQuota;
 };
 export type CallbackContact = {
   contact: string;
@@ -757,6 +769,12 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
       {},
     );
   }
+  function escalateCase(ref: string, note = "") {
+    return request<CaseMessage>(
+      "grievances/" + encodeURIComponent(ref) + "/escalate",
+      { note, operation: uuid() },
+    );
+  }
   return {
     auth,
     history,
@@ -796,6 +814,7 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     shareCallback,
     revokeCallback,
     viewCallback,
+    escalateCase,
     regions: snapshot.regions ?? [],
     region: snapshot.region ?? null,
     regionsAt: snapshot.regionsAt ?? 0,

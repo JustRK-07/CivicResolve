@@ -800,3 +800,23 @@ summary {
   margin: 8px 0;
   overflow-wrap: anywhere;
 }
+.quotaNote {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.escalateBox {
+  display: grid;
+  gap: 4px;
+  margin-top: 8px;
+  min-width: 0;
+}
+.escalateBox button {
+  justify-content: center;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.escalateBox small {
+  display: block;
+  overflow-wrap: anywhere;
+}

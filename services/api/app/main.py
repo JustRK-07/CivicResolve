@@ -1,21 +1,27 @@
+import logging
 import os
 from collections import defaultdict, deque
+from datetime import timedelta
 from time import monotonic
 
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy import select
 
 from .api import router
 from .chat import router as chat_router
-from .db import Current, database
+from .db import Audit, Current, database, now, sessions, utc
+from .domain import RateLimited
 from .metrics import latency, requests
 from .metrics import router as metrics_router
 from .regions import router as regions_router
 from .sync import router as sync_router
 from .thread import router as thread_router
 from .tools import router as tools_router
+
+log = logging.getLogger("civic.api")
 
 # API schema/docs stay enabled in development and disappear outside it.
 development = os.getenv("MODE", "development") == "development"
@@ -56,6 +62,45 @@ limits = defaultdict(deque)
 @app.exception_handler(RequestValidationError)
 async def invalid(request, exc):
     return JSONResponse({"detail": "invalid input"}, 422)
+
+
+@app.exception_handler(RateLimited)
+async def rate_limited(request, exc: RateLimited):
+    # Persist one concise blocked-attempt audit per rule window outside the
+    # rolled-back request transaction (no message text is ever recorded).
+    if exc.actor and exc.ref and exc.decision:
+        try:
+            async with sessions.begin() as db:
+                cutoff = now() - timedelta(seconds=exc.window)
+                rows = await db.scalars(
+                    select(Audit)
+                    .where(Audit.ref == exc.ref, Audit.actor == exc.actor)
+                    .order_by(Audit.created.desc())
+                    .limit(50)
+                )
+                duplicate = any(
+                    isinstance(a.decision, dict)
+                    and a.decision.get("reason") == "thread_rate_limited"
+                    and a.decision.get("code") == exc.code
+                    and utc(a.created) >= cutoff
+                    for a in rows
+                )
+                if not duplicate:
+                    db.add(
+                        Audit(
+                            actor=exc.actor,
+                            ref=exc.ref,
+                            trace=exc.trace or exc.ref,
+                            decision=exc.decision,
+                        )
+                    )
+        except Exception:
+            log.exception("rate limit audit failed ref=%s code=%s", exc.ref, exc.code)
+    return JSONResponse(
+        {"detail": exc.detail, "code": exc.code, "retry_after": exc.retry_after},
+        status_code=429,
+        headers={"Retry-After": str(exc.retry_after)},
+    )
 
 
 @app.middleware("http")

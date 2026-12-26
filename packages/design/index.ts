@@ -253,6 +253,15 @@ const threadEn = {
   consentedAt: "Consented",
   expires: "Expires",
   verifiedConsent: "Verified consent",
+  repliesLeft: "replies left until officer responds",
+  thisHour: "this hour",
+  wait: "Wait",
+  waitingForReply: "Waiting for officer reply",
+  limitReached: "Message limit reached. Wait before sending another message.",
+  escalate: "Escalate to department head",
+  escalateHint: "Available after SLA breach or 24h without response",
+  escalateCooldown: "Escalation cooldown active",
+  escalated: "Escalated to department head",
 };
 export type ThreadLabels = Record<keyof typeof threadEn, string>;
 export const threadLabels: Record<Locale, ThreadLabels> = {
@@ -289,6 +298,15 @@ export const threadLabels: Record<Locale, ThreadLabels> = {
     consentedAt: "संमती दिली",
     expires: "समाप्ती",
     verifiedConsent: "सत्यापित संमती",
+    repliesLeft: "अधिकाऱ्याच्या उत्तरापर्यंत शिल्लक उत्तरे",
+    thisHour: "या तासात",
+    wait: "थांबा",
+    waitingForReply: "अधिकाऱ्याच्या उत्तराची प्रतीक्षा",
+    limitReached: "संदेश मर्यादा पूर्ण झाली. पुढील संदेशापूर्वी थांबा.",
+    escalate: "विभागप्रमुखांकडे वाढ करा",
+    escalateHint: "SLA मुदत संपल्यानंतर किंवा २४ तास उत्तर न आल्यास उपलब्ध",
+    escalateCooldown: "वाढीचा कूलडाउन सुरू आहे",
+    escalated: "विभागप्रमुखांकडे वाढ केली",
   },
   hi: {
     caseThread: "केस बातचीत",
@@ -321,6 +339,15 @@ export const threadLabels: Record<Locale, ThreadLabels> = {
     consentedAt: "सहमति दी",
     expires: "समाप्ति",
     verifiedConsent: "सत्यापित सहमति",
+    repliesLeft: "अधिकारी के उत्तर तक शेष संदेश",
+    thisHour: "इस घंटे",
+    wait: "रुका",
+    waitingForReply: "अधिकारी के उत्तर की प्रतीक्षा",
+    limitReached: "संदेश सीमा पूर्ण हो गई। अगला संदेश भेजने से पहले रुकें।",
+    escalate: "विभाग प्रमुख को एस्केलेट करें",
+    escalateHint: "SLA उल्लंघन या 24 घंटे बिना उत्तर के बाद उपलब्ध",
+    escalateCooldown: "एस्केलेशन कूलडाउन सक्रिय है",
+    escalated: "विभाग प्रमुख को एस्केलेट किया",
   },
 };
 export function statusLabel(state: string, lang: Locale) {

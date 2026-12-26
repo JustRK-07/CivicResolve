@@ -2,11 +2,29 @@ from uuid import uuid4
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import delete, select
 
-from services.api.app.db import Base, engine
+from services.api.app.db import (
+    Audit,
+    Base,
+    CaseCallback,
+    CaseMessage,
+    engine,
+    sessions,
+)
 from services.api.app.importer import activate
 from services.api.app.main import app, limits
 from services.api.app.privacy import mask
+
+
+async def reset_thread_state():
+    # DB-backed thread quotas span cases, so every test must start clean.
+    async with sessions.begin() as db:
+        for row in list(await db.scalars(select(Audit))):
+            if (row.decision or {}).get("reason") == "thread_rate_limited":
+                await db.delete(row)
+        await db.execute(delete(CaseMessage))
+        await db.execute(delete(CaseCallback))
 
 
 @pytest.fixture
@@ -15,11 +33,13 @@ async def client():
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     await activate(seed=True)
+    await reset_thread_state()
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test/api/v1/"
     ) as cl:
         await login(cl)
         yield cl
+        await reset_thread_state()
     await engine.dispose()
 
 

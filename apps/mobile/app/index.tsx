@@ -394,6 +394,7 @@ function CaseThread({
   const [contact, setContact] = useState("");
   const [consent, setConsent] = useState(false);
   const [revealed, setRevealed] = useState<CallbackContact | null>(null);
+  const [nowMs, setNowMs] = useState(Date.now());
   const caseEvents = c.events.filter((e) => e.kind.startsWith("case.")).length;
   const protectedCase = !!r.hidden || !!r.restricted;
   const apply = (next: CaseThreadState) => {
@@ -425,6 +426,35 @@ function CaseThread({
       alive = false;
     };
   }, [open, r.ref, caseEvents, c.stamp]);
+  useEffect(() => {
+    if (!open) return;
+    setNowMs(Date.now());
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [open]);
+  const quota = thread?.quota;
+  const cooldownSec = quota?.cooldown_until
+    ? Math.max(
+        0,
+        Math.ceil((new Date(quota.cooldown_until).getTime() - nowMs) / 1000),
+      )
+    : 0;
+  const unansweredBlocked = !!quota && quota.unanswered_remaining <= 0;
+  const capBlocked =
+    !!quota &&
+    (quota.hour_remaining <= 0 ||
+      quota.day_remaining <= 0 ||
+      quota.episode_remaining <= 0);
+  const sendBlocked =
+    !!quota && (cooldownSec > 0 || unansweredBlocked || capBlocked);
+  const blockText =
+    cooldownSec > 0
+      ? `${tl.wait} ${cooldownSec}s…`
+      : unansweredBlocked
+        ? tl.waitingForReply
+        : capBlocked
+          ? tl.limitReached
+          : "";
   const showAnonymous = protectedCase || (!!thread && !thread.callback_allowed);
   return (
     <View style={threadStyles.wrap}>
@@ -500,11 +530,22 @@ function CaseThread({
                 onChangeText={setReply}
               />
               <Text style={threadStyles.note}>{tl.maskingNote}</Text>
+              {role === "citizen" && quota && (
+                <Text style={threadStyles.note}>
+                  {quota.unanswered_remaining} {tl.repliesLeft} ·{" "}
+                  {quota.hour_remaining}/5 {tl.thisHour}
+                </Text>
+              )}
+              {sendBlocked && blockText && (
+                <Text style={threadStyles.note}>{blockText}</Text>
+              )}
               {!c.online && <Text style={threadStyles.note}>{tl.offline}</Text>}
               <Button
                 primary
                 title={tl.sendMessage}
-                disabled={!c.online || c.busy || reply.trim().length < 2}
+                disabled={
+                  !c.online || c.busy || reply.trim().length < 2 || sendBlocked
+                }
                 press={() =>
                   void c.run(async () => {
                     await c.sendThreadMessage(r.ref, reply.trim());
@@ -513,6 +554,27 @@ function CaseThread({
                   })
                 }
               />
+              {role === "citizen" && quota && (
+                <View style={threadStyles.box}>
+                  <Button
+                    title={tl.escalate}
+                    disabled={!quota.can_escalate || c.busy}
+                    press={() =>
+                      void c.run(async () => {
+                        await c.escalateCase(r.ref);
+                        await refresh();
+                      })
+                    }
+                  />
+                  {!quota.can_escalate && (
+                    <Text style={threadStyles.note}>
+                      {quota.escalate_reason === "cooldown"
+                        ? tl.escalateCooldown
+                        : tl.escalateHint}
+                    </Text>
+                  )}
+                </View>
+              )}
               {role === "citizen" &&
                 thread.callback_allowed &&
                 thread.callback_state === "requested" && (
@@ -584,7 +646,6 @@ function CaseThread({
                     </Text>
                     <Button
                       title={tl.revokeContact}
-                      disabled={!c.online || c.busy}
                       press={() =>
                         void c.run(async () => {
                           await c.revokeCallback(r.ref);
@@ -1235,6 +1296,12 @@ export default function Home() {
                 ) : e.kind === "case.callback_revoked" ? (
                   <View style={s.card}>
                     <Text style={threadStyles.note}>{tl.contactRevoked}</Text>
+                  </View>
+                ) : e.kind === "case.escalated" ? (
+                  <View style={s.card}>
+                    <Text style={threadStyles.note}>
+                      {tl.escalated}: {e.payload.text}
+                    </Text>
                   </View>
                 ) : (
                   <Animated.View

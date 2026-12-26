@@ -47,6 +47,32 @@ class Confirm(Input):
     confirm: Literal[True]
 
 
+class RateLimited(Exception):
+    """Structured 429 raised by database-enforced flood controls."""
+
+    detail = "Message limit reached. Wait before sending another message."
+
+    def __init__(
+        self,
+        code: str,
+        retry_after: int,
+        *,
+        actor=None,
+        ref=None,
+        trace=None,
+        decision=None,
+        window: int = 60,
+    ):
+        super().__init__(code)
+        self.code = code
+        self.retry_after = max(1, int(retry_after))
+        self.actor = actor
+        self.ref = ref
+        self.trace = trace
+        self.decision = decision
+        self.window = max(1, int(window))
+
+
 def require(ok, code=403, reason="not allowed"):
     if not ok:
         raise HTTPException(code, reason)

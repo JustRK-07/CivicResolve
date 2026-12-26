@@ -201,6 +201,7 @@ class CaseMessage(Record, Base):
     kind: M[str] = col(default="message")
     body: M[str]
     audit_id: M[str | None]
+    episode: M[int] = col(default=1, server_default="1")
 
 
 class CaseCallback(Record, Base):

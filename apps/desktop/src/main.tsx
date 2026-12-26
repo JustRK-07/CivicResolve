@@ -278,6 +278,7 @@ function CaseThread({
   const [contact, setContact] = useState("");
   const [consent, setConsent] = useState(false);
   const [revealed, setRevealed] = useState<CallbackContact | null>(null);
+  const [nowMs, setNowMs] = useState(Date.now());
   const caseEvents = c.events.filter((e) => e.kind.startsWith("case.")).length;
   const protectedCase = !!r.hidden || !!r.restricted;
   const apply = (next: CaseThreadState) => {
@@ -309,6 +310,35 @@ function CaseThread({
       alive = false;
     };
   }, [open, r.ref, caseEvents, c.stamp]);
+  useEffect(() => {
+    if (!open) return;
+    setNowMs(Date.now());
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [open]);
+  const quota = thread?.quota;
+  const cooldownSec = quota?.cooldown_until
+    ? Math.max(
+        0,
+        Math.ceil((new Date(quota.cooldown_until).getTime() - nowMs) / 1000),
+      )
+    : 0;
+  const unansweredBlocked = !!quota && quota.unanswered_remaining <= 0;
+  const capBlocked =
+    !!quota &&
+    (quota.hour_remaining <= 0 ||
+      quota.day_remaining <= 0 ||
+      quota.episode_remaining <= 0);
+  const sendBlocked =
+    !!quota && (cooldownSec > 0 || unansweredBlocked || capBlocked);
+  const blockText =
+    cooldownSec > 0
+      ? `${tl.wait} ${cooldownSec}s…`
+      : unansweredBlocked
+        ? tl.waitingForReply
+        : capBlocked
+          ? tl.limitReached
+          : "";
   const showAnonymous = protectedCase || (!!thread && !thread.callback_allowed);
   return (
     <div className="caseThreadWrap">
@@ -368,10 +398,23 @@ function CaseThread({
                 />
               </label>
               <small>{tl.maskingNote}</small>
+              {role === "citizen" && quota && (
+                <small className="quotaNote" aria-live="polite">
+                  {quota.unanswered_remaining} {tl.repliesLeft} ·{" "}
+                  {quota.hour_remaining}/5 {tl.thisHour}
+                </small>
+              )}
+              {sendBlocked && blockText && (
+                <small className="quotaNote" aria-live="polite">
+                  {blockText}
+                </small>
+              )}
               {!c.online && <small className="muted">{tl.offline}</small>}
               <button
                 className="primary"
-                disabled={!c.online || c.busy || reply.trim().length < 2}
+                disabled={
+                  !c.online || c.busy || reply.trim().length < 2 || sendBlocked
+                }
                 onClick={() => {
                   void c.run(async () => {
                     await c.sendThreadMessage(r.ref, reply.trim());
@@ -383,6 +426,35 @@ function CaseThread({
                 {tl.sendMessage}
               </button>
             </div>
+            {role === "citizen" && quota && (
+              <div className="escalateBox">
+                <button
+                  disabled={!quota.can_escalate || c.busy}
+                  title={
+                    quota.can_escalate
+                      ? tl.escalate
+                      : quota.escalate_reason === "cooldown"
+                        ? tl.escalateCooldown
+                        : tl.escalateHint
+                  }
+                  onClick={() => {
+                    void c.run(async () => {
+                      await c.escalateCase(r.ref);
+                      await refresh();
+                    });
+                  }}
+                >
+                  {tl.escalate}
+                </button>
+                {!quota.can_escalate && (
+                  <small className="muted">
+                    {quota.escalate_reason === "cooldown"
+                      ? tl.escalateCooldown
+                      : tl.escalateHint}
+                  </small>
+                )}
+              </div>
+            )}
             {role === "citizen" &&
               thread.callback_allowed &&
               thread.callback_state === "requested" && (
@@ -440,7 +512,6 @@ function CaseThread({
                       : ""}
                   </small>
                   <button
-                    disabled={!c.online || c.busy}
                     onClick={() => {
                       void c.run(async () => {
                         await c.revokeCallback(r.ref);
@@ -1976,6 +2047,10 @@ function App() {
                             ) : e.kind === "case.callback_revoked" ? (
                               <small className="threadEvent" key={e.seq}>
                                 <ShieldCheck /> {tl.contactRevoked}
+                              </small>
+                            ) : e.kind === "case.escalated" ? (
+                              <small className="threadEvent" key={e.seq}>
+                                <ShieldCheck /> {tl.escalated}: {e.payload.text}
                               </small>
                             ) : e.kind === "evidence" ? (
                               <small key={e.seq}>

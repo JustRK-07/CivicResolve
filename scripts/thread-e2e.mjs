@@ -4,6 +4,7 @@
 // citizen/officer/reviewer flows exclusively through the desktop UI.
 import { _electron as electron } from "playwright";
 import { randomUUID } from "node:crypto";
+import { execSync } from "node:child_process";
 import { resolve } from "node:path";
 import assert from "node:assert/strict";
 process.loadEnvFile();
@@ -57,6 +58,7 @@ async function createCase(account, { description, category, zone }) {
 const stamp = Date.now().toString(36);
 const normalDesc = `Water supply outage thread e2e ${stamp}`;
 const restrictedDesc = `Confidential women safety thread e2e ${stamp}`;
+const escalationDesc = `Escalation eligibility e2e ${stamp}`;
 const main = await createCase("citizen", {
   description: normalDesc,
   category: "C004",
@@ -67,6 +69,16 @@ const restricted = await createCase("citizen", {
   category: "C017",
   zone: "Nanded",
 });
+const escalationCase = await createCase("citizen", {
+  description: escalationDesc,
+  category: "C004",
+  zone: "Nanded",
+});
+// Simulate SLA breach so the citizen escalation gate becomes eligible in the UI.
+execSync(
+  `docker compose exec -T db psql -U civic -d civic -c "update grievances set deadline = now() - interval '1 hour' where id = '${escalationCase.ref}'"`,
+  { cwd: process.cwd(), stdio: "pipe" },
+);
 
 // Officer queue must include the normal case but hide the restricted one;
 // the scoped D017 reviewer queue exposes the restricted case as hidden.
@@ -176,6 +188,40 @@ try {
   assert.ok(!citizenMsgs.includes("a@example.org"));
   assert.match(citizenMsgs, /Simulated notification \(mock_notify\)/);
   assert.match(citizenMsgs, /Audit recorded/);
+
+  // Quota indicator, live cooldown countdown, disabled send/escalate hints.
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll(".quotaNote")].some((x) =>
+      (x.textContent || "").includes("2 replies left until officer responds"),
+    ),
+  );
+  await citizenView.details
+    .locator(".threadComposer textarea")
+    .fill("Second message during the cooldown window");
+  await page.waitForFunction(() => {
+    const notes = [...document.querySelectorAll(".quotaNote")]
+      .map((x) => x.textContent || "")
+      .join(" ");
+    const btn = [...document.querySelectorAll(".threadComposer button")].find(
+      (x) => /Send message/.test(x.textContent || ""),
+    );
+    return /Wait \d+s…/.test(notes) && !!btn && btn.disabled;
+  });
+  const quotaText = (
+    await citizenView.details.locator(".quotaNote").allTextContents()
+  ).join(" ");
+  assert.match(quotaText, /2 replies left until officer responds/);
+  assert.match(quotaText, /4\/5 this hour/);
+  assert.match(quotaText, /Wait \d+s…/);
+  const escalateBefore = await citizenView.details.locator(".escalateBox").textContent();
+  assert.match(escalateBefore, /Available after SLA breach or 24h without response/);
+  assert.equal(
+    await citizenView.details
+      .getByRole("button", { name: "Escalate to department head" })
+      .isDisabled(),
+    true,
+  );
+  await citizenView.details.locator(".threadComposer textarea").fill("");
 
   // 2. Officer replies with masked PII and requests a consented callback.
   await signOut("citizen");
@@ -351,6 +397,56 @@ try {
   await viewport(1240, 800);
   await page.screenshot({ path: ".cache/thread-restricted-reviewer-1240.png" });
   await clearViewport();
+
+  // 7. Overdue case enables the supervisor escalation gate; Marathi labels and
+  // 510px narrow layout remain overflow-free.
+  await signOut("safety");
+  await login("citizen");
+  const escalateView = await openCitizenCase(escalationDesc, escalationCase.ref);
+  await page.waitForFunction(() => {
+    const btn = [...document.querySelectorAll(".escalateBox button")].find((x) =>
+      (x.textContent || "").includes("Escalate to department head"),
+    );
+    return !!btn && !btn.disabled;
+  });
+  const escalateBtn = escalateView.details.getByRole("button", {
+    name: "Escalate to department head",
+  });
+  assert.equal(await escalateBtn.isEnabled(), true);
+  await escalateBtn.click();
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll(".threadMsg")].some((x) =>
+      (x.textContent || "").includes(
+        "Citizen requested escalation for this case.",
+      ),
+    ),
+  );
+  await page.waitForFunction(() => {
+    const btn = [...document.querySelectorAll(".escalateBox button")].find((x) =>
+      (x.textContent || "").includes("Escalate to department head"),
+    );
+    return !!btn && btn.disabled;
+  });
+  assert.match(
+    await escalateView.details.locator(".escalateBox").textContent(),
+    /Escalation cooldown active/,
+  );
+  await page.locator('select[aria-label="Language"]').selectOption("mr");
+  await pause(500);
+  assert.match(
+    await escalateView.details.locator("summary").textContent(),
+    /अधिकाऱ्याला संदेश/,
+  );
+  const marathiThread = await escalateView.details.textContent();
+  assert.match(marathiThread, /विभागप्रमुखांकडे वाढ करा/);
+  assert.match(marathiThread, /वाढीचा कूलडाउन सुरू आहे/);
+  assert.match(marathiThread, /अधिकाऱ्याच्या उत्तरापर्यंत शिल्लक उत्तरे/);
+  assert.match(marathiThread, /या तासात/);
+  await viewport(510, 800);
+  await page.screenshot({ path: ".cache/thread-mr-510.png" });
+  await clearViewport();
+  await page.locator('select[aria-label="Language"]').selectOption("en");
+  await pause(300);
 
   console.log("THREAD E2E PASSED");
 } finally {

@@ -7,7 +7,8 @@ from pathlib import Path
 from uuid import uuid4
 
 import jwt
-from sqlalchemy import select
+import pytest
+from sqlalchemy import delete, select
 from test_api import client as client  # noqa: F401
 from test_api import create, login  # noqa: F401
 
@@ -23,17 +24,73 @@ from services.api.app.db import (
     User,
     now,
     sessions,
+    uid,
     utc,
 )
 from services.api.app.importer import activate
+from services.api.app.main import limits as http_limits
 from services.api.app.privacy import unseal
 
 DATASETS = Path("Datasets")
 
 
+@pytest.fixture(autouse=True)
+async def isolated_thread_state(client):  # noqa: F811
+    yield
+    # Keep DB-backed rate-limit windows isolated between tests (and from any
+    # later test modules sharing this SQLite database).
+    async with sessions.begin() as db:
+        rows = list(await db.scalars(select(Audit)))
+        for row in rows:
+            if (row.decision or {}).get("reason") == "thread_rate_limited":
+                await db.delete(row)
+        await db.execute(delete(CaseMessage))
+        await db.execute(delete(CaseCallback))
+
+
 async def case_row(ref):
     async with sessions() as db:
         return await db.get(Case, ref)
+
+
+async def insert_case_messages(ref, specs):
+    """Insert synthetic historical CaseMessage rows for DB window tests."""
+    async with sessions.begin() as db:
+        for sender, kind, when, episode, body in specs:
+            db.add(
+                CaseMessage(
+                    id=uid(),
+                    ref=ref,
+                    actor=sender,
+                    sender=sender,
+                    kind=kind,
+                    body=body,
+                    audit_id=None,
+                    created=when,
+                    episode=episode,
+                )
+            )
+
+
+async def limited_audits(ref):
+    async with sessions() as db:
+        rows = list(await db.scalars(select(Audit).where(Audit.ref == ref)))
+    return [
+        x for x in rows if (x.decision or {}).get("reason") == "thread_rate_limited"
+    ]
+
+
+def assert_rate_limited(response, code):
+    assert response.status_code == 429, response.text
+    data = response.json()
+    assert data == {
+        "detail": "Message limit reached. Wait before sending another message.",
+        "code": code,
+        "retry_after": data["retry_after"],
+    }
+    assert isinstance(data["retry_after"], int) and data["retry_after"] >= 1
+    assert int(response.headers["retry-after"]) == data["retry_after"]
+    return data
 
 
 async def assert_no_plaintext(ref, secrets):
@@ -61,7 +118,8 @@ async def assert_no_plaintext(ref, secrets):
         assert secret not in blob, secret
 
 
-async def test_masked_roundtrip_and_mock_notify(client):
+async def test_masked_roundtrip_and_mock_notify(client, monkeypatch):
+    monkeypatch.setenv("THREAD_MSG_COOLDOWN_SEC", "0")
     await login(client, "citizen")
     a = await create(
         client, "water", "Central", f"water outage thread roundtrip {uuid4().hex[:8]}"
@@ -119,7 +177,25 @@ async def test_masked_roundtrip_and_mock_notify(client):
         "callback_state",
         "callback_expires",
         "messages",
+        "quota",
     }
+    assert set(citizen_thread["quota"]) == {
+        "cooldown_until",
+        "unanswered_remaining",
+        "hour_remaining",
+        "day_remaining",
+        "episode_remaining",
+        "can_escalate",
+        "escalate_reason",
+        "escalate_available_at",
+        "callback_updates_remaining",
+    }
+    assert citizen_thread["quota"]["unanswered_remaining"] == 1
+    assert citizen_thread["quota"]["hour_remaining"] == 3
+    assert citizen_thread["quota"]["day_remaining"] == 13
+    assert citizen_thread["quota"]["episode_remaining"] == 18
+    assert citizen_thread["quota"]["can_escalate"] is False
+    assert citizen_thread["quota"]["escalate_reason"] == "overdue_or_24h_required"
     assert not {"owner", "actor", "contact", "encrypted"} & set(citizen_thread)
     assert set(citizen_thread["messages"][0]) == {
         "id",
@@ -806,6 +882,7 @@ async def test_concurrent_duplicate_operation_returns_409(client, monkeypatch):
     ref = a["ref"]
     op = str(uuid4())
     payload = dict(text="Concurrent thread message", operation=op)
+    monkeypatch.setenv("THREAD_MSG_COOLDOWN_SEC", "0")
     first = (await client.post(f"grievances/{ref}/messages", json=payload)).json()
 
     async def no_previous(*args, **kwargs):
@@ -827,3 +904,472 @@ async def test_concurrent_duplicate_operation_returns_409(client, monkeypatch):
     assert len(actions) == 1
     replay = await client.post(f"grievances/{ref}/messages", json=payload)
     assert replay.status_code == 200 and replay.json()["id"] == first["id"]
+
+
+async def test_message_cooldown_quota_and_closed_case(client):
+    await login(client, "citizen")
+    a = await create(client, "water", "Central", f"cooldown quota {uuid4().hex[:8]}")
+    ref = a["ref"]
+    op = str(uuid4())
+    first = await client.post(
+        f"grievances/{ref}/messages",
+        json=dict(text="First message before cooldown", operation=op),
+    )
+    assert first.status_code == 200
+    replay = await client.post(
+        f"grievances/{ref}/messages",
+        json=dict(text="First message before cooldown", operation=op),
+    )
+    assert replay.status_code == 200 and replay.json() == first.json()
+    blocked = await client.post(
+        f"grievances/{ref}/messages",
+        json=dict(text="Second message too soon", operation=str(uuid4())),
+    )
+    data = assert_rate_limited(blocked, "cooldown")
+    assert 1 <= data["retry_after"] <= 30
+    thread = (await client.get(f"grievances/{ref}/messages")).json()
+    quota = thread["quota"]
+    assert quota["cooldown_until"] is not None
+    assert quota["unanswered_remaining"] == 2
+    assert quota["hour_remaining"] == 4
+    assert quota["day_remaining"] == 14
+    assert quota["episode_remaining"] == 19
+    assert quota["can_escalate"] is False
+    assert quota["escalate_reason"] == "overdue_or_24h_required"
+    assert quota["escalate_available_at"] is not None
+    assert quota["callback_updates_remaining"] == 2
+    async with sessions() as db:
+        rows = list(await db.scalars(select(CaseMessage).where(CaseMessage.ref == ref)))
+    assert len(rows) == 1
+    b = await create(client, "water", "Central", f"closed thread {uuid4().hex[:8]}")
+    async with sessions.begin() as db:
+        case = await db.get(Case, b["ref"])
+        case.state = "CLOSED"
+    closed = await client.post(
+        f"grievances/{b['ref']}/messages",
+        json=dict(text="Message after closure", operation=str(uuid4())),
+    )
+    assert closed.status_code == 409
+    assert "closed" in closed.json()["detail"].lower()
+    assert "dispute" in closed.json()["detail"].lower()
+    escalation = await client.post(
+        f"grievances/{b['ref']}/escalate",
+        json=dict(operation=str(uuid4())),
+    )
+    assert escalation.status_code == 409
+
+
+async def test_unanswered_cap_with_backdated_timestamps(client):
+    await login(client, "citizen")
+    a = await create(client, "water", "Central", f"unanswered cap {uuid4().hex[:8]}")
+    ref = a["ref"]
+    ids = []
+    for i in range(3):
+        r = await client.post(
+            f"grievances/{ref}/messages",
+            json=dict(text=f"Unanswered citizen message {i}", operation=str(uuid4())),
+        )
+        assert r.status_code == 200
+        ids.append(r.json()["id"])
+        async with sessions.begin() as db:
+            row = await db.get(CaseMessage, ids[-1])
+            row.created = now() - timedelta(minutes=5) + timedelta(seconds=i)
+    blocked = await client.post(
+        f"grievances/{ref}/messages",
+        json=dict(text="Fourth consecutive citizen message", operation=str(uuid4())),
+    )
+    assert_rate_limited(blocked, "unanswered")
+    quota = (await client.get(f"grievances/{ref}/messages")).json()["quota"]
+    assert quota["unanswered_remaining"] == 0
+    assert quota["cooldown_until"] is None
+    await login(client, "officer")
+    reply = await client.post(
+        f"officer/{ref}/messages",
+        json=dict(
+            text="Officer reply resets the unanswered window",
+            operation=str(uuid4()),
+        ),
+    )
+    assert reply.status_code == 200
+    await login(client, "citizen")
+    allowed = await client.post(
+        f"grievances/{ref}/messages",
+        json=dict(text="Citizen can message after staff reply", operation=str(uuid4())),
+    )
+    assert allowed.status_code == 200
+    quota = (await client.get(f"grievances/{ref}/messages")).json()["quota"]
+    assert quota["unanswered_remaining"] == 2
+
+
+async def test_hourly_cap_enforced_from_db(client, monkeypatch):
+    monkeypatch.setenv("THREAD_MSG_COOLDOWN_SEC", "0")
+    await login(client, "citizen")
+    a = await create(client, "water", "Central", f"hourly cap {uuid4().hex[:8]}")
+    ref = a["ref"]
+    base = now() - timedelta(minutes=20)
+    specs = []
+    for i in range(5):
+        specs.append(
+            ("citizen", "message", base + timedelta(minutes=i), 1, f"citizen {i}")
+        )
+        specs.append(
+            (
+                "officer",
+                "message",
+                base + timedelta(minutes=i, seconds=30),
+                1,
+                f"officer {i}",
+            )
+        )
+    await insert_case_messages(ref, specs)
+    quota = (await client.get(f"grievances/{ref}/messages")).json()["quota"]
+    assert quota["hour_remaining"] == 0
+    assert quota["unanswered_remaining"] == 3
+    http_limits.clear()
+    blocked = await client.post(
+        f"grievances/{ref}/messages",
+        json=dict(text="Sixth message in one hour", operation=str(uuid4())),
+    )
+    data = assert_rate_limited(blocked, "hourly")
+    assert 1 <= data["retry_after"] <= 3600
+    async with sessions() as db:
+        rows = list(await db.scalars(select(CaseMessage).where(CaseMessage.ref == ref)))
+    assert len([m for m in rows if m.sender == "citizen"]) == 5
+
+
+async def test_episode_cap_enforced_from_db(client):
+    await login(client, "citizen")
+    a = await create(client, "water", "Central", f"episode cap {uuid4().hex[:8]}")
+    ref = a["ref"]
+    base = now() - timedelta(days=3)
+    specs = []
+    for i in range(20):
+        specs.append(
+            (
+                "citizen",
+                "message",
+                base + timedelta(minutes=i * 5),
+                1,
+                f"old citizen {i}",
+            )
+        )
+        specs.append(
+            (
+                "officer",
+                "message",
+                base + timedelta(minutes=i * 5, seconds=60),
+                1,
+                f"old officer {i}",
+            )
+        )
+    await insert_case_messages(ref, specs)
+    quota = (await client.get(f"grievances/{ref}/messages")).json()["quota"]
+    assert quota["episode_remaining"] == 0
+    assert quota["hour_remaining"] == 5
+    assert quota["day_remaining"] == 15
+    http_limits.clear()
+    blocked = await client.post(
+        f"grievances/{ref}/messages",
+        json=dict(text="Twenty-first message in episode", operation=str(uuid4())),
+    )
+    data = assert_rate_limited(blocked, "episode")
+    assert data["retry_after"] >= 1
+    async with sessions() as db:
+        rows = list(await db.scalars(select(CaseMessage).where(CaseMessage.ref == ref)))
+    assert len([m for m in rows if m.sender == "citizen"]) == 20
+
+
+async def test_daily_cross_case_cap_enforced_from_db(client, monkeypatch):
+    monkeypatch.setenv("THREAD_MSG_COOLDOWN_SEC", "0")
+    await login(client, "citizen")
+    refs = []
+    for i in range(3):
+        a = await create(
+            client, "water", "Central", f"daily source {i} {uuid4().hex[:8]}"
+        )
+        refs.append(a["ref"])
+    base = now() - timedelta(hours=2)
+    for idx, ref in enumerate(refs):
+        specs = []
+        for i in range(5):
+            when = base + timedelta(minutes=idx * 10 + i)
+            specs.append(("citizen", "message", when, 1, f"daily citizen {idx}-{i}"))
+            specs.append(
+                (
+                    "officer",
+                    "message",
+                    when + timedelta(seconds=30),
+                    1,
+                    f"daily officer {idx}-{i}",
+                )
+            )
+        await insert_case_messages(ref, specs)
+    target = await create(client, "water", "Central", f"daily target {uuid4().hex[:8]}")
+    quota = (await client.get(f"grievances/{target['ref']}/messages")).json()["quota"]
+    assert quota["day_remaining"] == 0
+    http_limits.clear()
+    blocked = await client.post(
+        f"grievances/{target['ref']}/messages",
+        json=dict(text="Sixteenth message today", operation=str(uuid4())),
+    )
+    data = assert_rate_limited(blocked, "daily")
+    assert 1 <= data["retry_after"] <= 86400
+
+
+async def test_callback_limits_and_revoke_never_limited(client):
+    await login(client, "citizen")
+    a = await create(client, "water", "Central", f"callback limits {uuid4().hex[:8]}")
+    ref = a["ref"]
+    await login(client, "officer")
+    op1 = str(uuid4())
+    r1 = await client.post(
+        f"officer/{ref}/callback-request",
+        json=dict(note="First callback request", operation=op1),
+    )
+    assert r1.status_code == 200
+    replay = await client.post(
+        f"officer/{ref}/callback-request",
+        json=dict(note="First callback request", operation=op1),
+    )
+    assert replay.status_code == 200 and replay.json()["id"] == r1.json()["id"]
+    dup = await client.post(
+        f"officer/{ref}/callback-request",
+        json=dict(note="Duplicate callback request", operation=str(uuid4())),
+    )
+    assert_rate_limited(dup, "callback_limit")
+    await login(client, "citizen")
+    c1 = await client.post(
+        f"grievances/{ref}/callback-consent",
+        json=dict(contact="+91 98765 43210", consent=True, operation=str(uuid4())),
+    )
+    assert c1.status_code == 200
+    # A consented request is answered, so a fresh request is allowed.
+    await login(client, "officer")
+    r2 = await client.post(
+        f"officer/{ref}/callback-request",
+        json=dict(note="Second request after consent", operation=str(uuid4())),
+    )
+    assert r2.status_code == 200
+    await login(client, "citizen")
+    c2 = await client.post(
+        f"grievances/{ref}/callback-consent",
+        json=dict(contact="+91 98765 43211", consent=True, operation=str(uuid4())),
+    )
+    assert c2.status_code == 200
+    c3 = await client.post(
+        f"grievances/{ref}/callback-consent",
+        json=dict(contact="+91 98765 43212", consent=True, operation=str(uuid4())),
+    )
+    assert_rate_limited(c3, "callback_limit")
+    quota = (await client.get(f"grievances/{ref}/messages")).json()["quota"]
+    assert quota["callback_updates_remaining"] == 0
+    # Privacy action: revoke is never rate-limited, even after the consent cap.
+    rev = await client.post(
+        f"grievances/{ref}/callback-revoke",
+        json=dict(operation=str(uuid4())),
+    )
+    assert rev.status_code == 200 and rev.json()["shared"] is False
+    rev2 = await client.post(
+        f"grievances/{ref}/callback-revoke",
+        json=dict(operation=str(uuid4())),
+    )
+    assert rev2.status_code == 200
+    audits = await limited_audits(ref)
+    assert {a.decision["code"] for a in audits} == {"callback_limit"}
+
+
+async def test_audit_anti_flood_guard(client):
+    await login(client, "citizen")
+    a = await create(client, "water", "Central", f"audit anti flood {uuid4().hex[:8]}")
+    ref = a["ref"]
+    first = await client.post(
+        f"grievances/{ref}/messages",
+        json=dict(text="Initial accepted message", operation=str(uuid4())),
+    )
+    assert first.status_code == 200
+    for _ in range(8):
+        r = await client.post(
+            f"grievances/{ref}/messages",
+            json=dict(text="Blocked flood attempt", operation=str(uuid4())),
+        )
+        assert r.status_code == 429 and r.json()["code"] == "cooldown"
+    rows = await limited_audits(ref)
+    assert len(rows) == 1
+    assert rows[0].actor == "citizen"
+    assert rows[0].decision["code"] == "cooldown"
+    blob = json.dumps(rows[0].decision)
+    assert "Blocked flood attempt" not in blob
+    assert "Initial accepted message" not in blob
+    async with sessions() as db:
+        messages = list(
+            await db.scalars(select(CaseMessage).where(CaseMessage.ref == ref))
+        )
+    assert len(messages) == 1
+
+
+async def test_escalation_gate_routing_and_caps(client):
+    await login(client, "citizen")
+    a = await create(client, "water", "Central", f"escalation gate {uuid4().hex[:8]}")
+    ref = a["ref"]
+    quota = (await client.get(f"grievances/{ref}/messages")).json()["quota"]
+    assert quota["can_escalate"] is False
+    assert quota["escalate_reason"] == "overdue_or_24h_required"
+    assert quota["escalate_available_at"] is not None
+    early = await client.post(
+        f"grievances/{ref}/escalate", json=dict(operation=str(uuid4()))
+    )
+    assert early.status_code in (409, 429)
+    async with sessions.begin() as db:
+        case = await db.get(Case, ref)
+        case.created = now() - timedelta(hours=25)
+    quota = (await client.get(f"grievances/{ref}/messages")).json()["quota"]
+    assert quota["can_escalate"] is True and quota["escalate_reason"] == "ok"
+    assert quota["escalate_available_at"] is None
+    op = str(uuid4())
+    note = "Please escalate; call 9812345678"
+    ok = await client.post(
+        f"grievances/{ref}/escalate", json=dict(note=note, operation=op)
+    )
+    assert ok.status_code == 200, ok.text
+    receipt = ok.json()
+    assert receipt["kind"] == "escalation" and receipt["sender"] == "citizen"
+    assert "[PHONE_1]" in receipt["body"] and "9812345678" not in receipt["body"]
+    replay = await client.post(
+        f"grievances/{ref}/escalate", json=dict(note=note, operation=op)
+    )
+    assert replay.status_code == 200 and replay.json() == receipt
+    assert (
+        await client.post(
+            f"grievances/{ref}/escalate",
+            json=dict(note="different", operation=op),
+        )
+    ).status_code == 409
+    async with sessions() as db:
+        case = await db.get(Case, ref)
+        messages = list(
+            await db.scalars(select(CaseMessage).where(CaseMessage.ref == ref))
+        )
+        audits = list(await db.scalars(select(Audit).where(Audit.ref == ref)))
+        actions = list(await db.scalars(select(Action).where(Action.ref == ref)))
+        events = list(await db.scalars(select(Event).where(Event.trace == case.trace)))
+    escalations = [m for m in messages if m.kind == "escalation"]
+    assert len(escalations) == 1 and escalations[0].episode == case.episode
+    assert "9812345678" not in escalations[0].body
+    esc_audits = [
+        x for x in audits if x.decision.get("reason") == "department head escalation"
+    ]
+    assert len(esc_audits) == 1 and esc_audits[0].actor == "citizen"
+    esc_actions = [
+        x
+        for x in actions
+        if x.kind == "mock_notify" and x.payload.get("event") == "escalation"
+    ]
+    assert len(esc_actions) == 1
+    assert esc_actions[0].payload["simulated"] is True
+    assert esc_actions[0].payload["delivered"] is False
+    assert esc_actions[0].payload["target"] == "supervisor:utilities"
+    esc_events = [e for e in events if e.kind == "case.escalated"]
+    assert len(esc_events) == 1
+    assert "9812345678" not in json.dumps(esc_events[0].payload)
+    second = await client.post(
+        f"grievances/{ref}/escalate", json=dict(operation=str(uuid4()))
+    )
+    assert_rate_limited(second, "escalation_limit")
+    quota = (await client.get(f"grievances/{ref}/messages")).json()["quota"]
+    assert quota["can_escalate"] is False and quota["escalate_reason"] == "cooldown"
+    assert quota["escalate_available_at"] is not None
+    assert len(await limited_audits(ref)) == 1
+    b = await create(client, "water", "Central", f"escalation second {uuid4().hex[:8]}")
+    c = await create(client, "water", "Central", f"escalation third {uuid4().hex[:8]}")
+    async with sessions.begin() as db:
+        for rid in (b["ref"], c["ref"]):
+            case = await db.get(Case, rid)
+            case.deadline = now() - timedelta(hours=1)
+    ok2 = await client.post(
+        f"grievances/{b['ref']}/escalate", json=dict(operation=str(uuid4()))
+    )
+    assert ok2.status_code == 200, ok2.text
+    blocked = await client.post(
+        f"grievances/{c['ref']}/escalate", json=dict(operation=str(uuid4()))
+    )
+    assert_rate_limited(blocked, "escalation_limit")
+    quota = (await client.get(f"grievances/{c['ref']}/messages")).json()["quota"]
+    assert quota["can_escalate"] is False and quota["escalate_reason"] == "cooldown"
+    assert quota["escalate_available_at"] is not None
+
+
+async def test_escalation_staff_activity_and_protected_routing(client):
+    await login(client, "citizen")
+    a = await create(
+        client, "water", "Central", f"escalation silence {uuid4().hex[:8]}"
+    )
+    ref = a["ref"]
+    async with sessions.begin() as db:
+        case = await db.get(Case, ref)
+        case.created = now() - timedelta(hours=25)
+    assert (await client.get(f"grievances/{ref}/messages")).json()["quota"][
+        "can_escalate"
+    ] is True
+    await login(client, "officer")
+    reply = await client.post(
+        f"officer/{ref}/messages",
+        json=dict(
+            text="Officer status reply restarts the 24h wait",
+            operation=str(uuid4()),
+        ),
+    )
+    assert reply.status_code == 200
+    await login(client, "citizen")
+    quota = (await client.get(f"grievances/{ref}/messages")).json()["quota"]
+    assert quota["can_escalate"] is False
+    assert quota["escalate_reason"] == "overdue_or_24h_required"
+    denied = await client.post(
+        f"grievances/{ref}/escalate", json=dict(operation=str(uuid4()))
+    )
+    assert denied.status_code == 409
+    restricted = await create(
+        client, "harassment", "Central", "Threat escalation routing check"
+    )
+    async with sessions.begin() as db:
+        case = await db.get(Case, restricted["ref"])
+        case.deadline = now() - timedelta(hours=1)
+    quota = (await client.get(f"grievances/{restricted['ref']}/messages")).json()[
+        "quota"
+    ]
+    assert quota["can_escalate"] is True
+    esc = await client.post(
+        f"grievances/{restricted['ref']}/escalate",
+        json=dict(note="Call 9822334455", operation=str(uuid4())),
+    )
+    assert esc.status_code == 200, esc.text
+    assert "9822334455" not in esc.json()["body"]
+    async with sessions() as db:
+        actions = list(
+            await db.scalars(select(Action).where(Action.ref == restricted["ref"]))
+        )
+        messages = list(
+            await db.scalars(
+                select(CaseMessage).where(CaseMessage.ref == restricted["ref"])
+            )
+        )
+    esc_actions = [
+        x
+        for x in actions
+        if x.kind == "mock_notify" and x.payload.get("event") == "escalation"
+    ]
+    assert len(esc_actions) == 1
+    assert esc_actions[0].payload["target"] == "reviewer:care"
+    assert "supervisor" not in esc_actions[0].payload["target"]
+    assert all("9822334455" not in m.body for m in messages)
+    await login(client, "officer")
+    assert (
+        await client.get(f"officer/{restricted['ref']}/messages")
+    ).status_code == 403
+    await login(client, "supervisor")
+    assert (
+        await client.get(f"officer/{restricted['ref']}/messages")
+    ).status_code == 403
+    await login(client, "reviewer")
+    thread = (await client.get(f"officer/{restricted['ref']}/messages")).json()
+    assert any(m["kind"] == "escalation" for m in thread["messages"])
+    assert "9822334455" not in json.dumps(thread)
