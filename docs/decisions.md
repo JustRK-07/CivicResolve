@@ -1,0 +1,3 @@
+# Local development
+Use Node 24, npm workspaces and Python 3.12 via uv. Run `make setup` then `make up`. Desktop targets loopback port 8741. Supply EXPO_PUBLIC_API_URL on mobile for a reachable, trusted HTTPS service. Local-only SQLite development is available via make local. Only Compose runs independent jobs.
+The three CSV headers under data/fixtures define a synthetic import contract. No official mapping is available. Supply UTF-8, literal true/false, hours and offset-aware ISO dates. Version hash covers all three files. Department plus zone is one directory row. Actions retain review, receipt, prediction and escalation records. No contact directory is needed for local mocks.

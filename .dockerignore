@@ -1,0 +1,8 @@
+**
+!pyproject.toml
+!uv.lock
+!services/**
+!ml/**
+!data/fixtures/**
+!alembic.ini
+**/__pycache__

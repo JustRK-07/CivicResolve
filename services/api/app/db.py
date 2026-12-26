@@ -1,0 +1,190 @@
+import os
+from datetime import datetime, timezone
+from uuid import uuid4
+
+from dotenv import load_dotenv
+from sqlalchemy import JSON, DateTime, ForeignKey, UniqueConstraint
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.orm import DeclarativeBase
+from sqlalchemy.orm import Mapped as M
+from sqlalchemy.orm import mapped_column as col
+
+load_dotenv()
+url = os.getenv("DATABASE_URL", "sqlite+aiosqlite:///civic.db")
+engine = create_async_engine(url, hide_parameters=True)
+sessions = async_sessionmaker(engine, expire_on_commit=False)
+
+
+def now():
+    return datetime.now(timezone.utc)
+
+
+def uid():
+    return str(uuid4())
+
+
+def utc(d: datetime):
+    return d.replace(tzinfo=timezone.utc) if d.tzinfo is None else d
+
+
+async def database():
+    async with sessions.begin() as db:
+        yield db
+
+
+class Base(DeclarativeBase):
+    type_annotation_map = {datetime: DateTime(timezone=True), dict: JSON, list: JSON}
+
+
+class Record:
+    id: M[str] = col(primary_key=True, default=uid)
+    created: M[datetime] = col(default=now)
+
+
+class Pack(Record, Base):
+    __tablename__ = "packs"
+    digest: M[str] = col(unique=True)
+    demo: M[bool]
+
+
+class Current(Base):
+    __tablename__ = "active_policy"
+    id: M[int] = col(primary_key=True)
+    pack: M[str] = col(ForeignKey("packs.id"))
+
+
+class Department(Record, Base):
+    __tablename__ = "departments"
+    pack: M[str] = col(ForeignKey("packs.id"))
+    code: M[str]
+    zone: M[str]
+    __table_args__ = (UniqueConstraint("pack", "code", "zone"),)
+
+
+class Category(Record, Base):
+    __tablename__ = "categories"
+    department: M[str] = col(ForeignKey("departments.id"))
+    code: M[str]
+    sensitive: M[bool]
+    hidden: M[bool]
+    eligible: M[bool]
+    hours: M[int]
+    __table_args__ = (UniqueConstraint("department", "code"),)
+
+
+class History(Record, Base):
+    __tablename__ = "history"
+    category: M[str] = col(ForeignKey("categories.id"))
+    source: M[str]
+    opened: M[datetime]
+    description: M[str]
+    embedding: M[list | None]
+    model: M[str | None]
+    __table_args__ = (UniqueConstraint("category", "source"),)
+
+
+class User(Record, Base):
+    __tablename__ = "accounts"
+    password: M[str]
+    role: M[str]
+    dept: M[str | None]
+    zone: M[str | None]
+
+
+class Vault(Record, Base):
+    __tablename__ = "vault"
+    owner: M[str] = col(ForeignKey("accounts.id"))
+    encrypted: M[bytes]
+    expires: M[datetime]
+
+
+class Chat(Record, Base):
+    __tablename__ = "sessions"
+    owner: M[str] = col(ForeignKey("accounts.id"), index=True)
+    draft: M[dict] = col(default=dict)
+    version: M[int] = col(default=0)
+    pack: M[str] = col(ForeignKey("packs.id"))
+    vault: M[str | None] = col(ForeignKey("vault.id"))
+
+
+class Incident(Record, Base):
+    __tablename__ = "incidents"
+    service: M[str]
+    zone: M[str]
+    anchor: M[str]
+
+
+class Case(Record, Base):
+    __tablename__ = "grievances"
+    chat: M[str] = col(ForeignKey("sessions.id"), unique=True)
+    owner: M[str] = col(ForeignKey("accounts.id"), index=True)
+    pack: M[str] = col(ForeignKey("packs.id"))
+    category: M[str | None] = col(ForeignKey("categories.id"))
+    incident: M[str | None] = col(ForeignKey("incidents.id"))
+    state: M[str]
+    version: M[int] = col(default=1)
+    restricted: M[bool]
+    deadline: M[datetime | None]
+    episode: M[int] = col(default=1)
+    trace: M[str] = col(default=uid)
+    details: M[dict]
+
+
+class Action(Record, Base):
+    __tablename__ = "actions"
+    ref: M[str] = col(ForeignKey("grievances.id"), index=True)
+    kind: M[str]
+    key: M[str] = col(unique=True)
+    payload: M[dict]
+
+
+class Operation(Record, Base):
+    __tablename__ = "operations"
+    owner: M[str] = col(ForeignKey("accounts.id"))
+    key: M[str]
+    fingerprint: M[str]
+    receipt: M[dict]
+    __table_args__ = (UniqueConstraint("owner", "key"),)
+
+
+class Audit(Record, Base):
+    __tablename__ = "audit"
+    actor: M[str]
+    ref: M[str | None] = col(ForeignKey("grievances.id"))
+    trace: M[str]
+    decision: M[dict]
+
+
+class Event(Base):
+    __tablename__ = "events"
+    seq: M[int] = col(primary_key=True, autoincrement=True)
+    owner: M[str] = col(ForeignKey("accounts.id"), index=True)
+    chat: M[str] = col(ForeignKey("sessions.id"))
+    created: M[datetime] = col(default=now)
+    kind: M[str]
+    payload: M[dict]
+    trace: M[str]
+
+
+class Outbox(Record, Base):
+    __tablename__ = "outbox"
+    ref: M[str] = col(ForeignKey("grievances.id"))
+    key: M[str] = col(unique=True)
+    kind: M[str]
+    version: M[int]
+    attempts: M[int] = col(default=0)
+    state: M[str] = col(default="pending")
+    due: M[datetime] = col(default=now)
+
+
+class Upload(Record, Base):
+    __tablename__ = "uploads"
+    owner: M[str] = col(ForeignKey("accounts.id"))
+    chat: M[str] = col(ForeignKey("sessions.id"))
+    digest: M[str]
+    mime: M[str]
+    size: M[int]
+    offset: M[int] = col(default=0)
+    encrypted: M[bytes]
+    complete: M[bool] = col(default=False)
+    __table_args__ = (UniqueConstraint("chat", "digest"),)

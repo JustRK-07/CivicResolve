@@ -1,0 +1,10 @@
+const {app,BrowserWindow,session}=require("electron")
+const path=require("node:path")
+app.whenReady().then(()=>{
+session.defaultSession.setPermissionRequestHandler((_w,_p,answer)=>answer(false))
+const win=new BrowserWindow({width:1200,height:820,webPreferences:{preload:path.join(__dirname,"preload.cjs"),nodeIntegration:false,sandbox:true,contextIsolation:true}})
+win.webContents.setWindowOpenHandler(()=>({action:"deny"}))
+win.webContents.on("will-navigate",e=>e.preventDefault())
+win.loadFile(path.join(__dirname,"dist/index.html"))
+})
+app.on("window-all-closed",()=>app.quit())

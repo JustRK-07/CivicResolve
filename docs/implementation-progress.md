@@ -1,0 +1,51 @@
+# Implementation log
+
+## 01 · Foundation
+
+Created the monorepo and synthetic contract. Ran uv sync, npm install, alembic upgrade head, two seed imports (same hash, 8 mappings), npm run lint and desktop Vite build. One test passed and both clients typechecked. Redis and Postgres started. Image download and native app runtime checks remain pending. Next add authentication, policy and the external import privacy guard.
+
+Checks included npm test and git diff --cached --check. Changed files including this log
+
+- .dockerignore
+- .env.example
+- .github/workflows/check.yml
+- .gitignore
+- Dockerfile
+- Makefile
+- alembic.ini
+- apps/desktop/index.html
+- apps/desktop/main.cjs
+- apps/desktop/package.json
+- apps/desktop/preload.cjs
+- apps/desktop/src/main.tsx
+- apps/desktop/tsconfig.json
+- apps/mobile/app.json
+- apps/mobile/app/index.tsx
+- apps/mobile/package.json
+- apps/mobile/tsconfig.json
+- compose.yaml
+- data/fixtures/department_directory.csv
+- data/fixtures/grievance_category_master.csv
+- data/fixtures/mock_grievance_history.csv
+- docs/CivicResolve_Chatbot_Master_Prompts.md
+- docs/decisions.md
+- docs/implementation-progress.md
+- ml/__init__.py
+- package-lock.json
+- package.json
+- packages/contracts/index.ts
+- packages/contracts/package.json
+- packages/design/index.ts
+- packages/design/package.json
+- pyproject.toml
+- scripts/configure.py
+- scripts/phase.sh
+- services/api/alembic/env.py
+- services/api/alembic/script.py.mako
+- services/api/alembic/versions/0025bafc0120_foundation.py
+- services/api/app/db.py
+- services/api/app/importer.py
+- services/api/app/main.py
+- services/worker/tasks.py
+- tests/test_import.py
+- uv.lock

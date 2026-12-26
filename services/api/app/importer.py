@@ -1,0 +1,150 @@
+import argparse
+import asyncio
+import csv
+import hashlib
+import os
+import re
+from datetime import datetime
+from pathlib import Path
+
+from argon2 import PasswordHasher
+
+from .db import Category, Current, Department, History, Pack, User, sessions, uid
+
+FIX = Path("data/fixtures")
+
+
+def parse(folder):
+    digest = hashlib.sha256()
+
+    def rows(name, header):
+        file = folder / (name + ".csv")
+        data = file.read_bytes()
+        digest.update(len(data).to_bytes(8, "big") + data)
+        import io
+
+        reader = csv.DictReader(io.StringIO(data.decode("utf-8-sig")))
+        if reader.fieldnames != header.split():
+            raise ValueError(f"{name}: bad headers")
+        for i, r in enumerate(reader, 2):
+            try:
+                if None in r or not all(v and v.strip() == v for v in r.values()):
+                    raise ValueError("missing or padded field")
+                for k in ("id", "category", "zone", "department"):
+                    if k in r and not re.fullmatch(r"[\w -]{1,64}", r[k]):
+                        raise ValueError("invalid code")
+                yield r, f"{name}:{i}"
+            except ValueError as e:
+                raise ValueError(f"{name}:{i} {e}") from None
+
+    depts, cats, hist = {}, {}, {}
+    for r, line in rows("department_directory", "department zone"):
+        key = tuple(r.values())
+        if key in depts:
+            raise ValueError(line + " duplicate")
+        depts[key] = uid()
+    for r, line in rows(
+        "grievance_category_master",
+        "category department zone sensitive hidden eligible sla_hours",
+    ):
+        code, dept, zone, s, h, a, hours = r.values()
+        flags = (s, h, a)
+        if (
+            any(x not in ("true", "false") for x in flags)
+            or not hours.isdecimal()
+            or not 1 <= int(hours) <= 8760
+        ):
+            raise ValueError(line + " invalid flags or hours")
+        if (
+            (dept, zone) not in depts
+            or (code, zone) in cats
+            or (a == "true" and "true" in (s, h))
+        ):
+            raise ValueError(line + " invalid mapping")
+        cats[code, zone] = Category(
+            id=uid(),
+            department=depts[dept, zone],
+            code=code,
+            sensitive=s == "true",
+            hidden=h == "true",
+            eligible=a == "true",
+            hours=int(hours),
+        )
+    for r, line in rows(
+        "mock_grievance_history", "id category zone opened description"
+    ):
+        key, code, zone, opened, desc = r.values()
+        try:
+            date = datetime.fromisoformat(opened)
+        except ValueError:
+            raise ValueError(line + " invalid date") from None
+        if date.tzinfo is None or key in hist or (code, zone) not in cats:
+            raise ValueError(line + " invalid history")
+        hist[key] = History(
+            category=cats[code, zone].id, source=key, opened=date, description=desc
+        )
+    if not cats:
+        raise ValueError("empty policy")
+    return digest.hexdigest(), depts, cats, hist
+
+
+async def activate(folder=FIX, seed=False):
+    digest, depts, cats, hist = parse(folder)
+    demo = folder.resolve() == FIX.resolve()
+    if not demo:
+        from .privacy import mask
+
+        for row in hist.values():
+            row.description = mask(row.description).text
+    async with sessions.begin() as db:
+        if not await db.get(Pack, digest):
+            db.add(Pack(id=digest, digest=digest, demo=demo))
+            await db.flush()
+            db.add_all(
+                Department(pack=digest, code=d, zone=z, id=v)
+                for (d, z), v in depts.items()
+            )
+            await db.flush()
+            db.add_all(cats.values())
+            await db.flush()
+            db.add_all(hist.values())
+        await db.merge(Current(id=1, pack=digest))
+        if seed:
+            if not demo or os.getenv("MODE") != "development":
+                raise ValueError("development only")
+            for name, role, dept, zone in [
+                ("citizen", "citizen", None, None),
+                ("second", "citizen", None, None),
+                ("officer", "officer", "utilities", "Central"),
+                ("reviewer", "reviewer", "care", "Central"),
+                ("north", "reviewer", "care", "North"),
+                ("supervisor", "supervisor", "utilities", "Central"),
+                ("admin", "admin", None, None),
+            ]:
+                if not await db.get(User, name):
+                    db.add(
+                        User(
+                            id=name,
+                            password=PasswordHasher().hash(os.environ["DEMO_PASSWORD"]),
+                            role=role,
+                            dept=dept,
+                            zone=zone,
+                        )
+                    )
+    print(
+        dict(
+            version=digest,
+            demo=demo,
+            categories=len(cats),
+            departments=len(depts),
+            history=len(hist),
+        )
+    )
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser()
+    cli.add_argument("folder", type=Path)
+    cli.add_argument("--seed", action="store_true")
+    args = cli.parse_args()
+    asyncio.run(activate(args.folder, args.seed))
