@@ -190,3 +190,50 @@ Checks included npm test and git diff --cached --check. Changed files including 
 - apps/mobile/app/index.tsx
 - apps/mobile/babel.config.cjs
 - scripts/live.py
+
+## 10 · Integration and handoff
+
+Final checks included scripts/check.sh (29 Python tests and both typechecks), npm run lint, alembic check, make pack, scripts/load.py on a second fresh Compose project, node scripts/desktop.mjs, node scripts/demo.mjs, npm run package -w desktop -- --linux, Expo export for both platforms, Android prebuild, npm audit, pip-audit, OpenAPI equality and SHA-256 verification. Fixed an account and event lock deadlock. Twelve concurrent cases had one acknowledgement apiece under doubled confirmations. Verified a 510 px renderer and the extracted Linux package sign-in with a local sandbox helper. The 130.88 second demo and Linux builds are local. See test-results.md for exact limitations, remaining advisories and external requirements. Next obtain model weights, native device validation, dependency remediation and authorization for any public trace.
+
+Checks included npm test and git diff --cached --check. Changed files including this log
+
+- .env.example
+- .github/workflows/package.yml
+- README.md
+- apps/desktop/main.cjs
+- apps/desktop/package.json
+- apps/desktop/preload.cjs
+- apps/desktop/src/main.tsx
+- apps/desktop/vault.cjs
+- apps/mobile/app.json
+- apps/mobile/app/index.tsx
+- compose.yaml
+- docs/checksums.sha256
+- docs/decisions.md
+- docs/demo-trace.json
+- docs/demo.md
+- docs/openapi.json
+- docs/packaging.md
+- docs/performance.md
+- docs/security.md
+- docs/test-results.md
+- docs/trace.html
+- infra/datasource.yml
+- infra/prometheus.yml
+- package-lock.json
+- package.json
+- packages/contracts/index.ts
+- packages/design/index.ts
+- scripts/demo.mjs
+- scripts/desktop.mjs
+- scripts/load.py
+- scripts/trace.py
+- services/api/app/api.py
+- services/api/app/chat.py
+- services/api/app/domain.py
+- services/api/app/graph.py
+- services/api/app/main.py
+- services/api/app/metrics.py
+- services/api/app/sync.py
+- services/api/app/tools.py
+- tests/test_api.py

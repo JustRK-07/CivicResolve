@@ -42,7 +42,7 @@ from .domain import (
 from .privacy import unseal
 
 router = APIRouter(prefix="/api/v1")
-DB = Depends(database)
+DB = Depends(database, scope="function")
 
 
 class Login(Input):
@@ -94,7 +94,7 @@ async def actor(auth=Depends(HTTPBearer()), db=DB):
     return u
 
 
-AUTH = Depends(actor)
+AUTH = Depends(actor, scope="function")
 
 
 @router.get("/catalog")
@@ -136,6 +136,7 @@ async def draft(id: str, body: Draft, db=DB, u=AUTH):
 
 @router.post("/intake/sessions/{id}/confirm")
 async def confirm(id: str, body: Confirm, db=DB, u=AUTH):
+    await db.get(User, u.id, with_for_update={"key_share": True})
     return await submit(db, u, await scoped_chat(db, u, id), body)
 
 

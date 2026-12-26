@@ -28,7 +28,7 @@ services:
       db: {condition: service_healthy}
       redis: {condition: service_healthy}
     command: sh -ec 'alembic upgrade head && if [ "$$MODE" = development ]; then python -m services.api.app.importer data/fixtures --seed; fi && exec uvicorn services.api.app.main:app --host 0.0.0.0 --no-access-log'
-    ports: ["127.0.0.1:8741:8000"]
+    ports: ["127.0.0.1:${API_PORT:-8741}:8000"]
     healthcheck:
       test: [CMD, python, -c, "import urllib.request as u; u.urlopen('http://localhost:8000/health/ready')"]
       interval: 10s
@@ -39,11 +39,24 @@ services:
     command: celery -A services.worker.tasks worker -c 2 -Q dispatch,maintenance,sla,celery
     healthcheck:
       test: [CMD-SHELL, "celery -A services.worker.tasks inspect ping -d celery@$$HOSTNAME"]
-      interval: 30s
+      interval: 12s
   scheduler:
     <<: *app
     depends_on:
       api: {condition: service_healthy}
     command: celery -A services.worker.tasks beat -s /tmp/schedule
+  prometheus:
+    profiles: [monitoring]
+    image: prom/prometheus:v3.5.0
+    volumes: [./infra/prometheus.yml:/etc/prometheus/prometheus.yml:ro]
+    ports: ["127.0.0.1:9098:9090"]
+  grafana:
+    profiles: [monitoring]
+    image: grafana/grafana:12.2.1
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes: [./infra/datasource.yml:/etc/grafana/provisioning/datasources/civic.yml:ro]
+    ports: ["127.0.0.1:3080:3000"]
 volumes:
   pgdata:

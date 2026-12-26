@@ -11,7 +11,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: {node-version: 24}
       - run: npm ci
-      - run: npm run package -w desktop -- --publish never
+      - run: npm run package -w desktop
       - uses: actions/upload-artifact@v4
         with:
           name: CivicResolve-demo-${{ matrix.os }}

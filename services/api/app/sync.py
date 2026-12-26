@@ -8,7 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter
 from PIL import Image
 from pydantic import Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from .actions import resolution
 from .api import AUTH, DB, authorized
@@ -47,7 +47,7 @@ class Push(Confirm):
 @router.post("/sync/push")
 async def push(body: Push, db=DB, u=AUTH):
     require(u.role == "citizen" and u.id == body.account)
-    await db.get(User, u.id, with_for_update=True)
+    await db.get(User, u.id, with_for_update={"key_share": True})
     fp = fingerprint(body.model_dump())
     if saved := await previous(db, u, body.operation, fp):
         return saved
@@ -86,12 +86,7 @@ async def upload(id: str, body: Chunk, db=DB, u=AUTH):
     scope = id + body.digest
     if not row:
         require(
-            await db.scalar(
-                select(__import__("sqlalchemy").func.count(Upload.id)).where(
-                    Upload.chat == id
-                )
-            )
-            < 5,
+            await db.scalar(select(func.count(Upload.id)).where(Upload.chat == id)) < 5,
             413,
         )
         row = Upload(

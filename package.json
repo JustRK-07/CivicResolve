@@ -1,1 +1,28 @@
-{"private":true,"name":"civicresolve","workspaces":["apps/*","packages/*"],"scripts":{"typecheck":"npm run typecheck --workspaces --if-present","test":"uv run pytest -q && npm run typecheck","desktop":"npm start -w desktop","mobile":"npm start -w mobile","lint":"uv run ruff check && prettier --check apps/desktop/src apps/mobile/app packages","format":"uv run ruff format && prettier --write apps/desktop/src apps/mobile/app packages"},"devDependencies":{"@types/node":"^24","@types/react":"~19.2.2","lucide-react":"^1.96.0","playwright":"^1.66.1","prettier":"^3.7.0","typescript":"~5.9.3"}}
+{
+  "private": true,
+  "name": "civicresolve",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "uv run pytest -q && npm run typecheck",
+    "desktop": "npm start -w desktop",
+    "mobile": "npm start -w mobile",
+    "lint": "uv run ruff check && prettier --check apps/desktop/src apps/mobile/app packages",
+    "format": "uv run ruff format && prettier --write apps/desktop/src apps/mobile/app packages"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "@types/react": "~19.2.2",
+    "lucide-react": "^1.96.0",
+    "playwright": "^1.66.1",
+    "prettier": "^3.7.0",
+    "typescript": "~5.9.3"
+  },
+  "overrides": {
+    "semver@7": "7.8.6",
+    "tar@7": "8.2.1"
+  }
+}

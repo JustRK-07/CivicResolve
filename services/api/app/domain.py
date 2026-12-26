@@ -95,7 +95,7 @@ def policy(cat, d, verified=False):
 
 async def scoped_chat(db, u, id):
     require(u.role == "citizen")
-    c = await db.get(Chat, id, with_for_update=True)
+    c = await db.get(Chat, id, with_for_update={"key_share": True})
     require(c and c.owner == u.id, 404)
     return c
 
@@ -120,7 +120,10 @@ async def emit(db, chat, kind, payload, trace=None):
     if db.bind.dialect.name == "postgresql":
         from sqlalchemy import text
 
-        await db.execute(text("select pg_advisory_xact_lock(7411)"))
+        await db.execute(
+            text("select pg_advisory_xact_lock(7411, hashtext(:owner))"),
+            {"owner": chat.owner},
+        )
     db.add(
         Event(
             chat=chat.id,
@@ -187,10 +190,26 @@ async def edit(db, u, chat, d):
         "पावती",
         "रसीद",
     }
+    # A change of category must not remove an earlier restriction.
+    hints = set(filter(None, [chat.draft.get("category"), suggest(protected.text)]))
+    flagged = await db.scalar(
+        select(Category.id)
+        .join(Department)
+        .where(
+            Department.pack == pack,
+            Category.code.in_(hints),
+            Category.sensitive | Category.hidden,
+        )
+        .limit(1)
+    )
     data.update(
         description=protected.text,
-        risk=protected.risky or bool(chat.draft.get("risk")),
-        entities=list(protected.entities),
+        risk=protected.risky
+        or bool(chat.draft.get("risk"))
+        or bool(flagged)
+        or cat.hidden
+        or cat.sensitive,
+        entities=list(protected.entities) or chat.draft.get("entities", []),
         confidence=1.0
         if (exact and cat.code == "receipt")
         or (

@@ -1,3 +1,4 @@
+import { statusLabel } from "@civic/design";
 import { createRoot } from "react-dom/client";
 import { useEffect, useRef, useState } from "react";
 import { MotionConfig, motion } from "motion/react";
@@ -158,12 +159,25 @@ function DraftCard({ c, t }: { c: Client; t: string[] }) {
     </article>
   );
 }
-function Receipt({ c, t, r }: { c: Client; t: string[]; r: Ticket }) {
+function Receipt({
+  c,
+  t,
+  r,
+  lang,
+}: {
+  lang: Locale;
+  c: Client;
+  t: string[];
+  r: Ticket;
+}) {
   const [copied, copy] = useState(false);
+  const item = c.catalog?.items.find(
+    (i) => i.zone === r.zone && i.code === r.category,
+  );
   return (
     <article>
       <small>
-        {r.state} · {r.zone} · {r.category}
+        {statusLabel(r.state, lang)} · {r.zone} · {r.category}
       </small>
       <h3>
         {r.ref}
@@ -177,6 +191,9 @@ function Receipt({ c, t, r }: { c: Client; t: string[]; r: Ticket }) {
           {copied ? <Check /> : <Copy />}
         </button>
       </h3>
+      <p>
+        {item?.label} · {item?.department}
+      </p>
       <p>Demo SLA · {new Date(r.deadline).toLocaleString()}</p>
       {c.events
         .filter(
@@ -209,6 +226,52 @@ function Receipt({ c, t, r }: { c: Client; t: string[]; r: Ticket }) {
         </div>
       )}
     </article>
+  );
+}
+function Correction({ c, r }: { c: Client; r: Ticket }) {
+  const [code, set] = useState("");
+  if (r.restricted) return null;
+  return (
+    <details>
+      <summary>Suggest a training correction</summary>
+      <select
+        aria-label="Correct category"
+        value={code}
+        onChange={(e) => set(e.target.value)}
+      >
+        <option value="">Select category</option>
+        {c.catalog?.items
+          .filter((i) => i.zone === r.zone && i.code !== r.category)
+          .map((i) => (
+            <option key={i.code} value={i.code}>
+              {i.label}
+            </option>
+          ))}
+      </select>
+      <button
+        disabled={!code}
+        onClick={() => {
+          if (
+            confirm(
+              "Allow this redacted synthetic example to enter the supervisor review dataset?",
+            )
+          )
+            void c.run(async () => {
+              await c.request("officer/" + r.ref + "/correction", {
+                category: code,
+                consent: true,
+                version: r.version,
+                operation: uuid(),
+                confirm: true,
+              });
+              set("");
+              await c.refresh();
+            });
+        }}
+      >
+        Save suggestion
+      </button>
+    </details>
   );
 }
 function Staff({ c }: { c: Client }) {
@@ -246,7 +309,21 @@ function Staff({ c }: { c: Client }) {
             {alerts
               .filter((a) => a.ref === r.ref)
               .map((a) => (
-                <b key={a.kind}>{a.kind} </b>
+                <button
+                  key={a.kind}
+                  onClick={() =>
+                    c.run(async () => {
+                      await c.request("supervisor/" + r.ref + "/acknowledge", {
+                        version: r.version,
+                        confirm: true,
+                        operation: uuid(),
+                      });
+                      await c.refresh();
+                    })
+                  }
+                >
+                  {a.kind} · Acknowledge latest
+                </button>
               ))}
             <details>
               <summary>Evidence & trace</summary>
@@ -254,7 +331,8 @@ function Staff({ c }: { c: Client }) {
               <p>{r.evidence?.join(" · ")}</p>
               <Evidence c={c} r={r} />
             </details>
-            {r.duplicate && !r.incident && (
+            <Correction c={c} r={r} />
+            {r.duplicate && !r.incident && r.state === "HUMAN_REVIEW" && (
               <button onClick={() => c.action(r, "link")}>
                 Confirm group · {r.duplicate.score}
               </button>
@@ -500,6 +578,10 @@ function App() {
     document.documentElement.lang = lang;
   }, [lang]);
   useEffect(() => {
+    function resize() {
+      if (innerWidth <= 850) toggle(false);
+    }
+    window.addEventListener("resize", resize);
     function key(e: KeyboardEvent) {
       if (e.key === "Escape") open(false);
       if ((e.ctrlKey || e.metaKey) && e.key === "k") {
@@ -510,7 +592,10 @@ function App() {
         document.getElementById("composer")?.focus();
     }
     window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
+    return () => {
+      window.removeEventListener("keydown", key);
+      window.removeEventListener("resize", resize);
+    };
   }, []);
   function choose(id: string) {
     c.select(id);
@@ -633,6 +718,7 @@ function App() {
                 <button
                   onClick={() => {
                     c.logout();
+                    query("");
                     open(false);
                   }}
                 >
@@ -643,13 +729,25 @@ function App() {
             )}
             <main>
               <header className="row">
-                <button aria-label={t[12]} onClick={() => toggle(!rail)}>
+                <button
+                  aria-label={t[12]}
+                  onClick={() => {
+                    if (innerWidth <= 850) inspect(false);
+                    toggle(!rail);
+                  }}
+                >
                   <PanelLeft />
                 </button>
                 <small>{c.online ? "● Online" : t[28]}</small>
                 <div className="grow" />
                 {settings}
-                <button aria-label={t[17]} onClick={() => inspect(!panel)}>
+                <button
+                  aria-label={t[17]}
+                  onClick={() => {
+                    if (innerWidth <= 850) toggle(false);
+                    inspect(!panel);
+                  }}
+                >
                   <Activity />
                 </button>
               </header>
@@ -726,7 +824,7 @@ function App() {
                             ) : null,
                           )}
                           {c.ticket ? (
-                            <Receipt c={c} t={t} r={c.ticket} />
+                            <Receipt lang={lang} c={c} t={t} r={c.ticket} />
                           ) : c.current?.version ? (
                             <DraftCard
                               key={c.chat + c.current.version}

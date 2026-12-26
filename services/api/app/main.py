@@ -9,6 +9,8 @@ from fastapi.responses import JSONResponse
 from .api import router
 from .chat import router as chat_router
 from .db import Current, database
+from .metrics import latency, requests
+from .metrics import router as metrics_router
 from .sync import router as sync_router
 from .tools import router as tools_router
 
@@ -36,6 +38,7 @@ app.add_middleware(
 
 
 app.include_router(router)
+app.include_router(metrics_router)
 limits = defaultdict(deque)
 
 
@@ -59,6 +62,8 @@ async def guard(request, call_next):
         if not length.isdigit() or int(length) > 8_000_000:
             return JSONResponse({}, 413)
     response = await call_next(request)
+    requests.labels(str(response.status_code)).inc()
+    latency.observe(monotonic() - t)
     response.headers["Cache-Control"] = "no-store"
     return response
 

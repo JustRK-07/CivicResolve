@@ -247,6 +247,7 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     try {
       const after = cache.current.events.at(-1)?.seq ?? 0;
       const batch = await request<Activity[]>("events?after=" + after);
+      if (user.current !== auth) return;
       if (batch.length)
         update({ events: [...cache.current.events, ...batch].slice(-1000) });
       connect(true);
@@ -294,7 +295,8 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
         changed ||
         batch.length ||
         Date.now() - cache.current.stamp > 15000 ||
-        !remote.length
+        !cache.current.catalog ||
+        (auth.role !== "citizen" && Date.now() - cache.current.stamp > 10000)
       )
         await refresh();
     } catch {
@@ -350,6 +352,8 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
   const send = () =>
     run(async () => {
       if (!online) {
+        if (pending.some((p) => p.op.local === chat))
+          throw Error("Start a new chat while this draft is pending");
         localDraft(suggestion(text, catalog));
         type("");
         return;
@@ -468,7 +472,8 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     mime: string,
     size: number,
   ) {
-    const id = await session();
+    if (isLocal) throw Error("Sync this draft before uploading evidence");
+    const id = chat || (await session());
     let offset = 0;
     while (offset < size) {
       const chunk = base64.slice((offset / 3) * 4, (offset / 3) * 4 + 256000);

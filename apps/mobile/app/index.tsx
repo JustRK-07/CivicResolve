@@ -1,3 +1,4 @@
+import { statusLabel } from "@civic/design";
 import {
   Alert,
   AppState,
@@ -594,7 +595,7 @@ export default function Home() {
                         {ticket.ref}
                       </Text>
                       <Text>
-                        {ticket.state} · {ticket.zone}
+                        {statusLabel(ticket.state, lang)} · {ticket.zone}
                       </Text>
                       <Text>
                         Demo SLA · {new Date(ticket.deadline).toLocaleString()}

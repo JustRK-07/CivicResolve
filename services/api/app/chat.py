@@ -132,7 +132,8 @@ async def message(id: str, body: Message, db=DB, u=AUTH):
             "message.delta",
             {
                 "text": " · ".join(
-                    f"{r['code']} / {r['zone']} {r['hours']}h" for r in cat["items"]
+                    f"{r['label']} {r['hours']}h"
+                    for r in {item["code"]: item for item in cat["items"]}.values()
                 )
             },
         )
@@ -147,13 +148,13 @@ async def message(id: str, body: Message, db=DB, u=AUTH):
     code = (suggest(text) if "C001" in codes else guess(text)) or data.get("category")
     model = "rules-v1"
     risk = p.risky or data.get("risk", False)
-    if not code and not risk:
+    if not risk and (os.getenv("MODEL_VERSION") or not code):
         try:
             result = await asyncio.wait_for(
                 asyncio.to_thread(predict, text, cat["pack"], codes), 4
             )
             if result:
-                code = result["category"]
+                code = code or result["category"]
                 model = result["version"]
             if not code and os.getenv("LOCAL_LLM"):
                 code = await provider(text, codes)
@@ -332,7 +333,10 @@ slot = asyncio.Semaphore(1)
 async def audio(id: str, file: UploadFile, consent: bool = False, db=DB, u=AUTH):
     await scoped_chat(db, u, id)
     require(
-        consent and file.content_type in ("audio/mp4", "audio/webm", "audio/m4a"), 415
+        consent
+        and file.content_type
+        in ("audio/mp4", "audio/webm", "audio/m4a", "audio/x-m4a"),
+        415,
     )
     require(
         os.getenv("WHISPER_PATH") and not slot.locked(),

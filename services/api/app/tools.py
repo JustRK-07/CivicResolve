@@ -1,12 +1,14 @@
 from collections import Counter
+from typing import Literal
 
 from fastapi import APIRouter
 from sqlalchemy import select
 
 from .actions import find, record, resolution, status
 from .api import AUTH, DB, authorized, queue
-from .db import Action, Case, Incident, utc
-from .domain import Confirm, owned, require, view
+from .db import Action, Case, Incident, Pack, utc
+from .domain import Confirm, audit, mapping, owned, require, view
+from .privacy import mask
 
 router = APIRouter(prefix="/api/v1")
 
@@ -75,3 +77,61 @@ async def alerts(db=DB, u=AUTH):
             )
         )
     ]
+
+
+class Correction(Confirm):
+    category: str
+    consent: Literal[True]
+
+
+@router.post("/officer/{ref}/correction")
+async def correct(ref: str, body: Correction, db=DB, u=AUTH):
+    c, _ = await authorized(db, u, ref)
+    require(
+        not c.restricted
+        and c.version == body.version
+        and body.category != c.details["category"]
+        and not await find(db, c, "correction"),
+        409,
+    )
+    cat, _ = await mapping(db, c.pack, dict(c.details, category=body.category))
+    require(not cat.sensitive and not cat.hidden and (await db.get(Pack, c.pack)).demo)
+    a = await record(
+        db, c, "correction", dict(category=cat.code, consent=True), u.id, False
+    )
+    return {"id": a.id}
+
+
+@router.get("/supervisor/corrections")
+async def corrections(db=DB, u=AUTH):
+    require(u.role == "supervisor")
+    allowed = {r["ref"] for r in await queue(db, u) if not r["restricted"]}
+    result = []
+    for a in await db.scalars(
+        select(Action).where(Action.ref.in_(allowed), Action.kind == "correction")
+    ):
+        c = await db.get(Case, a.ref)
+        if not a.payload.get("consent"):
+            continue
+        audit(db, c, u.id, "correction export")
+        result.append(
+            dict(
+                description=mask(c.details["description"]).text,
+                category=a.payload["category"],
+                pack=c.pack,
+            )
+        )
+    return result
+
+
+@router.post("/supervisor/{ref}/acknowledge")
+async def acknowledge(ref: str, body: Confirm, db=DB, u=AUTH):
+    c, _ = await authorized(db, u, ref)
+    require(u.role == "supervisor" and not c.restricted and c.version == body.version)
+    alert = await find(db, c, "breach") or await find(db, c, "pre_breach")
+    require(alert, 409)
+    kind = "ack_" + alert.kind
+    a = await find(db, c, kind) or await record(
+        db, c, kind, dict(alert=alert.id), u.id, False
+    )
+    return {"id": a.id}

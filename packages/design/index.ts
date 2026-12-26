@@ -106,3 +106,18 @@ export const labels = {
     "सिंक करें",
   ],
 };
+export function statusLabel(state: string, lang: Locale) {
+  const messages: Record<string, [string, string]> = {
+    SUBMITTED: ["सादर केले", "दर्ज हुई"],
+    TRIAGED: ["तपासले", "जाँच हुई"],
+    ASSIGNED: ["विभागाकडे पाठवले", "विभाग को भेजी"],
+    HUMAN_REVIEW: ["अधिकाऱ्यांकडे तपासणीसाठी", "अधिकारी की समीक्षा"],
+    IN_PROGRESS: ["काम सुरू", "कार्य जारी"],
+    RESOLVED: ["निराकरण झाले", "समाधान हुआ"],
+    CLOSED: ["बंद", "बंद"],
+    REOPENED: ["पुन्हा उघडले", "दोबारा खुली"],
+  };
+  return lang === "en"
+    ? state
+    : (messages[state]?.[lang === "mr" ? 0 : 1] ?? state);
+}
