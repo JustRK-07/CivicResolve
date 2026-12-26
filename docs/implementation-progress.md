@@ -112,3 +112,15 @@ Checks included npm test and git diff --cached --check. Changed files including 
 - services/api/app/importer.py
 - services/api/app/lexicon.py
 - tests/test_pack.py
+
+## 05 · Decision graph
+
+scripts/check.sh passed 17 tests, then pytest tests/benchmark.py passed. See performance.md. In-process node checkpoints and durable final analysis support retry. A crash before join reruns reads. E5 indexing and Langfuse ingestion require weights and credentials. Local lexical retrieval active. Next durable actions.
+
+Checks included npm test and git diff --cached --check. Changed files including this log
+
+- docs/performance.md
+- services/api/app/graph.py
+- services/api/app/retrieval.py
+- tests/benchmark.py
+- tests/test_api.py

@@ -119,3 +119,20 @@ async def test_conversation(client, msg):
     events = (await client.get("events")).json()
     assert "9876543210" not in str(events)
     assert (await client.get("events?after=" + str(events[-1]["seq"]))).json() == []
+
+
+async def test_graph(client):
+    from services.api.app.graph import read, run_graph
+
+    a = await create(client)
+
+    async def fail(name, c):
+        if name == "jurisdiction":
+            raise TimeoutError
+        return await read(name, c)
+
+    r = await run_graph(a["ref"], 1, reader=fail)
+    assert r["decision"] == "MANUAL"
+    assert (await run_graph(a["ref"], 1))["run"] == r["run"]
+    b = await create(client, "harassment")
+    assert "retrieval" not in await run_graph(b["ref"], 1)
