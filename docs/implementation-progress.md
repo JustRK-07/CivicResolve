@@ -159,3 +159,20 @@ Checks included npm test and git diff --cached --check. Changed files including 
 - services/api/app/main.py
 - services/api/app/sync.py
 - tests/test_api.py
+
+## 08 · Linux desktop
+
+npm test passed 22 tests. npm run package -w desktop -- --linux produced AppImage. node scripts/desktop.mjs launched sandboxed Electron using a local byte-identical preinstalled root-owned helper symlink, signed in, submitted a Marathi draft and displayed ASSIGNED. Memory-only storage under automation. Window manager maximized during resize, narrow verification outstanding. Windows and signing untested. Next native mobile UI.
+
+Checks included npm test and git diff --cached --check. Changed files including this log
+
+- .github/workflows/package.yml
+- apps/desktop/main.cjs
+- apps/desktop/package.json
+- apps/desktop/src/main.tsx
+- apps/desktop/src/style.css
+- apps/desktop/vite.config.mts
+- package-lock.json
+- package.json
+- scripts/desktop.mjs
+- scripts/live.py
