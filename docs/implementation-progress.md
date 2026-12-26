@@ -90,3 +90,25 @@ Checks included npm test and git diff --cached --check. Changed files including 
 - services/api/app/chat.py
 - services/api/app/main.py
 - tests/test_api.py
+
+## Dataset update · HackFusion
+
+Read the guide and all headers. Imported twice with unchanged digest, 800 histories and 30 categories across 16 talukas. Ran ml.pipeline train --folder Datasets (282 train, 80 held out, macro F1 0.476, zero coverage at 0.90), ml.sla and scripts/check.sh (16 tests passed). No trained duplicate or calibrated SLA service. Next wire scoped retrieval.
+
+Checks included npm test and git diff --cached --check. Changed files including this log
+
+- .gitignore
+- Makefile
+- compose.pack.yaml
+- docs/models.md
+- ml/pipeline.py
+- ml/sla.py
+- services/api/alembic/versions/4b69a84ce0cb_hackfusion.py
+- services/api/app/api.py
+- services/api/app/chat.py
+- services/api/app/db.py
+- services/api/app/domain.py
+- services/api/app/hackfusion.py
+- services/api/app/importer.py
+- services/api/app/lexicon.py
+- tests/test_pack.py

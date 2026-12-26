@@ -9,3 +9,7 @@ local:
 up:
 	python3 scripts/configure.py
 	docker compose up --build -d --wait
+pack:
+	python3 scripts/configure.py
+	OPENBLAS_NUM_THREADS=1 uv run python -m ml.pipeline train --folder Datasets >.training.log
+	MODEL_VERSION=$$(cat artifacts/char.sha256) docker compose -f compose.yaml -f compose.pack.yaml up --build -d --wait

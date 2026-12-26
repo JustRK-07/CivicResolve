@@ -25,6 +25,7 @@ from .domain import (
     snapshot,
     view,
 )
+from .lexicon import suggest
 from .privacy import mask
 
 router = APIRouter(prefix="/api/v1")
@@ -143,7 +144,7 @@ async def message(id: str, body: Message, db=DB, u=AUTH):
     )
     data = chat.draft.copy()
     text = p.text
-    code = guess(text) or data.get("category")
+    code = (suggest(text) if "C001" in codes else guess(text)) or data.get("category")
     model = "rules-v1"
     risk = p.risky or data.get("risk", False)
     if not code and not risk:
@@ -164,6 +165,8 @@ async def message(id: str, body: Message, db=DB, u=AUTH):
         (z for z in sorted(zones) if z.casefold() in text.casefold()),
         data.get("zone", ""),
     )
+    if "नांदेड" in text and "Nanded" in zones:
+        zone = "Nanded"
     if re.search("उत्तर", text) and "North" in zones:
         zone = "North"
     if re.search("मध्य", text) and "Central" in zones:

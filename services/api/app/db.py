@@ -62,6 +62,7 @@ class Department(Record, Base):
 
 
 class Category(Record, Base):
+    policy_data: M[dict | None]
     __tablename__ = "categories"
     department: M[str] = col(ForeignKey("departments.id"))
     code: M[str]
@@ -73,6 +74,7 @@ class Category(Record, Base):
 
 
 class History(Record, Base):
+    outcome: M[dict | None]
     __tablename__ = "history"
     category: M[str] = col(ForeignKey("categories.id"))
     source: M[str]

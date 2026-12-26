@@ -84,14 +84,25 @@ def train(folder=FIX, e5=False):
     elif len(rows) < 30:
         raise ValueError("insufficient history")
     else:
-        train_rows, test = split(rows)
+        # Hold out one later template per class, remove all copies from training.
+        ordered = sorted(rows, key=lambda r: r["opened"])
+        cutoff = ordered[int(len(rows) * 0.8)]["opened"]
+        hold = {r["label"]: r["group"] for r in ordered if r["opened"] >= cutoff}
+        train_rows = [
+            r
+            for r in ordered
+            if r["opened"] < cutoff and r["group"] not in hold.values()
+        ]
+        test = [
+            r for r in ordered if r["opened"] >= cutoff and r["group"] in hold.values()
+        ]
     texts = [r["text"] for r in train_rows]
     y = [r["label"] for r in train_rows]
     if len(set(y)) < 2:
         raise ValueError("insufficient classes")
     meta = dict(
         pack=digest,
-        usage="DEMO_ONLY" if demo else "RESEARCH_ONLY",
+        usage="DEMO_ONLY",
         method="E5" if e5 else "char",
         seed=41,
         sklearn=sklearn.__version__,

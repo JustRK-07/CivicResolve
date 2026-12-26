@@ -15,6 +15,14 @@ FIX = Path("data/fixtures")
 
 
 def parse(folder):
+    if (
+        (folder / "department_directory.csv")
+        .read_text(encoding="utf-8-sig")
+        .startswith("department_id,")
+    ):
+        from .hackfusion import unpack
+
+        return unpack(folder)
     digest = hashlib.sha256()
 
     def rows(name, header):
@@ -90,8 +98,8 @@ def parse(folder):
 
 async def activate(folder=FIX, seed=False):
     digest, depts, cats, hist = parse(folder)
-    demo = folder.resolve() == FIX.resolve()
-    if not demo:
+    demo = folder.resolve() == FIX.resolve() or all(h.outcome for h in hist.values())
+    if folder.resolve() != FIX.resolve():
         from .privacy import mask
 
         for row in hist.values():
@@ -120,6 +128,10 @@ async def activate(folder=FIX, seed=False):
                 ("north", "reviewer", "care", "North"),
                 ("supervisor", "supervisor", "utilities", "Central"),
                 ("admin", "admin", None, None),
+                ("water", "officer", "D002", "Nanded"),
+                ("lead", "supervisor", "D002", "Nanded"),
+                ("safety", "reviewer", "D017", "Nanded"),
+                ("routing", "officer", "D020", "Nanded"),
             ]:
                 if not await db.get(User, name):
                     db.add(

@@ -1,0 +1,8 @@
+services:
+  api:
+    volumes:
+      - ./Datasets:/pack:ro
+      - ./artifacts:/app/artifacts:ro
+    environment:
+      MODEL_VERSION: ${MODEL_VERSION}
+    command: sh -ec 'alembic upgrade head && python -m services.api.app.importer /pack --seed && exec uvicorn services.api.app.main:app --host 0.0.0.0 --no-access-log'

@@ -108,7 +108,13 @@ async def catalog(db=DB, u=AUTH):
     return dict(
         pack=pack,
         items=[
-            dict(code=c.code, zone=d.zone, department=d.code, hours=c.hours)
+            dict(
+                code=c.code,
+                zone=d.zone,
+                department=d.code,
+                hours=c.hours,
+                label=(c.policy_data or {}).get("subcategory", c.code),
+            )
             for c, d in rows
         ],
     )

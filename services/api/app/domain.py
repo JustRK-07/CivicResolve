@@ -23,6 +23,7 @@ from .db import (
     uid,
     utc,
 )
+from .lexicon import suggest
 from .privacy import mask, seal
 
 
@@ -80,9 +81,14 @@ def policy(cat, d, verified=False):
         d["urgency"] in ("high", "unknown")
         or not d.get("affected")
         or cat.code == "other"
+        or (cat.policy_data and d.get("confidence", 0) < 0.9)
     ):
         return "MANUAL"
-    if cat.eligible and cat.code == "receipt" and d.get("confidence", 0) >= 0.9:
+    if (
+        cat.eligible
+        and cat.code in ("receipt", "C028")
+        and d.get("confidence", 0) >= 0.9
+    ):
         return "RESOLVE" if verified else "MOCK_ONLY"
     return "ASSIGN"
 
@@ -185,7 +191,18 @@ async def edit(db, u, chat, d):
         description=protected.text,
         risk=protected.risky or bool(chat.draft.get("risk")),
         entities=list(protected.entities),
-        confidence=1.0 if exact and cat.code == "receipt" else 0.0,
+        confidence=1.0
+        if (exact and cat.code == "receipt")
+        or (
+            cat.policy_data
+            and suggest(protected.text) == cat.code
+            and (
+                cat.code != "C028"
+                or protected.text.lower().strip(" .")
+                in {"complaint routed to wrong department", "wrong department"}
+            )
+        )
+        else 0.0,
     )
     if d.consent and protected.entities and not cat.hidden:
         v = Vault(
