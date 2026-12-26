@@ -1,97 +1,240 @@
+<img src="packages/design/civicresolve.svg" width="76" alt="CivicResolve chat and checkmark logo">
+
 # CivicResolve · Nanded
 
-A multilingual civic grievance chatbot for HackFusion 4.0. Citizens report issues in **Marathi, Hindi, English, or code-mixed text/voice**, inspect an editable masked draft, and explicitly confirm. FastAPI commits a canonical `CR-*` reference via transactional outbox, Celery/LangGraph runs five scoped checks concurrently with contextual `pgvector` E5 retrieval and optional redacted LLM triage synthesis, and staff act inside the same role-scoped backend. All departments, history, SLAs, and operations are synthetic.
+[![Checks](https://github.com/jwrhw7tueydwtt7575g/CivicResolve/actions/workflows/check.yml/badge.svg)](https://github.com/jwrhw7tueydwtt7575g/CivicResolve/actions/workflows/check.yml)
+![Languages](https://img.shields.io/badge/languages-MR%20%C2%B7%20HI%20%C2%B7%20EN-08766b)
+![Geography](https://img.shields.io/badge/offline_map-16_talukas-185567)
+![Demo](https://img.shields.io/badge/data-synthetic-a95423)
 
-[Architecture & System Design](docs/architecture.md) · [Benchmarks](docs/benchmarks.md) · [Model Card](docs/models.md) · [Verification Report](docs/test-results.md) · [Security](docs/security.md) · [OpenAPI](docs/openapi.json) · [Demo Guide](docs/demo.md)
+**Report a civic issue, follow its progress and see verified updates for your area.** CivicResolve is a multilingual grievance assistant built for HackFusion 4.0. A citizen can ask about water supply in Bhokar, read an officer's update on the map, then start a report with the town already selected.
 
-## Key Verified Benchmarks
+**This is a demonstration using synthetic cases.** It has no connection to a municipal dispatch service. Notifications and work orders are simulated. Use fictional details, photos and audio.
 
-| Metric | Baseline | Upgraded (Measured) |
-|---|---:|---:|
-| Category macro-F1 (exact 80-row holdout) | `0.4762` (`cov@0.90=0.0`) | **`0.8217`** local `E5-base` (`100%` prec @ `42.5%` cov) · `0.8750` Sarvam · **`1.0000`** `deepseek-v4-flash` |
-| Category macro-F1 (LOTO-51 templates) | `0.235` (`Top-3: 0.353`) | **`0.8453`** (`Top-3: 0.9608`) local `E5-base` |
-| Multilingual 66 queries (MR/HI/mix/EN) | `0.183` | **`0.874`** v1 / **`0.9166`** v2 (in-repo) local `E5-base` · `0.9687` Sarvam · **`1.0000`** `deepseek-v4-flash` |
-| Contextual RAG (`pgvector`, 673 rows) | `R@1 0.157 / R@3 0.333` | **LOTO-EN `R@1 0.706 / R@3 0.922`** · **Multi-66 `R@1 0.894 / R@3 0.985`** |
-| Voice STT (MR / HI / EN WebM & M4A) | Unavailable | **Sarvam `saaras:v4` (`409–565 ms`, exact)** + local **`faster-whisper-small` (`int8` CPU)** fallback |
-| Observability | Local events only | **Live Langfuse v2 (`:3090`, 6 spans)** + Prometheus (`:9098`) / Grafana (`:3080`) |
-| Android APK | Prebuild only | **`app-release.apk` (`74 MB`, v2 signed, SQLCipher + Hermes `arm64-v8a`/`x86_64`)** |
-| Dependency Security (`npm audit`) | `14` (`6` high, `8` moderate) | **`0 vulnerabilities`** (`pip-audit`: 1 unpatched upstream Pillow CVE mitigated + TIFF test) |
+[Run the demo](#run-the-demo) · [Walkthrough](#walkthrough) · [Privacy](#privacy-and-case-controls) · [Benchmarks](#benchmarks) · [Engineering](#engineering-guide) · [Testing](#testing-and-packaging)
 
-See [docs/benchmarks.md](docs/benchmarks.md) for full methodology, split hygiene, SLA diagnostics, and concurrency numbers.
+![Satellite view of Nanded district with 16 labelled town pins and a verified water supply advisory](docs/images/satellite.jpg)
 
-## System Architecture
+## Run the demo
 
-```mermaid
-flowchart LR
-  Clients["Electron Desktop & Expo SQLCipher Mobile"] --> API["FastAPI + Scoped JWT + Argon2"]
-  API --> Guard["Local PII Masking + Risk Gate"]
-  Guard --> Intake["Lexicon -> Local E5-base -> Optional Masked LLM"]
-  Guard --> Voice["Consent STT: Sarvam saaras:v4 -> faster-whisper-small"]
-  Intake --> Consent{"Exact Confirmation"}
-  Consent -->|Yes| DB[("PostgreSQL 17 + pgvector + Outbox")]
-  Consent -->|Edit| Intake
-  DB --> Beat["Celery Beat + Redis"]
-  Beat --> Graph["LangGraph (5 Parallel Checks, max_concurrency=3)"]
-  Graph --> Synth["Optional Redacted Synthesis (Non-Restricted Only)"]
-  Graph --> LF["Langfuse v2 (:3090)"]
-  Graph --> Gate{"Fresh Policy & Version"}
-  Gate -->|Restricted / Manual| Staff["Human Reviewer Queue"]
-  Gate -->|Permitted| Mock["Mock Work Order + Independent Verifier"]
-  Mock --> DB
-  Staff --> DB
-  DB -->|Scoped Replay / SSE| Clients
-```
+Use Node.js 24, npm, Python 3.12, uv, Make, Docker Compose v2 and a graphical desktop with a working Chromium sandbox. A fresh clone includes a small Nanded demo with 16 talukas, 15 example categories, seven department codes and six public advisories. It needs neither the challenge CSVs nor external provider credentials.
 
-Deep dives on privacy boundaries, state transitions, database schema, offline sync, and security controls live in [docs/architecture.md](docs/architecture.md).
-
-## Quick Start
-
-Requirements: Node 24, npm, Python 3.12, `uv`, Make, and Docker with Compose. Keep the three HackFusion CSVs in `Datasets/`.
-
-```sh
-# 1. Generate local .env secrets and install dependencies
+~~~sh
+git clone https://github.com/jwrhw7tueydwtt7575g/CivicResolve.git
+cd CivicResolve
 make setup
-
-# 2. (Optional) Start local Langfuse v2 observability on 127.0.0.1:3090
-docker compose --profile langfuse up -d --wait langfuse-db langfuse
-
-# 3. Train models, build full ML stack (torch+cpu, E5, Whisper), and reindex pgvector
-make pack
-
-# 4. (Optional, development only) Seed synthetic officer-verified regional advisories for the Area Map
-docker compose -f compose.yaml -f compose.pack.yaml exec -T api python -m services.api.app.advisories --seed-demo
-
-# 5. Launch hardened Electron desktop client
+make demo
 npm run desktop
-```
+~~~
 
-For lightweight starter fixtures without `Datasets/`, run `make up` instead of `make pack`. All development accounts share the generated `DEMO_PASSWORD` in your ignored `.env` (`citizen`, `second`, `water`, `lead`, `safety`, `routing`, plus the regional-demo supervisors `roads`, `lights`, `sanitation`, `transport`). Never use real citizen data or real passwords.
+1. Open the ignored local `.env` file and find `DEMO_PASSWORD`. Setup generates a random password on first use. Keep the file private.
+2. Sign in as `citizen`. Choose **Regional News** to ask about the featured area, then click **Open on map**. You can also press **Ctrl+M**.
+3. Select **Nanded** for water maintenance, **Bhokar** for a delayed repair or **Loha** for a completed streetlight job. Seeded estimates run from the time of first import.
+4. For a conversation with an officer, submit a water complaint in Nanded using category `C004`. Sign out and sign back in as `water` to reply. The development accounts share the generated password.
 
-Every case card also includes a collapsible **Case thread** (masked two-way citizen↔staff messages with audit references and simulated `mock_notify` records) and, for non-protected cases, an optional citizen-consented callback request/share/revoke flow whose contact is stored only as 7-day AES-GCM ciphertext and each officer access is audit-logged. Protected cases allow only the anonymous masked thread with the scoped reviewer (all callback endpoints return `403`). DB-enforced citizen flood controls apply per case/account (30s cooldown, 5/hour, 3 consecutive unanswered, 20/episode, 15/day across cases, callback request/consent caps) with `429`/`Retry-After` + live `quota` in the thread UI; `callback-revoke` and staff responses are never rate-limited. Open cases that are overdue or silent for 24h can use the gated **Escalate to department head** action (capped 1/case/48h and 2/account/7d; restricted cases route only to the scoped reviewer).
+The API binds to `127.0.0.1:8741`. Check [readiness](http://127.0.0.1:8741/health/ready) and the [development API explorer](http://127.0.0.1:8741/docs). Swagger, ReDoc and the live schema are disabled outside development. A [static OpenAPI snapshot](docs/openapi.json) covers 42 paths.
 
-The desktop **Area Map** tab (also `Ctrl+M`) shows the 16-taluka schematic Nanded map with officer-verified regional advisories, ETA states (`On track` / `Delayed` / `Verified Done`), k-anonymized active-problem counts (`>= 3` only), feedback buttons, and chat integration ("What is going on in Bhokar?" returns a grounded status card with **Open on map**). All advisory content is synthetic and verified only by signed-in human staff.
+~~~sh
+docker compose -f compose.yaml -f compose.demo.yaml ps
+docker compose -f compose.yaml -f compose.demo.yaml logs --tail=60 api worker
+docker compose -f compose.yaml -f compose.demo.yaml stop
+~~~
 
-Optional providers (configured only by pasting real keys into the ignored `.env`; `make setup` leaves them blank):
-- `SARVAM_API_KEY` + `VOICE_PROVIDER=auto`: enables `saaras:v4` STT (with offline `faster-whisper-small` fallback) and `sarvam-105b-conversations` masked fallback classifier.
-- `CMD_API_KEY` + `ORCH_LLM_URL` + `ORCH_LLM_MODEL=deepseek/deepseek-v4-flash`: enables optional redacted LangGraph officer triage synthesis (strictly skipped on restricted cases) and fallback classification.
-- `OCR_SPACE_KEY`: enables consent-gated evidence photo OCR via the OCR.space free API (Latin-script text only per provider docs; 1 MB free-tier limit handled by in-process downscaling; masked output stored encrypted and shown in officer evidence view).
-- Local model weights (`models/multilingual-e5-base`, `models/faster-whisper-small`), trained artifacts (`artifacts/`), `Datasets/`, `.env`, installers, and APKs are excluded from Git.
+Only run one stack on the default port at a time. `make demo` uses its own Compose project, `civicresolve-demo`. The smaller `make up` and `make local` fixtures use Central and North for development tests. The full challenge workflow is described [below](#full-challenge-pack).
 
-## Repository Map
+### Demo accounts
 
-| Path | Responsibility |
+| Account | What to try |
 |---|---|
-| `apps/desktop` | Hardened Electron, React, Vite, Tailwind, Motion, `safeStorage` SQLite cache |
-| `apps/mobile` | Expo SDK 55 Router, recording, photo evidence, location, SQLCipher, Hermes `query-string` shim |
-| `packages` | Shared `@civic/contracts` sync/state client, `@civic/design` MR/HI/EN locale tokens and the bundled schematic `nandedMap.ts` taluka geometry (offline, no tiles/SDK) |
-| `services/api/app` | Auth, PII privacy guard, policy gates, multilingual intake, hybrid STT, contextual `pgvector` RAG, LangGraph orchestrator, outbox commands, replay/SSE, regional advisories feed (`regions.py`, `advisories.py`) |
-| `services/worker` | Celery outbox pump, dispatch, SLA/vault scanner, pgvector indexing |
-| `ml` | Reproducible SHA-256 JSON classifier (`char` & `E5-base exemplar-max`) and leak-free SLA diagnostic |
-| `infra` | Prometheus and Grafana provisioning |
-| `tests` / `scripts` | 68 regression tests, graph benchmark, load driver, Electron demo + Area Map (`map-e2e.mjs`) and case-thread/callback/quota/escalation (`thread-e2e.mjs`) click-through automation |
+| `citizen`, `second` | Create separate reports, review drafts, add evidence, vote and follow case threads |
+| `water` | Review Nanded water cases, respond, request consent for a callback and update the local ETA |
+| `lead` | Supervise the water department across the district |
+| `roads`, `lights`, `sanitation`, `transport` | Manage advisories for the corresponding department |
+| `safety` | Review protected Nanded cases through an anonymous masked thread |
+| `routing` | Inspect the routing queue within its assigned scope |
 
-## Remaining External Items
+## Walkthrough
 
-- **Physical Android device & signing**: APK compiles and verifies locally (`apksigner` v2 preview keystore); physical device testing, production signing, and iOS Xcode builds require target hardware/credentials.
-- **Public Langfuse URL**: Local Langfuse v2 is verified on `127.0.0.1:3090`; an internet-accessible trace link requires external hosting or Langfuse Cloud credentials.
-- **Pillow `CVE-2026-137940`**: No patched release exists above `13.0.0` on PyPI yet; mitigated by strict `formats=["JPEG", "PNG"]` without `ImageMath` (covered by HTTP `422` TIFF test).
+![Sign-in screen with the circular assistant and English, Hindi and Marathi language controls](docs/images/welcome.jpg)
+
+### Start in Marathi, Hindi or English
+
+Type a description, use the locally translated shortcuts, or record audio when speech recognition is configured. The assistant collects the area, category, urgency and number of people affected. Review the masked draft, correct mistakes and explicitly confirm the version that will be submitted. A suggested category can be changed.
+
+The circular assistant stays in place. A small snowfall appears only above the message bar. Use the snowflake control to turn it off. Reduced motion stops the animation. **Ctrl+K** opens conversation search and **Ctrl+J** focuses the composer.
+
+### How a chat gets its answers
+
+The [home actions](packages/design/actions.ts) use the signed-in account's open, non-protected cases, active service catalogue and published regional feed. With a new account you can explore a featured notice, browse the district or look up service timelines. An open case can replace a shortcut. Overdue areas take priority and resolved notices leave the active list. A new advisory triggers a refresh through the event stream.
+
+- **Regional question** — The assistant checks the requested area against the current pack, queries public notices and eligible aggregates, and returns the same records as the map. Selecting a different area changes the query. A region without news has no invented update.
+- **Complaint** — The assistant matches the current catalogue, configurable language patterns and optional local classifier. Unambiguous imported labels work even for new service codes. It asks for missing fields, presents a draft and waits for confirmation.
+- **After confirmation** — LangGraph runs retrieval, duplicate detection, jurisdiction, impact and deadline checks. A separate policy gate verifies scope, risk and version before routing work to a human or allowing a simulated action. A language model cannot override this gate.
+- **Data boundaries** — The [public demo policy](data/fixtures/nanded-services.json) and [sample advisories](data/fixtures/advisories.json) populate the demonstration. Production-style reads use the active database. [Language patterns](services/api/app/category_patterns.json), translations and safety rules are explicit. A clean clone does not contain the private training corpus or trained weights.
+
+![Chat with subtle snow along the message bar, live action cards and evidence and microphone controls](docs/images/chat.jpg)
+
+### Explore the district
+
+The **Satellite** layer uses a bundled NASA Terra MODIS image from 20 January 2025. **District** shows simplified taluka outlines. Both layers work without map keys or network tile requests. Choose a town, zoom up to 3×, or reset to the full district. Desktop supports keyboard selection with Enter or Space. Mobile also offers a scrollable list of towns.
+
+Pins mark **town centres**, never the locations of private reports. A number shows active public advisories. Desktop green dots mark verified updates. Satellite imagery is historical and regional in resolution. The date of the image has no bearing on the freshness of a news item. See [map credits, projection and boundary caveats](docs/map.md).
+
+![District layer zoomed to a delayed road repair in Bhokar](docs/images/district.jpg)
+
+Officers publish scoped updates and supervisors can cover their department across talukas. Citizens see **On track**, **Delayed** or **Verified Done**, a timestamp and an estimate when provided. Select the verified badge to inspect the role, department, audit reference, verification time and version. Vote **Still active** or **Confirm fixed**. Feedback alone cannot close a case.
+
+| Ask a local question | Browse in Marathi |
+|---|---|
+| ![Bhokar news card in chat with map and reporting actions](docs/images/region.jpg) | <img src="docs/images/marathi.jpg" width="310" alt="Narrow dark-mode Marathi map with Bhokar selected"> |
+| “What is going on in Bhokar?” reads the same regional data as the map. | “भोकरमध्ये काय चालले आहे?” and “भोकर में क्या चल रहा है?” open the corresponding regional summary. |
+
+Fresh advisories, verification, feedback and syncing need the API. Offline access depends on the last successful sync. The map artwork remains available even without a cached response. The client caches the region summary and the most recently loaded detail.
+
+## Privacy and case controls
+
+### Masked thread and callback vault
+
+- Case messages pass through local masking for recognized phone numbers, emails, Aadhaar and PAN patterns, introductions and address patterns. Messages carry audit references and `mock_notify` records. The service sends no SMS, WhatsApp or email. Pattern matching can miss unusual phrasing, so review the preview and use synthetic data.
+- Staff access requires matching scope. Protected cases use the assigned reviewer and hide identity. All callback routes return `403` for these cases. Closed cases reject new messages and callback requests. A citizen can still withdraw an existing consent.
+- A callback request does not disclose a number. The citizen must explicitly opt in. The vault encrypts contact details with AES-GCM bound to the case. Access expires after seven days. The worker purges expired rows, and each authorized reveal is audited.
+- Revocation deletes the encrypted row immediately. Repeating a revoke leaves no duplicate notice. Re-sharing after a revoke requires a fresh officer request. The revoke endpoint remains available when message, callback or general IP quotas are full.
+- The active problems panel suppresses groups with fewer than **three eligible reports**. The zone total sums only visible groups. Sensitive, hidden and restricted cases are excluded.
+
+![Synthetic citizen thread with live cooldown, escalation gate and revoke button. No contact details are shown.](docs/images/thread.jpg)
+
+### Default quotas
+
+| Action | Rule |
+|---|---|
+| Citizen reply | 30 seconds between messages, five per hour per case |
+| Case conversation | 20 citizen messages per episode and at most three unanswered |
+| Account | 15 citizen messages across cases per rolling day |
+| Callback | One unanswered request and two shares or updates per case in 24 hours |
+| Escalation eligibility | Overdue or 24 hours without a qualifying response |
+| Escalation frequency | Once per case per 48 hours and twice per account per seven days |
+| Protected escalation | Scoped reviewer only |
+
+The database enforces thread quotas across workers. Blocked requests return HTTP `429` with `Retry-After`. Repeated violations of a given limit share an audit window. The UI shows remaining replies and a live cooldown. Officers can reply without consuming citizen quotas. See [security controls](docs/security.md) and [implementation](services/api/app/thread.py).
+
+### Evidence, voice and optional providers
+
+| Capability | Default and data boundary |
+|---|---|
+| Evidence | JPEG and PNG validation, upload integrity checks, image re-encoding and encrypted storage |
+| Photo OCR | Requires explicit photo consent and `OCR_SPACE_KEY`. The configured OCR.space flow sends an image to the provider, supports Latin-script text and masks and encrypts extracted text for scoped evidence review. |
+| Speech | `VOICE_PROVIDER=auto` tries Sarvam when configured and can fall back to a locally installed faster-whisper model. Remote transcription sends the consented audio itself. Local Whisper runs on the API host. |
+| Text AI | Local rules and optional multilingual E5 run first. Optional Sarvam and CommandCode text requests use masked, non-risky input. Restricted workflows bypass external synthesis. |
+| Offline state | Electron uses OS-backed safe storage when available and can fall back to memory only. Expo uses SQLCipher and per-account keys in SecureStore. Pending edits and uploads sync after reconnection. |
+
+Keep `SARVAM_API_KEY`, `OCR_SPACE_KEY`, `CMD_API_KEY` and observability secrets out of source control. For optional orchestration set the provider URL and model through `ORCH_LLM_URL` and `ORCH_LLM_MODEL`. The demo does not require these services. Review provider privacy and retention terms before enabling uploads.
+
+## Benchmarks
+
+The following reruns used the private synthetic challenge pack. It has 800 historical rows, 30 categories and 20 departments across 16 talukas. Excluding five protected categories leaves 673 eligible examples and **51 distinct normalized templates**. The small number of templates limits how far these results generalize.
+
+| Local multilingual E5-base evaluation | Macro-F1 | Additional measurement |
+|---|---:|---|
+| Time-aware holdout, 282 training rows and 80 test rows | **0.8217** | Accuracy 0.8250 |
+| Leave one template out, 51 folds | **0.8453** | Top-3 accuracy 0.9608 |
+| [Multilingual diagnostic v2](ml/eval_protocol_c_v2.json), 66 prompts | **0.9166** | Coverage 69.7% at threshold 0.84 |
+
+The v2 language scores were **0.8400 Marathi**, **0.9467 Hindi**, **1.0000 English** and **1.0000 mixed**. English and mixed each have just eight prompts. At the 0.84 threshold, precision was 1.0000 on the accepted subset of v2. Lower-confidence cases still need review. The original multilingual v1 score was 0.874. The two sets contain different questions.
+
+A previous contextual pgvector evaluation recorded recall@3 of 0.922 on the English template test and 0.985 on the original multilingual test. The [benchmark report](docs/benchmarks.md) separates those historical retrieval and provider results from the latest local classifier reruns. See the [model card](docs/models.md) for calibration and exclusions.
+
+### Local workflow timing
+
+The SQLite microbenchmark ran 20 iterations per configuration without persisting the graph output. The simulated I/O reader adds 10 ms per read. These measurements describe internal graph execution on one host, excluding network, UI and provider latency.
+
+| Reader | Execution | Median | p95 | Errors |
+|---|---|---:|---:|---:|
+| Local | Sequential | 10.60 ms | 16.13 ms | 0 |
+| Local | Parallel | 13.66 ms | 15.86 ms | 0 |
+| Simulated I/O | Sequential | 69.28 ms | 71.13 ms | 0 |
+| Simulated I/O | Parallel | 35.59 ms | 37.38 ms | 0 |
+
+Parallel execution helped most when reads waited on I/O. The sequential local reader had the lower median. Reproduce with `uv run pytest -q -s tests/benchmark.py`.
+
+## Engineering guide
+
+~~~mermaid
+flowchart LR
+  D[Electron] --> API[FastAPI]
+  M[Expo] --> API
+  API --> Guard[Masking and risk checks]
+  Guard --> Draft[Editable draft]
+  Draft -->|Citizen confirms| DB[(PostgreSQL and pgvector)]
+  Guard --> Local[Rules and E5]
+  Local --> Draft
+  API --> News[Regional feed]
+  News --> DB
+  DB --> Worker[Celery and Redis]
+  Worker --> Graph[LangGraph checks]
+  Graph --> Policy{Policy gate}
+  Policy --> Review[Scoped human review]
+  Policy --> Mock[Simulated action and verification]
+  Review --> DB
+  Mock --> DB
+  DB --> Events[Replay and SSE]
+  Events --> API
+~~~
+
+| Location | Responsibility |
+|---|---|
+| [Desktop](apps/desktop) | React, Electron sandbox, restricted preload bridge, map, chat and officer console |
+| [Mobile](apps/mobile) | Expo, native SVG map, encrypted local state, drafts, recording and photo capture |
+| [Shared packages](packages) | Typed API client, retry and sync logic, languages, geography and winter illustration |
+| [API](services/api/app) | Authentication, policy, intake, regional updates, evidence, callbacks, audit and event replay |
+| [Workers](services/worker) | Outbox dispatch, service deadlines, expiry scans and indexing |
+| [ML](ml) | Classifier training, evaluation and service-level diagnostics |
+| [Infrastructure](infra) | Dashboard and metrics configuration |
+
+[Architecture](docs/architecture.md) · [Design decisions](docs/decisions.md) · [Implementation log](docs/implementation-progress.md) · [Demo guide](docs/demo.md)
+
+### Full challenge pack
+
+Authorized participants can place `department_directory.csv`, `grievance_category_master.csv` and `mock_grievance_history.csv` under the ignored `Datasets/` directory. Keep the original headers. Stop the public demo first. `make pack` activates the supplied pack and trains a lexical classifier. If installed locally, `models/multilingual-e5-base/` and its sibling `multilingual-e5-base.sha256` enable the semantic workflow. Local voice weights belong under `models/faster-whisper-small/`.
+
+~~~sh
+make pack
+docker compose -f compose.yaml -f compose.pack.yaml exec -T api python -m services.api.app.advisories --seed-demo
+npm run desktop
+~~~
+
+For a standalone classifier evaluation, install the semantic extra and supply the local model. Training writes to `artifacts/`. Preserve previous artifacts if comparing runs.
+
+~~~sh
+export E5_PATH=models/multilingual-e5-base
+export E5_VERSION=$(cat models/multilingual-e5-base.sha256)
+export HF_HUB_OFFLINE=1
+uv run --extra semantic python -m ml.pipeline train --folder Datasets --e5 --label-weight 0.60
+uv run --extra semantic python -m ml.pipeline sweep --folder Datasets
+uv run --extra semantic python -m ml.pipeline evaluate --e5 --queries ml/eval_protocol_c_v2.json
+~~~
+
+Optional Compose profiles provide Prometheus on 9098, Grafana on 3080 and Langfuse on 3090. Keep local services on loopback. Credentials, model files, private datasets, databases and generated installers are excluded from Git.
+
+## Testing and packaging
+
+~~~sh
+npm run lint
+npm test
+npm audit
+npm run build -w desktop
+npm run package -w desktop -- --linux
+cd apps/mobile
+npx expo export --platform android --platform ios --max-workers 2
+~~~
+
+The latest local run passed **72 Python tests** and both TypeScript checks. A clean source checkout without the challenge data passed **71** and skipped the private pack validation. The Electron map and case-thread walkthroughs passed on isolated synthetic data. They create votes, modify example estimates and exercise case actions, so run them only on disposable test stacks. The thread script targets the full Compose database.
+
+The [verification report](docs/test-results.md) also covers a live advisory change and a new service code absent from the lexicon.
+
+The Linux AppImage and Debian packages are unsigned previews. The Android APK uses a development signing key. A device build needs an accessible, trusted HTTPS `EXPO_PUBLIC_API_URL` and a native build with SQLCipher. A JavaScript export does not establish device compatibility. Physical mobile testing, native iOS builds, production signing, privacy review and operational readiness remain open.
+
+[Verification results](docs/test-results.md) · [Platform runbook](docs/packaging.md) · [Local artifact checksums](docs/checksums.sha256)
+
+## Project tags
+
+`civic-tech` · `nanded` · `grievance-redressal` · `hackfusion` · `marathi` · `hindi` · `multilingual-nlp` · `offline-maps` · `satellite-imagery` · `fastapi` · `langgraph` · `postgresql` · `pgvector` · `react-native` · `expo` · `electron` · `privacy`

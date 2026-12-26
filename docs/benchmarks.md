@@ -2,6 +2,8 @@
 
 All measurements below were executed directly on this repository and synthetic HackFusion 4.0 dataset (`Datasets/`, SHA-256 `2e061db15ead80b9bf6405e4c5faf147fe3516a62646fd5327ac94ebf7db4d85`). Zero metrics are extrapolated or fabricated.
 
+The latest offline rerun reproduced holdout macro-F1 0.8217, LOTO macro-F1 0.8453 and multilingual v2 macro-F1 0.9166. The [README timing table](../README.md#local-workflow-timing) contains the latest 20-run graph measurements. Provider and retrieval results below are historical.
+
 ## 1. Dataset Characteristics & Split Hygiene
 
 - **Records**: `800` synthetic grievances (`2024-01-06` to `2026-10-30`), `30` categories (`C001–C030`), `20` departments (`D001–D020`), `16` Nanded talukas.
@@ -35,7 +37,7 @@ All measurements below were executed directly on this repository and synthetic H
 
 ### Reproducible re-verification: sweep and Protocol C v2 (26 Dec 2026)
 
-- **LOTO-51 sweep** (`python -m ml.pipeline sweep --folder Datasets`, argmax macro-F1 is temperature-invariant): aggregation ∈ {`max`, `lse` τ=0.02/0.05/0.1, `topk` k=2/3} × α ∈ {0.3 … 0.8}. Best: deployed `max`, α = 0.60 → **`0.8453`**; `topk` ties at `0.8453` (≤ 3 templates/class); best `lse` = `0.8293`. Retraining with the deployed config reproduces artifact `e52eb4b1...` **bit-identically**.
+- **LOTO-51 sweep** (`python -m ml.pipeline sweep --folder Datasets`, argmax macro-F1 is temperature-invariant): aggregation ∈ {`max`, `lse` τ=0.02/0.05/0.1, `topk` k=2/3} × α ∈ {0.3 … 0.8}. Best: deployed `max`, α = 0.60 → **`0.8453`**; `topk` ties at `0.8453` (≤ 3 templates/class); best `lse` = `0.8293`. The latest CPU retraining reproduced the scores. Its model hash differed from the earlier artifact, so compare pinned versions before deployment.
 - **Protocol C v2** (`ml/eval_protocol_c_v2.json`, 66 fresh paraphrases across all 25 non-sensitive classes; 25 MR / 25 HI / 8 mix / 8 EN; never used in training or tuning): macro-F1 **`0.9166`** — `en 1.0000`, `hi 0.9467`, `mix 1.0000`, `mr 0.8400`; coverage at threshold `0.84` = `0.697`; precision at threshold = `1.0000`. Reproduce: `uv run python -m ml.pipeline evaluate --e5 --queries ml/eval_protocol_c_v2.json`. (The earlier "Multi-66" column above is the original diagnostic set v1, retained for comparison.)
 
 ## 3. Semantic Retrieval Benchmark (`pgvector` Contextual RAG)
@@ -96,6 +98,6 @@ See [performance.md](performance.md) for full LangGraph branch-overlap (`14.56 m
 | `npm audit` | `14` findings (`6` high, `8` moderate) | **`0 vulnerabilities`** |
 | `pip-audit` | `1` unpatched (`pillow 13.0.0` `CVE-2026-137940`) | `1` upstream unpatched; TIFF rejected (`422` test) |
 | PII masking over-masking | `1/800` template wiped (`C006` → `[ADDRESS_1].`) | **`0/800`** wiped; `30/30` edge-case checks pass |
-| Android APK | Prebuild only | **`app-release.apk` (`74 MB`, v2 signed, SQLCipher + Hermes `arm64-v8a`/`x86_64`)** |
+| Android APK | Prebuild only | **`app-release.apk` (earlier preview, v2 signed, SQLCipher + Hermes `arm64-v8a`/`x86_64`)** |
 | Langfuse tracing | Unconfigured | **Live `langfuse:2` (`:3090`), 6/6 spans verified** |
 | Automated tests | `29` pytest + typechecks | **`50` pytest + lint + Prettier + both strict typechecks** |

@@ -1,6 +1,6 @@
 # Two-minute local demo
 
-[Open the captioned recording](../artifacts/CivicResolve-demo.webm) · [Inspect 21 recorded events](trace.html) · [Read the sanitized JSON](demo-trace.json)
+The earlier recording is a local artifact. [Open the current screenshot walkthrough](../README.md#walkthrough) · [Inspect 21 recorded events](trace.html) · [Read the sanitized JSON](demo-trace.json)
 
 The silent 2m 11s video captures Electron interacting with the local PostgreSQL and Celery stack using HackFusion synthetic data. Captions are added by scripts/demo.mjs. The Marathi example is typed. Use only invented examples.
 
