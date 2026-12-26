@@ -397,7 +397,10 @@ async def test_public_demo_map_without_challenge_data(client, monkeypatch):
 async def test_featured_headline_follows_publication_and_resolution(client):
     await use_pack()
     await login(client, "water")
-    title = "Reservoir maintenance " + uuid4().hex[:6]
+    # A random hex suffix could contain four consecutive digits and trigger
+    # masking. Exercise that case deliberately throughout the notice lifetime.
+    title = "Reservoir maintenance ae7866"
+    public_title = "Reservoir maintenance ae[NUMBER_1]"
     result = await client.post(
         "regions/Nanded/advisories",
         json=publish_body(title_en=title, severity="HIGH", category="C004"),
@@ -409,7 +412,8 @@ async def test_featured_headline_follows_publication_and_resolution(client):
         rows = (await client.get("regions")).json()
         return next(row["headline"] for row in rows if row["zone"] == "Nanded")
 
-    assert (await headline())["en"] == title
+    assert notice["title"] == public_title
+    assert (await headline())["en"] == public_title
     assert (await headline())["mr"] == publish_body()["title_mr"]
     done = await client.post(
         f"regions/Nanded/advisories/{notice['id']}/verify",
@@ -421,7 +425,7 @@ async def test_featured_headline_follows_publication_and_resolution(client):
         ),
     )
     assert done.status_code == 200
-    assert (await headline() or {}).get("en") != title
+    assert (await headline() or {}).get("en") != public_title
 
 
 async def test_unknown_catalogue_service_routes_from_imported_data(client, tmp_path):
