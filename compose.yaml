@@ -36,9 +36,14 @@ services:
     <<: *app
     depends_on:
       api: {condition: service_healthy}
-    command: celery -A services.worker.tasks worker -c 2
+    command: celery -A services.worker.tasks worker -c 2 -Q dispatch,maintenance,sla,celery
     healthcheck:
       test: [CMD-SHELL, "celery -A services.worker.tasks inspect ping -d celery@$$HOSTNAME"]
       interval: 30s
+  scheduler:
+    <<: *app
+    depends_on:
+      api: {condition: service_healthy}
+    command: celery -A services.worker.tasks beat -s /tmp/schedule
 volumes:
   pgdata:

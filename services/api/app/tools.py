@@ -1,0 +1,77 @@
+from collections import Counter
+
+from fastapi import APIRouter
+from sqlalchemy import select
+
+from .actions import find, record, resolution, status
+from .api import AUTH, DB, authorized, queue
+from .db import Action, Case, Incident, utc
+from .domain import Confirm, owned, require, view
+
+router = APIRouter(prefix="/api/v1")
+
+
+@router.post("/grievances/{ref}/dispute")
+async def dispute(ref: str, body: Confirm, db=DB, u=AUTH):
+    return await resolution(db, await owned(db, u, ref), u, body, True)
+
+
+@router.post("/grievances/{ref}/confirm-resolution")
+async def accept(ref: str, body: Confirm, db=DB, u=AUTH):
+    return await resolution(db, await owned(db, u, ref), u, body, False)
+
+
+@router.post("/officer/{ref}/link")
+async def link(ref: str, body: Confirm, db=DB, u=AUTH):
+    c, _ = await authorized(db, u, ref)
+    action = await find(db, c, "possible_duplicate")
+    require(
+        action
+        and not c.restricted
+        and c.version == body.version
+        and not c.incident
+        and c.state == "HUMAN_REVIEW",
+        409,
+    )
+    group = await db.get(Incident, action.payload["candidate"], with_for_update=True)
+    anchor = await db.get(Case, group.anchor)
+    require(
+        anchor.pack == c.pack
+        and anchor.category == c.category
+        and not anchor.restricted
+        and abs((utc(c.created) - utc(anchor.created)).total_seconds()) <= 172800
+    )
+    c.incident = group.id
+    await record(db, c, "link_approved", dict(incident=group.id), u.id, False)
+    await status(db, c, "IN_PROGRESS", u.id)
+    return view(c)
+
+
+@router.get("/supervisor/incidents")
+async def incidents(db=DB, u=AUTH):
+    require(u.role == "supervisor")
+    groups = Counter(
+        (r["category"], r["zone"])
+        for r in {
+            r["incident"]: r
+            for r in await queue(db, u)
+            if r["incident"] and not r["restricted"]
+        }.values()
+    )
+    return [
+        dict(category=k[0], zone=k[1], incidents=n) for k, n in groups.items() if n >= 3
+    ]
+
+
+@router.get("/supervisor/sla")
+async def alerts(db=DB, u=AUTH):
+    require(u.role == "supervisor")
+    refs = [r["ref"] for r in await queue(db, u)]
+    return [
+        dict(ref=a.ref, kind=a.kind, at=utc(a.created), **a.payload)
+        for a in await db.scalars(
+            select(Action).where(
+                Action.ref.in_(refs), Action.kind.in_(["breach", "pre_breach"])
+            )
+        )
+    ]

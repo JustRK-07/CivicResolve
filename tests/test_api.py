@@ -136,3 +136,55 @@ async def test_graph(client):
     assert (await run_graph(a["ref"], 1))["run"] == r["run"]
     b = await create(client, "harassment")
     assert "retrieval" not in await run_graph(b["ref"], 1)
+
+
+async def drain(n=5):
+    from services.api.app.actions import execute, reserve
+
+    for _ in range(n):
+        for key in await reserve():
+            await execute(key)
+            await execute(key)
+
+
+async def test_workers(client):
+    a = await create(client, "receipt", "Central", "digital receipt")
+    path = "grievances/" + a["ref"]
+    await drain(2)
+    ack = (await client.get(path)).json()
+    assert ack["state"] == "ASSIGNED" and "mock_ack" in str(ack)
+    await drain()
+    done = (await client.get(path)).json()
+    assert done["state"] == "RESOLVED"
+    payload = intent(done["version"])
+    for _ in range(2):
+        r = (await client.post(path + "/dispute", json=payload)).json()
+        assert r["state"] == "REOPENED" and r["episode"] == 2
+
+
+async def test_group(client):
+    a = await create(client, "water", "Central", "pipe burst market square")
+    await drain()
+    b = await create(client, "water", "Central", "pipe burst market square")
+    await drain()
+    assert b["ref"] != a["ref"]
+    path = "grievances/" + b["ref"]
+    case = (await client.get(path)).json()
+    assert case["state"] == "HUMAN_REVIEW"
+    await login(client, "officer")
+    assert (
+        await client.post("officer/" + b["ref"] + "/link", json=intent(case["version"]))
+    ).status_code == 200
+
+
+async def test_deadline(client):
+    from datetime import datetime, timedelta
+
+    from services.api.app.actions import scan
+
+    c = await create(client)
+    deadline = datetime.fromisoformat(c["deadline"])
+    for h in [-1, -1, 1]:
+        await scan(deadline + timedelta(hours=h))
+    actions = (await client.get("grievances/" + c["ref"])).json()["actions"]
+    assert [a["kind"] for a in actions] == ["pre_breach", "breach"]

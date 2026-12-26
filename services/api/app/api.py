@@ -179,9 +179,28 @@ async def queue(db=DB, u=AUTH):
             Department.pack == await current(db),
         )
     )
+    rows = rows.all()
+    permitted = [c.id for c, d in rows if can_review(u, c, d)]
+    info = {}
+    for a in await db.scalars(
+        select(Action).where(Action.ref.in_(permitted)).order_by(Action.created)
+    ):
+        data = info.setdefault(a.ref, {})
+        if a.kind == "analysis":
+            data.update(
+                reason=a.payload["decision"],
+                evidence=a.payload.get("retrieval", {})
+                .get("value", {})
+                .get("evidence", []),
+                **a.payload.get("impact", {}).get("value", {}),
+            )
+        if a.kind == "possible_duplicate":
+            data["duplicate"] = a.payload
+        data["last_action"] = a.kind
     return [
         dict(
             **view(c),
+            **info.get(c.id, {}),
             restricted=c.restricted,
             description=c.details["description"],
             confidence=c.details["confidence"],

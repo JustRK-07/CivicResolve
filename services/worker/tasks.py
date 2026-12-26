@@ -1,12 +1,62 @@
+import asyncio
 import os
 
 from celery import Celery
 from dotenv import load_dotenv
 
+from services.api.app.actions import deliver, reserve, scan
+from services.api.app.db import engine
+
 load_dotenv()
 app = Celery("civic", broker=os.environ["REDIS_URL"])
+app.conf.update(
+    task_routes={
+        f"services.worker.tasks.{name}": {"queue": queue}
+        for name, queue in {
+            "pump": "maintenance",
+            "check": "sla",
+            "send": "dispatch",
+            "index": "indexing",
+        }.items()
+    },
+    task_acks_late=True,
+    worker_prefetch_multiplier=1,
+    task_time_limit=55,
+    beat_schedule={
+        "outbox": {"task": "services.worker.tasks.pump", "schedule": 2.0},
+        "deadline": {"task": "services.worker.tasks.check", "schedule": 60.0},
+    },
+)
+
+
+def run(coro):
+    async def wrapper():
+        try:
+            return await coro
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(wrapper())
 
 
 @app.task
-def health():
-    return "ok"
+def pump():
+    for id in run(reserve()):
+        send.delay(id)
+
+
+@app.task
+def send(id):
+    run(deliver(id))
+
+
+@app.task
+def check():
+    run(scan())
+
+
+@app.task
+def index():
+    from services.api.app.retrieval import reindex
+
+    run(reindex())

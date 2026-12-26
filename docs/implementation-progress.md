@@ -124,3 +124,17 @@ Checks included npm test and git diff --cached --check. Changed files including 
 - services/api/app/retrieval.py
 - tests/benchmark.py
 - tests/test_api.py
+
+## 06 · Actions and escalation
+
+scripts/check.sh passed 20 tests including acknowledgment versus proof, repeat dispatch, duplicate confirmation, SLA and reopening. Outbox routes serialized mutations, Celery schedules dispatch and SLA. Audio and prediction still run in API, indexing is manual. Restricted physical cases need staff. Next encrypted sync.
+
+Checks included npm test and git diff --cached --check. Changed files including this log
+
+- compose.yaml
+- services/api/app/actions.py
+- services/api/app/api.py
+- services/api/app/main.py
+- services/api/app/tools.py
+- services/worker/tasks.py
+- tests/test_api.py
