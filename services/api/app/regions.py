@@ -75,7 +75,7 @@ ZONE_ALIASES = {
 REGION_INTENT = re.compile(
     r"(?:what(?:'s| is| are)? (?:going on|happening|happened)|\bnews\b|"
     r"\bupdates?\b|\bstatus\b|\bsituation\b|\beta\b|\bwhen will\b|"
-    r"काय चालू|काय सुरू|माहिती|अपडेट|कधी|कब|स्थिति|समाचार|खबर|क्या चल|"
+    r"काय चालू|काय चालले|काय सुरू|माहिती|अपडेट|कधी|कब|स्थिति|समाचार|खबर|क्या चल|"
     r"क्या हो रहा|होगा|येणार|chal raha|chalu|kab tak|kya chal|mahiti)",
     re.I,
 )

@@ -12,12 +12,16 @@ from test_api import create, intent, login  # noqa: F401
 from services.api.app.advisories import seed_demo
 from services.api.app.db import AdvisoryFeedback, Audit, RegionalAdvisory, sessions
 from services.api.app.importer import activate
+from services.api.app.nanded_demo import activate_demo
 
 DATASETS = Path("Datasets")
 
 
 async def use_pack():
-    await activate(DATASETS, seed=True)
+    if DATASETS.is_dir():
+        await activate(DATASETS, seed=True)
+    else:
+        await activate_demo()
 
 
 def publish_body(**over):
@@ -298,6 +302,7 @@ async def test_chat_region_status_grounded_multilingual(client):
         ("What is going on in Bhokar?", "Bhokar"),
         ("नांदेड मध्ये काय चालू आहे?", "Nanded"),
         ("भोकर मध्ये पाणी कधी येणार?", "Bhokar"),
+        ("भोकरमध्ये काय चालले आहे?", "Bhokar"),
         ("भोकर में क्या चल रहा है?", "Bhokar"),
     ]:
         chat_id = (await client.post("intake/sessions")).json()["chat"]
@@ -376,3 +381,13 @@ def test_alembic_upgrade_downgrade(tmp_path):
     assert cols["owner"][3] == 0 and cols["chat"][3] == 0  # nullable after upgrade
     msg_cols = {r[1] for r in con.execute("PRAGMA table_info(case_messages)")}
     assert "episode" in msg_cols
+
+
+async def test_public_demo_map_without_challenge_data(client, monkeypatch):
+    await activate_demo()
+    await login(client, "citizen")
+    zones = {r["zone"] for r in (await client.get("regions")).json()}
+    assert len(zones) == 16 and {"Bhokar", "Nanded", "Mukhed"} <= zones
+    monkeypatch.setenv("MODE", "production")
+    with pytest.raises(ValueError):
+        await activate_demo()

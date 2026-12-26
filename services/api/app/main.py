@@ -1,5 +1,6 @@
 import logging
 import os
+import re
 from collections import defaultdict, deque
 from datetime import timedelta
 from time import monotonic
@@ -115,9 +116,14 @@ async def guard(request, call_next):
     q = limits[host, login]
     while q and q[0] < t - 60:
         q.popleft()
-    if len(q) >= (15 if login else 300):
-        return JSONResponse({}, 429, headers={"Retry-After": "60"})
-    q.append(t)
+    # Keep withdrawal of consent available even when the shared IP is busy.
+    revoke = request.method == "POST" and re.fullmatch(
+        r"/api/v1/grievances/[^/]+/callback-revoke/?", request.url.path
+    )
+    if not revoke:
+        if len(q) >= (15 if login else 300):
+            return JSONResponse({}, 429, headers={"Retry-After": "60"})
+        q.append(t)
     if request.method in ("PUT", "POST"):
         length = request.headers.get("content-length", "")
         if not length.isdigit() or int(length) > 8_000_000:

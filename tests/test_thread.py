@@ -4,6 +4,7 @@ import json
 import os
 from datetime import datetime, timedelta
 from pathlib import Path
+from time import monotonic
 from uuid import uuid4
 
 import jwt
@@ -29,6 +30,7 @@ from services.api.app.db import (
 )
 from services.api.app.importer import activate
 from services.api.app.main import limits as http_limits
+from services.api.app.nanded_demo import activate_demo
 from services.api.app.privacy import unseal
 
 DATASETS = Path("Datasets")
@@ -501,7 +503,10 @@ async def test_restricted_hidden_reviewer_only_and_callbacks_forbidden(client):
 
 
 async def test_c017_identity_hiding_reviewer_only(client):
-    await activate(DATASETS, seed=True)
+    if DATASETS.is_dir():
+        await activate(DATASETS, seed=True)
+    else:
+        await activate_demo()
     await login(client, "citizen")
     a = await create(client, "C017", "Nanded", "Confidential women safety thread case")
     ref = a["ref"]
@@ -804,6 +809,15 @@ async def test_callback_lifecycle_encryption_audit_and_revoke(client):
         )
     ).json()
     assert revoke_replay == revoked
+    duplicate = await client.post(
+        f"grievances/{ref}/callback-revoke", json=dict(operation=str(uuid4()))
+    )
+    assert duplicate.status_code == 200 and duplicate.json()["message"] is None
+    stale = await client.post(
+        f"grievances/{ref}/callback-consent",
+        json=dict(contact=contact, consent=True, operation=str(uuid4())),
+    )
+    assert stale.status_code == 409
     async with sessions() as db:
         assert (
             await db.scalar(select(CaseCallback).where(CaseCallback.ref == ref)) is None
@@ -822,6 +836,13 @@ async def test_callback_lifecycle_encryption_audit_and_revoke(client):
             )
         )
         assert len(revoked_events) == 1
+        notification = await db.scalar(
+            select(Action).where(Action.key == f"{ref}:notify:{revoked['message']}")
+        )
+        assert (
+            notification.kind == "mock_notify"
+            and notification.payload["delivered"] is False
+        )
         audits = list(await db.scalars(select(Audit).where(Audit.ref == ref)))
         revoke_audits = [
             x for x in audits if x.decision["reason"] == "callback contact revoked"
@@ -957,6 +978,41 @@ async def test_message_cooldown_quota_and_closed_case(client):
         json=dict(operation=str(uuid4())),
     )
     assert escalation.status_code == 409
+
+
+async def test_closed_case_rejects_staff_activity_and_new_consent(client):
+    await login(client, "citizen")
+    ref = (
+        await create(client, "water", "Central", f"closed callback {uuid4().hex[:8]}")
+    )["ref"]
+    await login(client, "officer")
+    assert (
+        await client.post(
+            f"officer/{ref}/callback-request", json=dict(operation=str(uuid4()))
+        )
+    ).status_code == 200
+    async with sessions.begin() as db:
+        case = await db.get(Case, ref)
+        case.state = "CLOSED"
+    for path, payload in [
+        ("messages", dict(text="late reply")),
+        ("callback-request", {}),
+    ]:
+        response = await client.post(
+            f"officer/{ref}/{path}", json=dict(operation=str(uuid4()), **payload)
+        )
+        assert response.status_code == 409
+    await login(client, "citizen")
+    response = await client.post(
+        f"grievances/{ref}/callback-consent",
+        json=dict(consent=True, contact="+91 90000 11111", operation=str(uuid4())),
+    )
+    assert response.status_code == 409
+    assert (
+        await client.post(
+            f"grievances/{ref}/callback-revoke", json=dict(operation=str(uuid4()))
+        )
+    ).status_code == 200
 
 
 async def test_unanswered_cap_with_backdated_timestamps(client):
@@ -1163,6 +1219,12 @@ async def test_callback_limits_and_revoke_never_limited(client):
     assert_rate_limited(c3, "callback_limit")
     quota = (await client.get(f"grievances/{ref}/messages")).json()["quota"]
     assert quota["callback_updates_remaining"] == 0
+    # Saturate the HTTP guard as well as the database quota.
+    queue = next(
+        q for (_, login_request), q in http_limits.items() if not login_request and q
+    )
+    queue.extend([monotonic()] * 300)
+    assert (await client.get(f"grievances/{ref}/messages")).status_code == 429
     # Privacy action: revoke is never rate-limited, even after the consent cap.
     rev = await client.post(
         f"grievances/{ref}/callback-revoke",
@@ -1173,6 +1235,7 @@ async def test_callback_limits_and_revoke_never_limited(client):
         f"grievances/{ref}/callback-revoke",
         json=dict(operation=str(uuid4())),
     )
+    queue.clear()
     assert rev2.status_code == 200
     audits = await limited_audits(ref)
     assert {a.decision["code"] for a in audits} == {"callback_limit"}

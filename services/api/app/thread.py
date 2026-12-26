@@ -571,6 +571,7 @@ async def staff_send(ref: str, body: ThreadMessage, db=DB, u=AUTH):
     fp = fingerprint(["staff_msg", ref, body.text])
     if saved := await previous(db, u, body.operation, fp):
         return saved
+    require(c.state != "CLOSED", 409, "Case is closed.")
     masked = mask(body.text)
     audit_id = _record_audit(
         db, c, u.id, "officer message sent", masked_entities=len(masked.entities)
@@ -719,6 +720,7 @@ async def request_callback(ref: str, body: CallbackRequest, db=DB, u=AUTH):
     fp = fingerprint(["callback_req", ref, body.note])
     if saved := await previous(db, u, body.operation, fp):
         return saved
+    require(c.state != "CLOSED", 409, "Case is closed.")
     limits = _limits()
     cb = await _callback_counts(db, c)
     if len(cb["pending_times"]) >= limits["callback_requests"]:
@@ -777,12 +779,9 @@ async def share_callback(ref: str, body: CallbackConsent, db=DB, u=AUTH):
     fp = fingerprint(["callback_consent", ref, body.contact])
     if saved := await previous(db, u, body.operation, fp):
         return saved
-    requested = await db.scalar(
-        select(CaseMessage.id)
-        .where(CaseMessage.ref == c.id, CaseMessage.kind == "callback_request")
-        .limit(1)
-    )
-    require(requested, 409, "no callback requested")
+    require(c.state != "CLOSED", 409, "Case is closed.")
+    _, state, _ = await _callback_state(db, c, cat)
+    require(state in ("requested", "shared"), 409, "no callback requested")
     contact = re.sub(r"[\x00-\x1f\x7f]", "", body.contact).strip()
     digits = re.sub(r"\D", "", contact)
     require(
@@ -842,7 +841,7 @@ async def share_callback(ref: str, body: CallbackConsent, db=DB, u=AUTH):
 @router.post("/grievances/{ref}/callback-revoke")
 async def revoke_callback(ref: str, body: CallbackRevoke, db=DB, u=AUTH):
     c = await owned(db, u, ref)
-    cat, _ = await mapping(db, c.pack, c.details)
+    cat, dept = await mapping(db, c.pack, c.details)
     require(
         not cat.hidden and not c.restricted,
         403,
@@ -851,7 +850,12 @@ async def revoke_callback(ref: str, body: CallbackRevoke, db=DB, u=AUTH):
     fp = fingerprint(["callback_revoke", ref])
     if saved := await previous(db, u, body.operation, fp):
         return saved
-    await db.execute(delete(CaseCallback).where(CaseCallback.ref == c.id))
+    # A fresh operation id must not manufacture additional thread activity.
+    removed = await db.scalar(
+        delete(CaseCallback).where(CaseCallback.ref == c.id).returning(CaseCallback.ref)
+    )
+    if removed is None:
+        return dict(shared=False, message=None)
     audit_id = _record_audit(db, c, u.id, "callback contact revoked")
     msg = CaseMessage(
         id=uid(),
@@ -865,6 +869,7 @@ async def revoke_callback(ref: str, body: CallbackRevoke, db=DB, u=AUTH):
     )
     db.add(msg)
     await db.flush()
+    _mock_notify(db, c, dept.code, msg.id, "callback_revoked")
     await emit(
         db,
         await db.get(Chat, c.chat),

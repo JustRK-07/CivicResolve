@@ -19,3 +19,7 @@ pack:
 	else \
 		MODEL_VERSION=$$(cat artifacts/char.sha256) docker compose -f compose.yaml -f compose.pack.yaml up --build -d --wait; \
 	fi
+
+demo:
+	python3 scripts/configure.py
+	docker compose -f compose.yaml -f compose.demo.yaml up --build -d --wait
