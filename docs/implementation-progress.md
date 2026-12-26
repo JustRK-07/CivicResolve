@@ -64,3 +64,13 @@ Checks included npm test and git diff --cached --check. Changed files including 
 - services/api/app/privacy.py
 - tests/conftest.py
 - tests/test_api.py
+
+## 03 · Training
+
+Ran uv run python -m ml.pipeline with train, evaluate and pii plus scripts/check.sh. Eleven tests passed. DEMO_ONLY char classifier loaded with hash validation, no held-out metrics. Missing E5 weights, official history and valid pair or SLA labels. Next connect intake.
+
+Checks included npm test and git diff --cached --check. Changed files including this log
+
+- docs/models.md
+- ml/pipeline.py
+- tests/test_ml.py
