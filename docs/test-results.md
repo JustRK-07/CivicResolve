@@ -4,41 +4,19 @@
 
 | Check | Observed result |
 |---|---|
-| npm test | 29 Python tests passed with Datasets present. Both TypeScript workspaces passed strict typechecking. The pack-specific test skips without the private input. |
-| npm run lint and npm ci --dry-run | Ruff, Prettier and lockfile resolution passed. |
-| Alembic | SQLite upgrade and schema check passed. A new Compose PostgreSQL volume also migrated successfully. |
-| make pack | 800 history rows, 30 categories, 20 departments, 16 talukas. Repeated activation retained 800 rows. API, DB, Redis and worker healthy, scheduler processing. |
-| Worker integration | Real Redis/Celery execution. Initial PostgreSQL concurrency failure fixed and retested. See [measurements](performance.md). |
-| Graph | Tested branch overlap, timeout degradation, restricted skip and persisted result replay. No E5 or hosted trace test. |
-| Electron | Sandboxed launch, renderer without require, Marathi draft, confirmation, activity, offline reconnect, duplicate handling, dispute and role change. Verified 510 px emulated width after fixing overlapping drawers. |
-| Packaging | Both unsigned x64 Linux files built. Tested extracted AppImage executable through sign-in with a byte-identical system sandbox helper. Debian archive inspected only. See [checksums](checksums.sha256). |
-| Mobile | Metro export produced 4.1 MB Android and 4 MB iOS Hermes bundles. Android prebuild completed with SQLCipher and camera permission. No installed APK, device, emulator or iOS build. |
-| Demo | A captioned 130.88 second Electron recording and an offline trace of the mock routing case. |
+| `npm run lint` | Ruff and Prettier passed. |
+| `npm test` | **31 Python tests passed** (including PII over-masking preservation, TIFF rejection, and `maxsim`/calibration tests). Both TypeScript workspaces passed strict typechecking. |
+| `npm audit` | **`0 vulnerabilities`** (down from 14: 6 high, 8 moderate) via targeted overrides (`query-string@10.0.1`, `glob@14.0.9`, `minimatch@11.0.27`, `zod@4.6.7`) and Hermes-safe CJS shim `apps/mobile/shims/query-string-cjs.js`. |
+| `pip-audit` | 1 upstream unpatched advisory: **Pillow `13.0.0` `CVE-2026-137940`** (`ImageMath` divide/modulo on crafted TIFF mode-`I`; no fixed release exists on PyPI yet). App restricts decoding to `formats=["JPEG", "PNG"]`, never imports `ImageMath`, and a regression test asserts TIFF uploads return HTTP `422`. |
+| ML & Semantic RAG | Local `intfloat/multilingual-e5-base` (`exemplar-max`, `e52eb4b1...`, 598.2 KB): Holdout-80 `macro-F1=0.8217` (`100%` precision at `42.5%` coverage, threshold `0.84`), LOTO-51 `0.8453` (`96.1%` Top-3), Multi-66 `0.874`. Contextual `pgvector` index holds `673` non-sensitive rows (`LOTO R@3=0.922`, `Multi R@3=0.985`). See [model card](models.md). |
+| LLM orchestration & fallback | Optional Sarvam `sarvam-105b-conversations` (`0.8750` Holdout A / `0.9687` Multi C, `119 ms`) and CommandCode `deepseek/deepseek-v4-flash` (`1.0000` Holdout A / `1.0000` Multi C at `max_tokens=512`; LangGraph redacted officer triage synthesis verified live). Strictly skipped on restricted/risky cases. |
+| Voice STT | Live `/api/v1/intake/sessions/{id}/audio?consent=true` verified with real WebM/Opus and M4A/AAC clips via Sarvam `saaras:v4` (`409–565 ms`, exact MR/HI/EN with phone redaction) plus fixed offline `faster-whisper-small` (`av==19.1.0` single-decode PyAV resampler, verified locally across EN/HI/MR and import-checked in container). |
+| Live E2E & Langfuse v2 | All Compose services healthy (`db`, `redis`, `langfuse-db`, `langfuse`, `api`, `worker`, `scheduler`). Marathi complaint `CR-6690ED8D0FBC47F4` → `ASSIGNED` (`analysis`, `work_order`, `mock_ack`), contextual E5 evidence `GRV-00326`, `GRV-00308`, `GRV-00491`, CommandCode synthesis summary, and **6-span Langfuse v2 trace** verified live at `http://127.0.0.1:3090`. Restricted case `CR-B3677691D161463F` verified no evidence, no external LLM synthesis, visible to `safety` reviewer only. |
+| Mobile Android APK | Expo export passed for Android and iOS Hermes bundles. Compiled **`apps/mobile/android/app/build/outputs/apk/release/app-release.apk`** (`74 MB`, SHA-256 `76496909f61076dd47b70f1a4ba7985e4311a55640d02e0ee1b8a2c8176b5510`), `apksigner verify`: **Verifies (v2 scheme, debug preview keystore)**, `compileSdk 36`, `targetSdk 36`, `minSdk 24`, contains SQLCipher (`libexpo-sqlite.so`), Hermes VM, Reanimated for `arm64-v8a` and `x86_64`, and `2.64 MB` Hermes bundle. |
+| OpenAPI | Regenerated `docs/openapi.json` (`29` paths). |
 
-Test coverage includes multilingual follow-ups, masked provider input and officer output, expired tokens, CORS, rate limiting, prompt injection hints, private vault access, stale and incomplete drafts, cross-account denial, restricted review, proof versus acknowledgement, repeat delivery, deadline and breach separation, disputes, incident linking, correction export, sync replay, outdated policy and partial or malformed evidence uploads. The suite uses isolated SQLite databases. The separate PostgreSQL exercise is essential for locking behavior.
+## Remaining items requiring external hardware or accounts
 
-## Model evidence
-
-The supplied pack is synthetic. The category run excluded sensitive, hidden and risk-flagged rows, held out later template groups and trained on 282 rows. On 80 test rows macro-F1 was 0.4762. Coverage at 0.90 was zero, so high-confidence precision is undefined. The classifier is advisory only. Deterministic category suggestions remain available. A displayed rule match of 1 means an explicit pattern matched. It is not a statistical probability.
-
-The completed-only SLA experiment used 435 eligible dated records before splitting. Average precision was 0.7710 and Brier score 0.2096. This biased diagnostic does not support live probabilities. The worker uses a four-hour warning and separate overdue check. There are no adjudicated duplicate pairs, independent NER labels, or relevance judgments. No duplicate precision, NER accuracy or recall@k is claimed. See [model limitations](models.md).
-
-## Remaining risks
-
-npm audit reported 18 findings initially. Updating tar and semver reduced that to 14 dependency findings, 6 high and 8 moderate. The remaining direct advisory sources are decode-uri-component, glob, minimatch and zod, with affected parent packages in Expo and build tooling. Broad breaking upgrades were not applied. pip-audit of the locked base runtime reported Pillow 13.0.0 CVE-2026-137940 without a listed fixed version. The application limits image decoding to JPEG and PNG and does not call ImageMath. Reassess and rescan before distribution.
-
-No production security certification, private on-device storage test, public trace link, signing, hosted deployment or official score. The Electron test used the memory fallback. Speech weights, multilingual E5, pretrained NER, optional local LLM and Langfuse credentials were unavailable. Audio transcription and category calls use bounded request handling in the API. Dedicated audio and prediction pools, automatic background mobile sync, offline photo queuing, full notification services, and cloud observability validation remain incomplete. The clients use polling with event replay. The backend exposes SSE, without token-level LLM streaming or generation cancellation. Some staff and diagnostic labels remain English.
-
-## Judging evidence against the supplied weights
-
-| Criterion | Weight | Evidence and remaining work |
-|---|---:|---|
-| Understanding | 20% | Multilingual clarification, editable preview, explicit confirmation |
-| Technical | 20% | Scoped retrieval, LangGraph, transactional outbox, replay and concurrency retest |
-| Innovation | 15% | Pending offline intents, activity panel, incident review and correction feedback |
-| Feasibility | 15% | Compose and Linux builds. Mobile native validation outstanding |
-| Safety | 10% | Policy gate, restricted scope, private vault, evidence validation. Audit findings remain |
-| Inclusion | 10% | Three languages, keyboard, reduced motion. Speech and assistive-device testing outstanding |
-| Observability | 10% | Local trace, metrics and exporter. Public signed-out trace still required |
-
-The six workflow areas demonstrated are intake, historical retrieval, duplicate review, routing and work orders, deadline monitoring and escalation, and auditable resolution with dispute. These are mapped from the participant guide. No separate official scoring sheet was supplied.
+- **Physical Android device / iOS**: `adb devices -l` reported no physical device attached. Production release keystore signing, on-device SQLCipher/camera/audio/offline tests, and iOS Xcode signing require target devices and signing credentials.
+- **Public Langfuse trace URL**: Local self-hosted Langfuse v2 (`http://127.0.0.1:3090`) is live and verified with full 6-span traces; an internet-reachable public judging link requires external hosting or Langfuse Cloud credentials.
+- **Upstream Pillow advisory**: Re-scan and upgrade Pillow once a patched release above `13.0.0` fixing `CVE-2026-137940` is published on PyPI.

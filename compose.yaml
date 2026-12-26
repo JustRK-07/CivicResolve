@@ -58,5 +58,45 @@ services:
       GF_USERS_ALLOW_SIGN_UP: "false"
     volumes: [./infra/datasource.yml:/etc/grafana/provisioning/datasources/civic.yml:ro]
     ports: ["127.0.0.1:3080:3000"]
+  langfuse-db:
+    profiles: [langfuse]
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: langfuse
+      POSTGRES_PASSWORD: ${LANGFUSE_DB_PASSWORD:-}
+      POSTGRES_DB: langfuse
+    volumes: [langfusedata:/var/lib/postgresql/data]
+    deploy:
+      resources:
+        limits: {memory: 512M}
+    healthcheck:
+      test: [CMD, pg_isready, -U, langfuse, -d, langfuse]
+      interval: 3s
+      retries: 15
+  langfuse:
+    profiles: [langfuse]
+    image: ghcr.io/langfuse/langfuse:2
+    depends_on:
+      langfuse-db: {condition: service_healthy}
+    environment:
+      DATABASE_URL: postgresql://langfuse:${LANGFUSE_DB_PASSWORD:-}@langfuse-db:5432/langfuse
+      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:-}
+      SALT: ${LANGFUSE_SALT:-}
+      NEXTAUTH_URL: http://127.0.0.1:3090
+      TELEMETRY_ENABLED: "false"
+      LANGFUSE_INIT_ORG_ID: civicresolve
+      LANGFUSE_INIT_ORG_NAME: CivicResolve
+      LANGFUSE_INIT_PROJECT_ID: nanded-demo
+      LANGFUSE_INIT_PROJECT_NAME: CivicResolve Nanded
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      LANGFUSE_INIT_USER_EMAIL: ${LANGFUSE_ADMIN_EMAIL:-admin@example.invalid}
+      LANGFUSE_INIT_USER_NAME: Demo Admin
+      LANGFUSE_INIT_USER_PASSWORD: ${DEMO_PASSWORD:-}
+    deploy:
+      resources:
+        limits: {memory: 1G}
+    ports: ["127.0.0.1:3090:3000"]
 volumes:
   pgdata:
+  langfusedata:

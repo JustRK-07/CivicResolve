@@ -188,11 +188,14 @@ async def queue(db=DB, u=AUTH):
     ):
         data = info.setdefault(a.ref, {})
         if a.kind == "analysis":
+            syn = a.payload.get("synthesis") or {}
             data.update(
                 reason=a.payload["decision"],
                 evidence=a.payload.get("retrieval", {})
                 .get("value", {})
                 .get("evidence", []),
+                summary=syn.get("summary"),
+                next_step=syn.get("next_step"),
                 **a.payload.get("impact", {}).get("value", {}),
             )
         if a.kind == "possible_duplicate":

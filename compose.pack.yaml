@@ -1,8 +1,36 @@
+x-ml-env: &ml-env
+  MODEL_VERSION: ${MODEL_VERSION}
+  E5_PATH: ${E5_PATH:-/app/models/multilingual-e5-base}
+  E5_VERSION: ${E5_VERSION:-}
+  E5_MIN_SCORE: ${E5_MIN_SCORE:-0.78}
+  WHISPER_PATH: ${WHISPER_PATH:-/app/models/faster-whisper-small}
+  VOICE_PROVIDER: ${VOICE_PROVIDER:-auto}
+  LANGFUSE_HOST: ${LANGFUSE_DOCKER_HOST:-http://langfuse:3000}
+  LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+  LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
 services:
   api:
+    build:
+      context: .
+      args:
+        INSTALL_ML: "1"
     volumes:
       - ./Datasets:/pack:ro
       - ./artifacts:/app/artifacts:ro
-    environment:
-      MODEL_VERSION: ${MODEL_VERSION}
+      - ./models:/app/models:ro
+    environment: *ml-env
     command: sh -ec 'alembic upgrade head && python -m services.api.app.importer /pack --seed && exec uvicorn services.api.app.main:app --host 0.0.0.0 --no-access-log'
+  worker:
+    build:
+      context: .
+      args:
+        INSTALL_ML: "1"
+    volumes:
+      - ./artifacts:/app/artifacts:ro
+      - ./models:/app/models:ro
+    environment: *ml-env
+  scheduler:
+    build:
+      context: .
+      args:
+        INSTALL_ML: "1"

@@ -21,3 +21,19 @@ def test_holdout():
     assert max(x["opened"] for x in train) < min(x["opened"] for x in test)
     assert not {x["group"] for x in train} & {x["group"] for x in test}
     assert ml.sla_model([]) is None
+
+
+def test_maxsim_and_calibration():
+    import numpy as np
+
+    q = np.array([[1.0, 0.0]], dtype=np.float32)
+    lbls = np.array([[1.0, 0.0], [0.0, 1.0]], dtype=np.float32)
+    ex = {
+        "A": np.array([[0.8, 0.6], [0.95, 0.05]], dtype=np.float32),
+        "B": np.array([[0.0, 1.0]], dtype=np.float32),
+    }
+    s = ml._maxsim_scores(q, ["A", "B"], lbls, ex, alpha=0.6)
+    assert s[0, 0] > s[0, 1] and abs(float(s[0, 0]) - (0.4 * 0.95 + 0.6 * 1.0)) < 1e-5
+    logits = np.array([[0.9, 0.7], [0.7, 0.9]], dtype=np.float32)
+    t = ml._fit_temperature(logits, np.array([0, 1]))
+    assert 0.005 <= t <= 0.2

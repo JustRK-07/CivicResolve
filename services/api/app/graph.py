@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 from datetime import timedelta
 from typing import TypedDict
@@ -97,12 +98,115 @@ async def read(name, c):
         return dict(overdue=utc(c.deadline) <= now(), probability=None)
 
 
+async def synthesize(state, cat_code, restricted):
+    # Optional redacted officer summary using CommandCode LLM orchestration.
+    # Strictly skipped for restricted/sensitive cases and receives NO citizen text or PII.
+    url = os.getenv("ORCH_LLM_URL")
+    key = os.getenv("CMD_API_KEY")
+    if restricted or not (url and key):
+        return None
+    import httpx
+
+    model = os.getenv("ORCH_LLM_MODEL", "deepseek/deepseek-v4-flash")
+    payload = dict(
+        category=cat_code,
+        department=state.get("jurisdiction", {}).get("value", {}).get("department"),
+        evidence=state.get("retrieval", {}).get("value", {}).get("evidence", []),
+        duplicate=state.get("duplicate", {}).get("value") or None,
+        priority=state.get("impact", {}).get("value", {}).get("priority"),
+        overdue=state.get("sla", {}).get("value", {}).get("overdue"),
+        decision=state.get("decision"),
+        branch_ok={n: state[n]["ok"] for n in NODES if n in state},
+    )
+    start = now().isoformat()
+    try:
+        async with httpx.AsyncClient(timeout=8, trust_env=False) as client:
+            r = await client.post(
+                url,
+                headers={
+                    "Authorization": f"Bearer {key}",
+                    "Content-Type": "application/json",
+                    "CommandCode-Session-Id": state["trace"],
+                },
+                json={
+                    "model": model,
+                    "messages": [
+                        {
+                            "role": "system",
+                            "content": (
+                                "You are a municipal triage assistant. Summarize the redacted "
+                                "triage facts strictly without inventing incidents, identities, "
+                                "or legal findings. Respond with JSON only: "
+                                '{"summary": "<1 concise sentence>", "next_step": "<action>"}.'
+                            ),
+                        },
+                        {"role": "user", "content": json.dumps(payload)},
+                    ],
+                    "temperature": 0.0,
+                    "max_tokens": 512,
+                },
+            )
+            r.raise_for_status()
+            raw = (r.json()["choices"][0]["message"]["content"] or "").strip()
+            if raw.startswith("```"):
+                raw = raw.strip("`").removeprefix("json").strip()
+            parsed = json.loads(raw)
+            summary = str(parsed.get("summary", ""))[:400]
+            next_step = str(parsed.get("next_step", ""))[:240]
+            if not summary:
+                return None
+            return dict(
+                ok=True,
+                model=model,
+                summary=summary,
+                next_step=next_step,
+                start=start,
+                end=now().isoformat(),
+            )
+    except Exception:
+        return dict(
+            ok=False,
+            model=model,
+            summary=f"Rule decision: {state.get('decision')}",
+            next_step="Follow configured department queue policy.",
+            start=start,
+            end=now().isoformat(),
+        )
+
+
 async def export(state):
-    if not os.getenv("LANGFUSE_HOST"):
+    host = os.getenv("LANGFUSE_HOST", "").rstrip("/")
+    pub = os.getenv("LANGFUSE_PUBLIC_KEY")
+    sec = os.getenv("LANGFUSE_SECRET_KEY")
+    if not (host and pub and sec):
         return
     import httpx
 
-    events = []
+    ts = now().isoformat()
+    events = [
+        dict(
+            id=uid(),
+            timestamp=ts,
+            type="trace-create",
+            body=dict(
+                id=state["trace"],
+                name="civicresolve-triage",
+                timestamp=ts,
+                tags=["civicresolve", "synthetic-demo"],
+                input=dict(
+                    ref=state["ref"],
+                    version=state["version"],
+                    restricted=state["restricted"],
+                ),
+                output=dict(
+                    decision=state["decision"],
+                    branches={n: state[n]["ok"] for n in NODES if n in state},
+                    synthesis=state.get("synthesis", {}).get("summary"),
+                ),
+                metadata=dict(pack=state["pack"], run=state["run"]),
+            ),
+        )
+    ]
     for name in NODES:
         if name not in state:
             continue
@@ -119,6 +223,13 @@ async def export(state):
                     startTime=r["start"],
                     endTime=r["end"],
                     level="DEFAULT" if r["ok"] else "ERROR",
+                    output=dict(
+                        ok=r["ok"],
+                        evidence=r["value"].get("evidence", []),
+                        department=r["value"].get("department"),
+                        priority=r["value"].get("priority"),
+                        overdue=r["value"].get("overdue"),
+                    ),
                     metadata=dict(
                         policy=state["decision"],
                         evidence=r["value"].get("evidence", []),
@@ -126,10 +237,28 @@ async def export(state):
                 ),
             )
         )
+    if syn := state.get("synthesis"):
+        events.append(
+            dict(
+                id=uid(),
+                timestamp=syn["end"],
+                type="span-create",
+                body=dict(
+                    id=uid(),
+                    traceId=state["trace"],
+                    name="synthesis",
+                    startTime=syn["start"],
+                    endTime=syn["end"],
+                    level="DEFAULT" if syn["ok"] else "WARNING",
+                    output=dict(summary=syn["summary"], next_step=syn["next_step"]),
+                    metadata=dict(model=syn["model"], policy=state["decision"]),
+                ),
+            )
+        )
     async with httpx.AsyncClient(timeout=3) as client:
         response = await client.post(
-            os.environ["LANGFUSE_HOST"] + "/api/public/ingestion",
-            auth=(os.environ["LANGFUSE_PUBLIC_KEY"], os.environ["LANGFUSE_SECRET_KEY"]),
+            host + "/api/public/ingestion",
+            auth=(pub, sec),
             json={"batch": events},
         )
         response.raise_for_status()
@@ -166,7 +295,9 @@ async def run_graph(ref, version, parallel=True, reader=read, persist=True):
             await progress(name, "started")
             start = now().isoformat()
             try:
-                data = await asyncio.wait_for(reader(name, c), timeout=4)
+                data = await asyncio.wait_for(
+                    reader(name, c), timeout=15 if name == "retrieval" else 4
+                )
                 ok = True
             except Exception:
                 data, ok = {}, False
@@ -209,6 +340,9 @@ async def run_graph(ref, version, parallel=True, reader=read, persist=True):
         initial, {"configurable": {"thread_id": key}, "max_concurrency": 3}
     )
     if persist:
+        syn = await synthesize(result, cat.code, restricted)
+        if syn:
+            result["synthesis"] = syn
         async with sessions.begin() as db:
             fresh = await db.get(Case, ref, with_for_update=True)
             require(fresh.version == version and fresh.pack == await current(db), 409)

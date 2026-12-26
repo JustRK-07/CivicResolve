@@ -237,3 +237,7 @@ Checks included npm test and git diff --cached --check. Changed files including 
 - services/api/app/sync.py
 - services/api/app/tools.py
 - tests/test_api.py
+
+## 11 · ML, voice, semantic RAG, Langfuse, Android APK & security
+
+Fixed PII over-masking (`Household` → `[ADDRESS_1].`) and single-taluka retrieval scoping; added SHA-256 JSON `multilingual-e5-base` (`exemplar-max`, `0.8217` Holdout-80 / `0.8453` LOTO-51 / `0.874` Multi-66) and contextual `pgvector` indexing (`673` rows, LOTO `R@3=0.922`, Multi `R@3=0.985`); fixed `faster-whisper==1.2.1` + `av==19.1.0` single-decode PyAV resampling; added optional consent-gated Sarvam `saaras:v4` STT, `sarvam-105b-conversations` masked fallback, and CommandCode `deepseek/deepseek-v4-flash` redacted LangGraph synthesis; verified live 6-span Langfuse v2 trace ingestion (`127.0.0.1:3090`); switched `torch` to CPU-only; eliminated all 14 `npm audit` findings (`0 vulnerabilities`) via overrides + Hermes-safe `query-string` shim; compiled and verified `app-release.apk` (`74 MB`, v2 preview signature); added `docs/architecture.md`, `docs/benchmarks.md`, and updated `README.md`. Physical device tests, public hosted Langfuse URL, production keystore signing, and upstream Pillow `CVE-2026-137940` remain external items.

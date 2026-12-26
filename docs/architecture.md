@@ -1,0 +1,203 @@
+# CivicResolve · System Design & Architecture
+
+> **Scope:** Local synthetic demonstration built for HackFusion 4.0 (Nanded district). All departments, contacts, categories, historical complaints, SLAs, and work orders are synthetic.
+
+## 1. High-Level Architecture
+
+```mermaid
+flowchart LR
+  subgraph Clients
+    Desktop["Electron + React + Vite + Tailwind + Motion"]
+    Mobile["Expo Router + RN 0.83 + SQLCipher APK"]
+    Shared["@civic/contracts & @civic/design"]
+    Desktop --> Shared
+    Mobile --> Shared
+  end
+
+  subgraph Core["FastAPI Control Plane (:8741)"]
+    Auth["JWT (HS256, 1h) + Argon2"]
+    Guard["NFKC + PII Masking + Risk Gate"]
+    Intake["Multilingual Chat Intake"]
+    Consent{"Explicit Versioned Confirmation"}
+    Auth --> Guard --> Intake --> Consent
+  end
+
+  subgraph AI["Multi-Tier Advisory AI (Privacy-First)"]
+    Lex["Deterministic Lexicon (0 ms, local)"]
+    E5["E5-base Exemplar-Max (51 ms, local SHA-256 JSON)"]
+    STT_S["Sarvam saaras:v4 (consent, <=30s)"]
+    STT_L["faster-whisper-small int8 (local, <=60s)"]
+    LLM_S["Sarvam sarvam-105b-conversations (masked fallback)"]
+    LLM_C["CommandCode deepseek/deepseek-v4-flash (redacted synthesis)"]
+    Lex --> E5 --> LLM_S --> LLM_C
+    STT_S -.fallback.-> STT_L
+  end
+
+  subgraph Data["Authoritative Storage & Queue"]
+    PG[("PostgreSQL 17 + pgvector (673 contextual vectors)")]
+    Vault["AES-GCM Encrypted Vault (7-day TTL)"]
+    Redis[("Redis 7 Broker")]
+    Outbox["Transactional Outbox"]
+  end
+
+  subgraph Async["Celery Workers & Beat"]
+    Beat["Beat Scheduler (outbox 2s, SLA 60s)"]
+    Graph["LangGraph Orchestrator (5 parallel reads, max_concurrency=3)"]
+    Mock["Mock Work Order & Independent Verifier"]
+    Beat --> Graph --> Mock
+  end
+
+  subgraph Obs["Observability"]
+    LF["Self-Hosted Langfuse v2 (:3090)"]
+    Prom["Prometheus (:9098) & Grafana (:3080)"]
+  end
+
+  Desktop --> Auth
+  Mobile --> Auth
+  Intake --> Lex
+  Intake --> STT_S
+  Consent -->|Confirmed| PG
+  Consent -->|Edit| Intake
+  Guard --> Vault
+  PG --> Outbox --> Redis --> Beat
+  Graph --> PG
+  Graph --> LLM_C
+  Graph --> LF
+  Core --> Prom
+  Mock --> PG
+  PG -->|Scoped Replay Events| Desktop
+  PG -->|Scoped Replay Events| Mobile
+```
+
+## 2. Privacy-First Multi-Tier Decision Flow
+
+CivicResolve enforces deterministic policy gates **before and after** every AI component. No model or external API can bypass `sensitive`, `identity_hiding`, or `risk` restrictions.
+
+| Layer | Component | Data Sent | Restricted / Risky Cases | Authority |
+|---|---|---|---|---|
+| 1 | `services/api/app/privacy.py` (`mask`) | Raw user input (in-memory only) | Always runs locally first | Sets `risk=True`, masks PII to `[KIND_N]` tokens |
+| 2 | `services/api/app/lexicon.py` | Masked text | Runs locally | Deterministic suggestion (`C001–C030`) |
+| 3 | `ml/pipeline.py` (`E5-base exemplar-max`) | Masked text | Skipped if `risk=True` | Advisory; abstains below calibrated `0.84` |
+| 4 | `chat.py` `sarvam_classify` (`sarvam-105b-conversations`) | Masked text + category labels | **Never called** if `risk=True` | Advisory fallback when lexicon & E5 abstain |
+| 5 | `chat.py` `commandcode_classify` (`deepseek/deepseek-v4-flash`) | Masked text + category labels | **Never called** if `risk=True` | Advisory fallback behind Sarvam |
+| 6 | `chat.py` `audio` (`saaras:v4` → `faster-whisper-small`) | Consent-gated audio (`<=6 MB`, single stream) | Requires `consent=True` | Output immediately passed through `mask()` |
+| 7 | `graph.py` `synthesize` (`deepseek/deepseek-v4-flash`) | Redacted branch IDs/scores only (zero raw text) | **Strictly skipped** if `restricted=True` | Advisory officer summary & next step |
+| 8 | `domain.py` `policy()` | Category flags + draft metadata + verification flag | Forces `RESTRICTED` → `HUMAN_REVIEW` | Sole authority for routing & mock completion |
+
+## 3. Grievance Lifecycle State Machine
+
+```mermaid
+stateDiagram-v2
+  [*] --> SUBMITTED: Exact confirmation (non-restricted)
+  [*] --> HUMAN_REVIEW: Sensitive / hidden / risky / manual policy
+  SUBMITTED --> TRIAGED: LangGraph 5 checks pass
+  TRIAGED --> ASSIGNED: No duplicate candidate (mock work order)
+  TRIAGED --> HUMAN_REVIEW: Duplicate candidate or incomplete checks
+  HUMAN_REVIEW --> IN_PROGRESS: Officer review or approved incident link
+  ASSIGNED --> IN_PROGRESS: Officer starts review
+  ASSIGNED --> RESOLVED: Eligible mock operation + independent verifier
+  RESOLVED --> CLOSED: Citizen confirms resolution
+  RESOLVED --> REOPENED: Citizen disputes (new episode & fresh deadline)
+  REOPENED --> IN_PROGRESS: Re-review
+  CLOSED --> [*]
+```
+
+- Every grievance retains its own canonical `CR-*` reference even when linked to an `Incident` group.
+- Acknowledgements (`mock_ack`) never mark a case `RESOLVED`.
+- Only explicitly eligible mock operations (`C028` routing entry or starter digital receipt) passing the independent `verify` handler can resolve automatically.
+- Sensitive, identity-hiding, physical-repair, and disputed cases always require human action.
+
+## 4. End-to-End Request & Worker Sequence
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor C as Citizen (Desktop / Mobile)
+  participant API as FastAPI API
+  participant DB as PostgreSQL + pgvector
+  participant W as Celery Worker (LangGraph)
+  participant LF as Langfuse v2
+  participant O as Officer Queue
+
+  C->>API: POST /api/v1/intake/sessions/{id}/messages
+  API->>API: mask() + lexicon -> E5-base -> optional masked LLM
+  API-->>C: Masked editable draft + version
+  C->>API: POST /api/v1/intake/sessions/{id}/confirm (operation UUID)
+  API->>DB: Insert Case + Operation + Outbox + Audit + Event (1 tx)
+  API-->>C: Canonical CR-* receipt (idempotent on retry)
+  W->>DB: Reserve Outbox row (SKIP LOCKED, 60s lease)
+  W->>DB: Policy precheck (active pack + restricted flag)
+  par Concurrent read checks (max_concurrency=3)
+    W->>DB: Contextual pgvector E5 retrieval (top-3, >=0.78)
+    W->>DB: Duplicate candidate check (48h window)
+    W->>DB: Jurisdiction mapping (department + taluka)
+    W->>W: Impact scoring (severity + urgency + population)
+    W->>W: Preliminary SLA overdue check
+  end
+  W->>W: Fresh policy gate + optional redacted synthesis
+  W->>DB: Persist Analysis Action + Work Order + Audit + Events
+  W->>LF: POST /api/public/ingestion (trace-create + 6 spans)
+  O->>API: GET /api/v1/officer/queue (scoped dept + taluka + role)
+  API-->>O: Evidence IDs, priority, synthesis summary, duplicate alert
+```
+
+## 5. Data Model Summary
+
+```mermaid
+erDiagram
+  PACKS ||--o{ DEPARTMENTS : defines
+  DEPARTMENTS ||--o{ CATEGORIES : maps
+  CATEGORIES ||--o{ HISTORY : classifies
+  HISTORY ||--o| PRECEDENT_VECTORS : embeds
+  ACCOUNTS ||--o{ SESSIONS : owns
+  SESSIONS ||--o| VAULT : seals
+  SESSIONS ||--o| GRIEVANCES : commits
+  GRIEVANCES }o--|| CATEGORIES : routed_via
+  GRIEVANCES }o--o| INCIDENTS : linked_to
+  GRIEVANCES ||--o{ ACTIONS : records
+  GRIEVANCES ||--o{ OUTBOX : schedules
+  GRIEVANCES ||--o{ AUDIT : logs
+  ACCOUNTS ||--o{ OPERATIONS : idempotency
+  ACCOUNTS ||--o{ EVENTS : replays
+  SESSIONS ||--o{ UPLOADS : attaches
+```
+
+| Table | Purpose & Key Invariants |
+|---|---|
+| `packs`, `active_policy` | Versioned SHA-256 digest of the 3 CSVs; stale confirmations fail with `409` on policy switch. |
+| `departments`, `categories` | `20` departments × `16` talukas (`320` rows), `30` categories × `16` talukas (`480` rows); flags live in DB. |
+| `history`, `precedent_vectors` | `800` synthetic records (`673` non-sensitive indexed in `pgvector` with contextual `E5-base` 768-dim vectors). |
+| `vault` | AES-GCM encrypted private mappings bound to session ID scope, auto-purged after 7 days by SLA scanner. |
+| `operations`, `outbox` | Account-scoped idempotency fingerprints; `SKIP LOCKED` leased jobs with 60s expiry, bounded jittered retry (5 attempts → dead-letter → `HUMAN_REVIEW`). |
+| `events` | Monotonic per-account replay cursor serialized with PostgreSQL `pg_advisory_xact_lock(7411, hashtext(owner))` to prevent replay gaps under concurrency. |
+| `uploads` | Resumable chunked photo uploads (<=5 MB, JPEG/PNG only, stripped & re-encoded RGB JPEG, AES-GCM sealed, marked `verified=False`). |
+
+## 6. Offline-First Client & Sync Design
+
+- **Desktop (`apps/desktop`)**: Hardened Electron (`nodeIntegration: false`, `sandbox: true`, `contextIsolation: true`), navigation/window/download denial, OS `safeStorage` + Node SQLite cache scoped to SHA-256 account ID. Memory-only fallback when OS keyring is unavailable.
+- **Mobile (`apps/mobile`)**: Expo SDK 55 + Expo Router + React Native `0.83.10` + `expo-sqlite` (`useSQLCipher: true`) keyed from `expo-secure-store` (`WHEN_UNLOCKED_THIS_DEVICE_ONLY`).
+- **Sync protocol (`packages/contracts`, `services/api/app/sync.py`)**:
+  - Offline clients create local drafts with local UUIDs and `Waiting to sync` status (never fake `CR-*` references).
+  - Confirmed offline intents carry `account`, `local` UUID, `operation` UUID, `pack` hash, `version`, and `confirm: true`.
+  - `POST /api/v1/sync/push` validates ownership, idempotency fingerprint, and current `pack` hash before committing atomically; stale policies return `409` conflict for user re-confirmation.
+  - Replay uses `GET /api/v1/events?after=<seq>` (SSE stream also exposed at `/api/v1/events/stream`).
+
+## 7. Security Controls
+
+- **Authentication**: Argon2 password hashing, 1-hour HS256 JWT (`sub`, `exp`, `aud="civic"`), live DB account reload on every request.
+- **Authorization**: Strict citizen ownership (`404` cross-account), staff scoped by `(dept, zone, role)`; restricted cases require `reviewer` role. Dashboards suppress incident groups with `<3` cases.
+- **Input & Resource Limits**: Strict Pydantic `extra="forbid"`, `8 MB` outer body cap, per-client sliding-window rate limits (`15/min` auth, `300/min` API) with stale-key pruning, `no-store` cache headers, strict opaque-origin CORS on loopback.
+- **Media Safety**: Audio validated to single audio stream, `<=6 MB`, `<=60s`, decoded once via PyAV. Images restricted to `formats=["JPEG", "PNG"]` (rejects TIFF to mitigate Pillow `CVE-2026-137940`), `<=12 MP`, re-encoded to JPEG.
+- **Model Safety**: Zero pickle deserialization; `ml/pipeline.py` accepts only SHA-256 verified JSON files (`<=50 MB`, symlink check). Local embedding weights loaded with `local_files_only=True, trust_remote_code=False`.
+- **Supply Chain**: Root npm overrides eliminate all `14` advisories (`0 vulnerabilities`), including a Hermes-compatible linear-time CommonJS shim (`apps/mobile/shims/query-string-cjs.js`) replacing vulnerable `decode-uri-component` inside `expo-router@55`.
+
+## 8. Deployment Profiles & API Surface
+
+| Compose Profile | Command | Services |
+|---|---|---|
+| Base (starter fixtures) | `make up` | `db`, `redis`, `api` (`:8741`), `worker`, `scheduler` |
+| HackFusion Full ML Pack | `make pack` | Adds `INSTALL_ML=1` (`torch+cpu`, `sentence-transformers`, `faster-whisper`), read-only `./Datasets`, `./artifacts`, `./models`, contextual `pgvector` reindex |
+| Langfuse Observability | `docker compose --profile langfuse up -d` | Isolated `langfuse-db` (`512M` cap) + `langfuse:2` (`1G` cap, `127.0.0.1:3090`) |
+| Metrics & Dashboards | `docker compose --profile monitoring up -d` | Prometheus (`127.0.0.1:9098`) + Grafana (`127.0.0.1:3080`) |
+
+All `29` HTTP paths are documented in [openapi.json](openapi.json). Key groups: `/health/{live,ready,models}`, `/metrics`, `/api/v1/auth`, `/api/v1/catalog`, `/api/v1/intake/sessions/*` (`messages`, `draft`, `confirm`, `audio`, `evidence`), `/api/v1/grievances/*` (`dispute`, `confirm-resolution`), `/api/v1/officer/*` (`queue`, `review`, `link`, `unmask`, `evidence`, `correction`), `/api/v1/supervisor/*` (`incidents`, `sla`, `corrections`, `acknowledge`), and `/api/v1/sync/{push,pull}` + `/api/v1/events{,/stream}`.

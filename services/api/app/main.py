@@ -50,8 +50,13 @@ async def invalid(request, exc):
 @app.middleware("http")
 async def guard(request, call_next):
     login = request.url.path.endswith("/auth")
-    q = limits[request.client.host, login]
+    host = request.client.host if request.client else "unknown"
     t = monotonic()
+    if len(limits) > 1000:
+        stale = [k for k, dq in limits.items() if not dq or dq[-1] < t - 60]
+        for k in stale:
+            del limits[k]
+    q = limits[host, login]
     while q and q[0] < t - 60:
         q.popleft()
     if len(q) >= (15 if login else 300):

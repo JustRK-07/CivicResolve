@@ -35,14 +35,38 @@ async def models():
     from ml.pipeline import load
 
     version = os.getenv("MODEL_VERSION")
+    semantic = bool(os.getenv("E5_VERSION") and os.getenv("E5_PATH"))
+    langfuse = bool(
+        os.getenv("LANGFUSE_HOST")
+        and os.getenv("LANGFUSE_PUBLIC_KEY")
+        and os.getenv("LANGFUSE_SECRET_KEY")
+    )
+    sarvam = bool(os.getenv("SARVAM_API_KEY"))
+    voice_providers = []
+    if sarvam and os.getenv("VOICE_PROVIDER", "auto").lower() in ("auto", "sarvam"):
+        voice_providers.append(os.getenv("SARVAM_STT_MODEL", "saaras:v4"))
+    if os.getenv("WHISPER_PATH"):
+        voice_providers.append("faster-whisper-small")
+    common = dict(
+        speech=bool(voice_providers),
+        speech_providers=voice_providers,
+        semantic=semantic,
+        encoder=os.getenv("E5_VERSION") if semantic else None,
+        sarvam_configured=sarvam,
+        orchestrator_configured=bool(
+            os.getenv("CMD_API_KEY") and os.getenv("ORCH_LLM_URL")
+        ),
+        langfuse=langfuse,
+    )
     if not version:
-        return dict(category="rules", speech=bool(os.getenv("WHISPER_PATH")))
+        return dict(category="rules", **common)
     try:
+        meta = load(version)["meta"]
         return dict(
             version=version,
-            model=load(version)["meta"]["method"],
+            model=meta["method"],
             usage="DEMO_ONLY",
-            speech=bool(os.getenv("WHISPER_PATH")),
+            **common,
         )
     except (OSError, KeyError, ValueError):
-        return dict(category="unavailable")
+        return dict(category="unavailable", **common)

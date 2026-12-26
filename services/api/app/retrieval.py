@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import re
 from difflib import SequenceMatcher
@@ -42,28 +43,38 @@ async def reindex():
                 "CREATE TABLE IF NOT EXISTS precedent_vectors (id varchar primary key references history(id), model varchar not null, embedding vector not null)"
             )
         )
-        rows = list(
-            await db.scalars(
-                select(History)
-                .join(Category)
-                .join(Department)
+        rows = (
+            await db.execute(
+                select(History, Category)
+                .join(Category, History.category == Category.id)
+                .join(Department, Category.department == Department.id)
                 .where(
                     Department.pack == await current(db),
                     ~Category.sensitive,
                     ~Category.hidden,
                 )
             )
-        )
-        rows = [h for h in rows if not mask(h.description).risky]
+        ).all()
+        rows = [(h, cat) for h, cat in rows if not mask(h.description).risky]
+
+        def contextual(h, cat):
+            pd = cat.policy_data or {}
+            prefix = (
+                f"{pd['category']}: {pd['subcategory']} | "
+                if pd.get("category") and pd.get("subcategory")
+                else ""
+            )
+            return prefix + mask(h.description).text
+
         vectors = await asyncio.to_thread(
-            embeddings, [h.description for h in rows], "passage"
+            embeddings, [contextual(h, cat) for h, cat in rows], "passage"
         )
-        for h, v in zip(rows, vectors, strict=True):
+        for (h, _), v in zip(rows, vectors, strict=True):
             await db.execute(
                 text(
                     "INSERT INTO precedent_vectors VALUES (:id,:model,cast(:vector as vector)) ON CONFLICT(id) DO UPDATE SET model=excluded.model,embedding=excluded.embedding"
                 ),
-                dict(id=h.id, model=version, vector=str(v.tolist())),
+                dict(id=h.id, model=version, vector=json.dumps(v.tolist())),
             )
 
 
@@ -71,22 +82,54 @@ async def retrieve(db, c):
     desc = mask(c.details["description"])
     if c.restricted or desc.risky:
         return []
-    if os.getenv("E5_VERSION"):
+    if os.getenv("E5_VERSION") and os.getenv("E5_PATH"):
         v = (await asyncio.to_thread(embeddings, [desc.text]))[0]
-        rows = await db.execute(
-            text(
-                """SELECT h.source,1-(v.embedding <=> cast(:v as vector)) as score FROM history h JOIN precedent_vectors v ON h.id=v.id JOIN categories p ON p.id=h.category WHERE h.category=:cat AND v.model=:model AND NOT p.sensitive AND NOT p.hidden ORDER BY score DESC LIMIT 3"""
-            ),
-            dict(cat=c.category, v=str(v.tolist()), model=os.environ["E5_VERSION"]),
+        rows = (
+            await db.execute(
+                text(
+                    """SELECT DISTINCT ON (h.description) h.source,
+                              1 - (v.embedding <=> cast(:v as vector)) AS score,
+                              h.description
+                       FROM history h
+                       JOIN precedent_vectors v ON h.id = v.id
+                       JOIN categories p ON p.id = h.category
+                       JOIN departments d ON d.id = p.department
+                       WHERE d.pack = :pack
+                         AND v.model = :model
+                         AND NOT p.sensitive
+                         AND NOT p.hidden
+                       ORDER BY h.description, score DESC"""
+                ),
+                dict(
+                    pack=c.pack,
+                    v=json.dumps(v.tolist()),
+                    model=os.environ["E5_VERSION"],
+                ),
+            )
+        ).all()
+        ranked = sorted(
+            ((float(s), k) for k, s, hdesc in rows if not mask(hdesc).risky),
+            reverse=True,
         )
-        return [k for k, s in rows if s >= 0.75]
+        return [k for s, k in ranked[:3] if s >= float(os.getenv("E5_MIN_SCORE", "0.75"))]
+    # Search all non-sensitive, non-hidden history across the active pack (not a single taluka).
     rows = await db.scalars(
-        select(History).where(History.category == c.category).limit(200)
+        select(History)
+        .join(Category, History.category == Category.id)
+        .join(Department, Category.department == Department.id)
+        .where(
+            Department.pack == c.pack,
+            ~Category.sensitive,
+            ~Category.hidden,
+        )
+        .limit(1000)
     )
     matches = []
+    seen = set()
     for h in rows:
-        if mask(h.description).risky:
+        if h.description in seen or mask(h.description).risky:
             continue
+        seen.add(h.description)
         score = similarity(desc.text, h.description)
         if suggest(desc.text) == suggest(h.description) == c.details["category"]:
             score = max(0.4, score)

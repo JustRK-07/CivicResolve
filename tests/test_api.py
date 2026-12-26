@@ -339,6 +339,36 @@ async def test_malformed_upload(client):
     assert (
         await client.put(path + "evidence", json=dict(body, size=999999999))
     ).status_code == 422
+    # Reject TIFF payloads (mitigates Pillow ImageMath TIFF mode-I exposure).
+    import io
+
+    from PIL import Image
+
+    tiff_stream = io.BytesIO()
+    Image.new("I", (2, 2), -2147483648).save(tiff_stream, "TIFF")
+    tiff = tiff_stream.getvalue()
+    assert (
+        await client.put(
+            path + "evidence",
+            json=dict(
+                offset=0,
+                digest=hashlib.sha256(tiff).hexdigest(),
+                size=len(tiff),
+                mime="image/png",
+                data=base64.b64encode(tiff).decode(),
+                consent=True,
+            ),
+        )
+    ).status_code == 422
+
+
+def test_privacy_preserves_non_pii():
+    text = "Household waste has not been collected from the collection point near [LOCALITY]."
+    assert mask(text).text == text
+    assert mask("water is flat today").text == "water is flat today"
+    assert mask("issue was addressed last week").text == "issue was addressed last week"
+    assert "Plot 4" not in mask("Address: Plot 4, Shivaji Nagar").text
+    assert "12" not in mask("My house number 12 near station").text
 
 
 async def test_denied_unverified_action(client):

@@ -12,4 +12,10 @@ up:
 pack:
 	python3 scripts/configure.py
 	OPENBLAS_NUM_THREADS=1 uv run python -m ml.pipeline train --folder Datasets >.training.log
-	MODEL_VERSION=$$(cat artifacts/char.sha256) docker compose -f compose.yaml -f compose.pack.yaml up --build -d --wait
+	@if [ -d models/multilingual-e5-base ] && [ -f models/multilingual-e5-base.sha256 ]; then \
+		E5_PATH=models/multilingual-e5-base E5_VERSION=$$(cat models/multilingual-e5-base.sha256) OPENBLAS_NUM_THREADS=1 uv run python -m ml.pipeline train --folder Datasets --e5 --label-weight 0.60 >>.training.log; \
+		E5_VERSION=$$(cat models/multilingual-e5-base.sha256) MODEL_VERSION=$$(cat artifacts/E5.sha256) docker compose -f compose.yaml -f compose.pack.yaml up --build -d --wait; \
+		docker compose -f compose.yaml -f compose.pack.yaml exec -T api python -m services.api.app.retrieval; \
+	else \
+		MODEL_VERSION=$$(cat artifacts/char.sha256) docker compose -f compose.yaml -f compose.pack.yaml up --build -d --wait; \
+	fi

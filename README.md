@@ -1,68 +1,89 @@
 # CivicResolve · Nanded
 
-A multilingual grievance chatbot for a local HackFusion 4.0 demonstration. Type a complaint in Marathi, Hindi, English or mixed language, check an editable masked draft, then confirm. The API commits a reference, runs scoped checks and reports actual action receipts in the conversation. Staff use the same backend. All departments, history, deadlines and operations are synthetic.
+A multilingual civic grievance chatbot for HackFusion 4.0. Citizens report issues in **Marathi, Hindi, English, or code-mixed text/voice**, inspect an editable masked draft, and explicitly confirm. FastAPI commits a canonical `CR-*` reference via transactional outbox, Celery/LangGraph runs five scoped checks concurrently with contextual `pgvector` E5 retrieval and optional redacted LLM triage synthesis, and staff act inside the same role-scoped backend. All departments, history, SLAs, and operations are synthetic.
 
-[Recorded walkthrough](artifacts/CivicResolve-demo.webm) · [Offline trace](docs/trace.html) · [Test results](docs/test-results.md) · [Implementation log](docs/implementation-progress.md)
+[Architecture & System Design](docs/architecture.md) · [Benchmarks](docs/benchmarks.md) · [Model Card](docs/models.md) · [Verification Report](docs/test-results.md) · [Security](docs/security.md) · [OpenAPI](docs/openapi.json) · [Demo Guide](docs/demo.md)
 
-## Run on this workstation
+## Key Verified Benchmarks
 
-The configured API listens on loopback port 8741. From the Nanded folder run `npm run desktop`. Sign in as **citizen** with the generated **DEMO_PASSWORD** in the ignored local `.env`. All development accounts share this password. Never use a real password or real complaint. Check [API readiness](http://127.0.0.1:8741/health/ready) and [API docs](http://127.0.0.1:8741/docs).
+| Metric | Baseline | Upgraded (Measured) |
+|---|---:|---:|
+| Category macro-F1 (exact 80-row holdout) | `0.4762` (`cov@0.90=0.0`) | **`0.8217`** local `E5-base` (`100%` prec @ `42.5%` cov) · `0.8750` Sarvam · **`1.0000`** `deepseek-v4-flash` |
+| Category macro-F1 (LOTO-51 templates) | `0.235` (`Top-3: 0.353`) | **`0.8453`** (`Top-3: 0.9608`) local `E5-base` |
+| Multilingual 66 queries (MR/HI/mix/EN) | `0.183` | **`0.874`** local `E5-base` · `0.9687` Sarvam · **`1.0000`** `deepseek-v4-flash` |
+| Contextual RAG (`pgvector`, 673 rows) | `R@1 0.157 / R@3 0.333` | **LOTO-EN `R@1 0.706 / R@3 0.922`** · **Multi-66 `R@1 0.894 / R@3 0.985`** |
+| Voice STT (MR / HI / EN WebM & M4A) | Unavailable | **Sarvam `saaras:v4` (`409–565 ms`, exact)** + local **`faster-whisper-small` (`int8` CPU)** fallback |
+| Observability | Local events only | **Live Langfuse v2 (`:3090`, 6 spans)** + Prometheus (`:9098`) / Grafana (`:3080`) |
+| Android APK | Prebuild only | **`app-release.apk` (`74 MB`, v2 signed, SQLCipher + Hermes `arm64-v8a`/`x86_64`)** |
+| Dependency Security (`npm audit`) | `14` (`6` high, `8` moderate) | **`0 vulnerabilities`** (`pip-audit`: 1 unpatched upstream Pillow CVE mitigated + TIFF test) |
 
-For a new environment install Node 24, npm, Python 3.12, uv, Make and Docker with Compose. Keep the three participant CSVs in Datasets/. Use these commands from the repository root.
+See [docs/benchmarks.md](docs/benchmarks.md) for full methodology, split hygiene, SLA diagnostics, and concurrency numbers.
 
-```sh
-make setup
-make pack
-npm run desktop
-```
-
-Without the participant files use `make up` in place of `make pack`. This activates the smaller starter policy. Switching policies intentionally blocks stale confirmations. Run `docker compose stop` to stop the local services while preserving data. The demo video, installers, datasets, .env and trained models stay local and are excluded from Git.
-
-## Try it
-
-1. Send **आमच्या भागात पाणी येत नाही**. Select Nanded, normal urgency and the affected population. Save changes, then confirm.
-2. Copy the resulting CR reference. Open Activity for actual checks. The issued mock work order is visible on the timeline. Physical repairs require human verification outside this demo.
-3. A matching second report gets its own reference. Sign in as **water** to inspect the Nanded water queue and confirm a proposed incident link. **lead** sees scoped deadline alerts. **safety** reviews Nanded harassment cases. **routing** handles Nanded routing complaints. **second** is a separate citizen for ownership testing.
-4. Use [the demo guide](docs/demo.md) for mock completion, disputes, restricted cases and offline delivery.
-
-## Architecture
+## System Architecture
 
 ```mermaid
 flowchart LR
-  Desktop[Electron and React] --> API
-  Mobile[Expo Router] --> API
-  API[FastAPI and scoped JWT] --> Guard[Local privacy and draft]
-  Guard --> Consent{Exact confirmation}
-  Consent -->|Yes| DB[(PostgreSQL and outbox)]
-  Consent -->|Edit| Guard
-  DB --> Beat[Celery and Redis]
-  Beat --> Scope[Policy precheck]
-  Scope -->|Permitted| Graph[LangGraph concurrent read checks]
-  Scope -->|Restricted| Staff[Human review]
-  Graph --> Gate[Fresh policy and case version]
-  Gate --> Staff
-  Gate --> Mock[Mock order and independent verification]
+  Clients["Electron Desktop & Expo SQLCipher Mobile"] --> API["FastAPI + Scoped JWT + Argon2"]
+  API --> Guard["Local PII Masking + Risk Gate"]
+  Guard --> Intake["Lexicon -> Local E5-base -> Optional Masked LLM"]
+  Guard --> Voice["Consent STT: Sarvam saaras:v4 -> faster-whisper-small"]
+  Intake --> Consent{"Exact Confirmation"}
+  Consent -->|Yes| DB[("PostgreSQL 17 + pgvector + Outbox")]
+  Consent -->|Edit| Intake
+  DB --> Beat["Celery Beat + Redis"]
+  Beat --> Graph["LangGraph (5 Parallel Checks, max_concurrency=3)"]
+  Graph --> Synth["Optional Redacted Synthesis (Non-Restricted Only)"]
+  Graph --> LF["Langfuse v2 (:3090)"]
+  Graph --> Gate{"Fresh Policy & Version"}
+  Gate -->|Restricted / Manual| Staff["Human Reviewer Queue"]
+  Gate -->|Permitted| Mock["Mock Work Order + Independent Verifier"]
   Mock --> DB
   Staff --> DB
-  DB --> Events[Scoped replay via polling or SSE]
-  Events --> Desktop
-  Events --> Mobile
+  DB -->|Scoped Replay / SSE| Clients
 ```
 
-The API uses async SQLAlchemy and Alembic. Each case owns a timeline and each user owns a replay cursor. The worker reads redacted precedents, duplicate candidates, jurisdiction, impact and preliminary deadline state. It commits one joined analysis before mutating a case. The server checks the active policy again at every dispatch step. Five read branches use at most three concurrent tasks. A new episode after dispute retains the old deadline.
+Deep dives on privacy boundaries, state transitions, database schema, offline sync, and security controls live in [docs/architecture.md](docs/architecture.md).
 
-## Project map
+## Quick Start
 
-| Location | Purpose |
+Requirements: Node 24, npm, Python 3.12, `uv`, Make, and Docker with Compose. Keep the three HackFusion CSVs in `Datasets/`.
+
+```sh
+# 1. Generate local .env secrets and install dependencies
+make setup
+
+# 2. (Optional) Start local Langfuse v2 observability on 127.0.0.1:3090
+docker compose --profile langfuse up -d --wait langfuse-db langfuse
+
+# 3. Train models, build full ML stack (torch+cpu, E5, Whisper), and reindex pgvector
+make pack
+
+# 4. Launch hardened Electron desktop client
+npm run desktop
+```
+
+For lightweight starter fixtures without `Datasets/`, run `make up` instead of `make pack`. All development accounts share the generated `DEMO_PASSWORD` in your ignored `.env` (`citizen`, `second`, `water`, `lead`, `safety`, `routing`). Never use real citizen data or real passwords.
+
+Optional providers (strictly configured via ignored `.env`; never committed):
+- `SARVAM_API_KEY` + `VOICE_PROVIDER=auto`: enables `saaras:v4` STT (with offline `faster-whisper-small` fallback) and `sarvam-105b-conversations` masked fallback classifier.
+- `CMD_API_KEY` + `ORCH_LLM_URL` + `ORCH_LLM_MODEL=deepseek/deepseek-v4-flash`: enables optional redacted LangGraph officer triage synthesis (strictly skipped on restricted cases) and fallback classification.
+- Local model weights (`models/multilingual-e5-base`, `models/faster-whisper-small`), trained artifacts (`artifacts/`), `Datasets/`, `.env`, installers, and APKs are excluded from Git.
+
+## Repository Map
+
+| Path | Responsibility |
 |---|---|
-| apps/desktop | Hardened Electron, React, Vite, Tailwind and Motion |
-| apps/mobile | Expo Router, recording, evidence, location and SQLCipher configuration |
-| packages | Shared client state, sync, locale labels and types |
-| services/api | Authentication, privacy, policy, graph, commands and events |
-| services/worker | Celery delivery and periodic scanners |
-| ml | Training, evaluation and safe artifact loading |
-| data/fixtures | Starter synthetic test cases |
-| infra | Optional Prometheus and Grafana configuration |
-| tests and scripts | API regression, graph benchmark, load and Electron demo drivers |
+| `apps/desktop` | Hardened Electron, React, Vite, Tailwind, Motion, `safeStorage` SQLite cache |
+| `apps/mobile` | Expo SDK 55 Router, recording, photo evidence, location, SQLCipher, Hermes `query-string` shim |
+| `packages` | Shared `@civic/contracts` sync/state client & `@civic/design` MR/HI/EN locale tokens |
+| `services/api/app` | Auth, PII privacy guard, policy gates, multilingual intake, hybrid STT, contextual `pgvector` RAG, LangGraph orchestrator, outbox commands, replay/SSE |
+| `services/worker` | Celery outbox pump, dispatch, SLA/vault scanner, pgvector indexing |
+| `ml` | Reproducible SHA-256 JSON classifier (`char` & `E5-base exemplar-max`) and leak-free SLA diagnostic |
+| `infra` | Prometheus and Grafana provisioning |
+| `tests` / `scripts` | 31 regression tests, graph benchmark, load driver, Electron demo automation |
 
-See [OpenAPI](docs/openapi.json), [import decisions](docs/decisions.md), [model card](docs/models.md), [security](docs/security.md), [offline behavior](docs/offline.md), [packaging](docs/packaging.md) and [measurements](docs/performance.md). The complete master prompt is preserved under docs.
+## Remaining External Items
+
+- **Physical Android device & signing**: APK compiles and verifies locally (`apksigner` v2 preview keystore); physical device testing, production signing, and iOS Xcode builds require target hardware/credentials.
+- **Public Langfuse URL**: Local Langfuse v2 is verified on `127.0.0.1:3090`; an internet-accessible trace link requires external hosting or Langfuse Cloud credentials.
+- **Pillow `CVE-2026-137940`**: No patched release exists above `13.0.0` on PyPI yet; mitigated by strict `formats=["JPEG", "PNG"]` without `ImageMath` (covered by HTTP `422` TIFF test).

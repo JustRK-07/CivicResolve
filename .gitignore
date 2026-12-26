@@ -13,6 +13,7 @@ release/
 data/*
 !data/fixtures/
 artifacts/
+models/
 *.log
 .cache/
 apps/mobile/android/
