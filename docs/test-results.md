@@ -1,5 +1,11 @@
 # Verification report · 26 December 2026
 
+## Interface review
+
+- The Electron walkthrough checked signup, a shared report, public tracking, radar, officer review, an ETA and an after photo. The original citizen selected **Still active** and the case returned to the reopened state.
+- Eighteen layout checks covered English, Marathi and Hindi. Signup ran at 375 px, the officer queue at 360 px, and the dark case screen at 360, 510, 820 and 1,120 px. No horizontal overflow appeared in the checked containers. These are Electron viewport tests. Physical mobile testing remains open.
+- The [map walkthrough](../scripts/map-e2e.mjs) also checks the five radar legend entries, queue search with no results, filtering open work, opening the advisory editor and updating an ETA. Run it only against a disposable demo stack.
+
 ## Citizen participation and verified closure
 
 The participation release adds eight API paths, bringing the static schema to 50. Migration `c71f9a4bd803` follows `e6b2d9c4a7f1`. Verification used disposable databases.

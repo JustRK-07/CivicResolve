@@ -1,11 +1,10 @@
 import {
-  signupHelp,
+  useProof,
+  useQueue,
   useMatch,
   useTracker,
-  Proof,
   risk,
   radarColor,
-  radarText,
 } from "@civic/contracts";
 import Svg, {
   Image as MapPhoto,
@@ -17,6 +16,13 @@ import Svg, {
 } from "react-native-svg";
 import {
   homeActions,
+  journey as j,
+  radarText,
+  legend,
+  signInError,
+  referenceError,
+  milestone,
+  localDate,
   mapCopy,
   mapFrame,
   pinPath,
@@ -85,6 +91,7 @@ const s = StyleSheet.create({
   body: { fontSize: 16, color: "#163738", lineHeight: 24 },
   sub: { fontSize: 13, color: "#526765" },
   button: {
+    maxWidth: "100%",
     paddingHorizontal: 13,
     paddingVertical: 12,
     minHeight: 46,
@@ -160,6 +167,7 @@ function Button({
         style={{
           color: primary ? "white" : "#114c46",
           fontWeight: "600",
+          textAlign: "center",
           fontSize: 15,
         }}
       >
@@ -268,37 +276,37 @@ function Sheet({
     </Modal>
   );
 }
-function Tracking({ c, r }: { c: Client; r?: Ticket }) {
+function Tracking({ c, r, lang }: { c: Client; r?: Ticket; lang: Locale }) {
   const [ref, change] = useState(r?.ref ?? "");
-  const { steps, error } = useTracker(c, ref, r?.version);
-  const [photos, set] = useState<Proof>();
-  useEffect(() => {
-    let live = true;
-    if (r && ["RESOLVED", "CLOSED"].includes(r.state))
-      c.request<Proof>("grievances/" + r.ref + "/proof")
-        .then((p) => {
-          if (live) set(p);
-        })
-        .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [r?.ref, r?.version]);
+  const [audit, show] = useState(false);
+  const { steps, error: problem } = useTracker(c, ref, r?.version);
+  const error = referenceError(lang, ref, problem);
   return (
-    <View style={s.card}>
+    <View style={{ gap: 10 }}>
+      <Text style={[s.body, { fontWeight: "700" }]}>
+        {j(lang, r ? "timeline" : "track")}
+      </Text>
       {!r && (
         <>
-          <Text style={s.body}>Track a public case</Text>
           <TextInput
             style={s.input}
-            placeholder="CR-…"
+            maxLength={19}
+            autoCapitalize="characters"
+            autoCorrect={false}
+            accessibilityLabel={j(lang, "reference")}
+            placeholder={j(lang, "reference") + " · CR-…"}
             value={ref}
             onChangeText={(x) => change(x.trim().toUpperCase())}
           />
           {c.following.map((f) => (
             <Button
               key={f.ref}
-              title={["Following", f.zone, f.category, f.state].join(" · ")}
+              title={[
+                j(lang, "following"),
+                talukaName(f.zone, lang),
+                f.category,
+                statusLabel(f.state, lang),
+              ].join(" · ")}
               press={() => change(f.ref)}
             />
           ))}
@@ -308,36 +316,104 @@ function Tracking({ c, r }: { c: Client; r?: Ticket }) {
       {steps.map((step) => (
         <View
           key={step.audit}
-          style={{
-            paddingLeft: 10,
-            borderLeftWidth: 2,
-            borderLeftColor: "#17846b",
-          }}
+          style={{ paddingLeft: 12, borderLeftWidth: 3, borderLeftColor: teal }}
         >
           <Text style={s.body}>
-            {step.stage} {step.target && new Date(step.target).toLocaleString()}
+            {milestone(lang, step.stage)}{" "}
+            {step.target && localDate(lang, step.target)}
           </Text>
-          <Text selectable style={s.sub}>
-            {step.role} · {step.department} ·{" "}
-            {new Date(step.at).toLocaleString()} · Audit {step.audit}
+          <Text style={s.sub}>
+            {milestone(lang, step.role)} · {step.department} ·{" "}
+            {localDate(lang, step.at)}
           </Text>
+          {audit && (
+            <Text selectable style={s.sub}>
+              {step.audit}
+            </Text>
+          )}
         </View>
       ))}
+      {!!steps.length && (
+        <Button
+          title={j(lang, "audit") + (audit ? " −" : " +")}
+          press={() => show(!audit)}
+        />
+      )}
+    </View>
+  );
+}
+function CaseReview({ c, r, lang }: { c: Client; r: Ticket; lang: Locale }) {
+  const t = labels[lang],
+    proof = useProof(c, r);
+  const item = c.catalog?.items.find(
+    (i) => i.code === r.category && i.zone === r.zone,
+  );
+  const photos = proof.photos;
+  return (
+    <View style={s.card}>
+      <Text style={{ color: teal, fontWeight: "700" }}>
+        {statusLabel(r.state, lang)} · {talukaName(r.zone, lang)}
+      </Text>
+      <Text style={[s.body, { fontSize: 21, fontWeight: "700" }]}>
+        {item?.label ?? r.category}
+      </Text>
+      <Text selectable style={s.body}>
+        {r.ref}
+      </Text>
+      <Text style={s.sub}>
+        {j(lang, "due")} · {localDate(lang, r.deadline)}
+      </Text>
+      {proof.loading && <Text>{j(lang, "loading")}</Text>}
+      {proof.failed && (
+        <>
+          <Text accessibilityRole="alert">{j(lang, "failed")}</Text>
+          <Button title={t[25]} press={proof.retry} />
+        </>
+      )}
       {photos?.after &&
         (["before", "after"] as const).map((k) => (
           <View key={k}>
-            <Text>{k}</Text>
+            <Text style={s.body}>{j(lang, k)}</Text>
             {photos[k] ? (
               <Image
+                accessibilityLabel={j(lang, k)}
                 source={{ uri: "data:image/jpeg;base64," + photos[k] }}
-                style={{ width: "100%", height: 175 }}
+                style={{
+                  width: "100%",
+                  height: 180,
+                  backgroundColor: "#edf3f1",
+                  borderRadius: 12,
+                }}
                 resizeMode="contain"
               />
             ) : (
-              <Text>No original photo</Text>
+              <Text style={s.sub}>{j(lang, "absent")}</Text>
             )}
           </View>
         ))}
+      {r.state === "RESOLVED" && !c.pending.some((p) => p.op.ref === r.ref) && (
+        <>
+          <Text style={s.body}>{j(lang, "proof")}</Text>
+          <Button
+            title={t[40]}
+            disabled={c.busy}
+            press={() =>
+              Alert.alert(t[40], j(lang, "reopen"), [
+                { text: t[15] },
+                { text: t[10], onPress: () => c.action(r, "dispute") },
+              ])
+            }
+          />
+          <Button
+            title={t[11]}
+            primary
+            disabled={c.busy || !photos || !c.online}
+            press={() => c.action(r, "confirm-resolution")}
+          />
+        </>
+      )}
+      <CaseThread c={c} t={t} lang={lang} r={r} role="citizen" />
+      {!r.restricted && <Tracking c={c} r={r} lang={lang} />}
     </View>
   );
 }
@@ -364,19 +440,20 @@ function Estimate({ c, r }: { c: Client; r: Ticket }) {
     </View>
   );
 }
-function JoinReport({ c }: { c: Client }) {
+function JoinReport({ c, lang }: { c: Client; lang: Locale }) {
   const match = useMatch(c, true);
   return match ? (
     <View style={s.card}>
       <Text>
         {match.count
-          ? match.count + " residents reported this"
-          : "Similar report nearby"}{" "}
+          ? match.count + " " + j(lang, "reports")
+          : j(lang, "similar")}{" "}
         · {c.current?.draft.zone} · {c.current?.draft.category} ·{" "}
         {new Date(match.created).toLocaleString()}
       </Text>
+      <Text style={s.sub}>{j(lang, "follow")}</Text>
       <Button
-        title="Join this complaint"
+        title={j(lang, "join")}
         disabled={c.busy}
         press={() => c.join(match)}
       />
@@ -1008,16 +1085,27 @@ function MapSheet({
       <Text style={s.heading}>{t[52]}</Text>
       <Button
         primary={heat}
-        title="Breach radar"
+        title={j(lang, "radar")}
         press={() => showHeat(!heat)}
       />
       {heat && (
         <>
-          <Text style={s.body}>{radarText(c.regions, zone)}</Text>
-          <Text style={s.sub}>
-            Green low · Yellow watch · Orange due soon · Red overdue · Grey
-            insufficient data
-          </Text>
+          <Text style={s.body}>{radarText(c, zone, lang)}</Text>
+          <View style={s.row}>
+            {legend.map((item) => (
+              <View key={item.key} style={s.row}>
+                <View
+                  style={{
+                    width: 11,
+                    height: 11,
+                    borderRadius: 6,
+                    backgroundColor: item.color,
+                  }}
+                />
+                <Text style={s.sub}>{j(lang, item.key)}</Text>
+              </View>
+            ))}
+          </View>
         </>
       )}
       <Text style={s.sub}>
@@ -1297,6 +1385,7 @@ function MapSheet({
 export default function Home() {
   const [snow, setSnow] = useState(true);
   const c = useChat(endpoint, randomUUID, vault);
+  const queue = useQueue(c);
   const [signup, register] = useState(false),
     [repeat, again] = useState("");
   useEffect(() => {
@@ -1408,7 +1497,7 @@ export default function Home() {
       "Attach privately or send to OCR.space for a smart draft?",
       [
         {
-          text: "Smart report",
+          text: j(lang, "smart"),
           onPress: () =>
             c.run(async () => {
               const done = await c.upload(
@@ -1432,6 +1521,7 @@ export default function Home() {
     );
   }
   function select(id: string) {
+    expand(false);
     c.select(id);
     c.type("");
     show(null);
@@ -1453,7 +1543,7 @@ export default function Home() {
   const pending = c.pending.find((x) => x.op.local === c.chat);
   const error = c.error ? (
     <Text accessibilityRole="alert" style={{ color: "#982722", padding: 8 }}>
-      {c.error}
+      {c.auth ? c.error : signInError(lang, c.error)}
     </Text>
   ) : null;
   if (!c.auth)
@@ -1471,15 +1561,24 @@ export default function Home() {
             />
             <Text style={s.heading}>CivicResolve</Text>
           </View>
-          <Text style={s.body}>{welcome[lang]}</Text>
+          <View style={[s.row, { justifyContent: "space-between" }]}>
+            <Text style={[s.body, { flex: 1, fontWeight: "700" }]}>
+              {signup ? j(lang, "create") : t[4]}
+            </Text>
+            {language}
+          </View>
+          {signup && <Text style={s.sub}>{j(lang, "help")}</Text>}
           <Text style={s.sub}>{t[22]}</Text>
           <TextInput
             style={s.input}
             accessibilityLabel={t[22]}
             autoCapitalize="none"
+            autoCorrect={false}
+            autoComplete="username"
             value={a}
             onChangeText={set}
           />
+          <Text style={s.sub}>{t[21]}</Text>
           <TextInput
             style={s.input}
             accessibilityLabel={t[21]}
@@ -1490,20 +1589,26 @@ export default function Home() {
           />
           {signup && (
             <>
-              <Text style={s.sub}>{signupHelp}</Text>
               <TextInput
                 style={s.input}
-                placeholder="Repeat password"
+                accessibilityLabel={j(lang, "repeat")}
+                placeholder={j(lang, "repeat")}
                 secureTextEntry
                 value={repeat}
                 onChangeText={again}
               />
             </>
           )}
+          {error}
+          {signup && !!repeat && repeat !== p && (
+            <Text accessibilityRole="alert">{j(lang, "mismatch")}</Text>
+          )}
           <Button
             primary
-            title={signup ? "Create account" : t[4]}
-            disabled={c.busy || !endpoint}
+            title={signup ? j(lang, "submit") : t[4]}
+            disabled={
+              c.busy || !endpoint || !a.trim() || !p || (signup && repeat !== p)
+            }
             press={() => {
               void c.signin(a, p, signup, repeat);
               again("");
@@ -1511,7 +1616,7 @@ export default function Home() {
             }}
           />
           <Button
-            title={signup ? "Back to sign in" : "Create citizen account"}
+            title={j(lang, signup ? "back" : "create")}
             press={() => {
               register(!signup);
               set("");
@@ -1520,16 +1625,16 @@ export default function Home() {
               c.fail("");
             }}
           />
-          <Tracking c={c} />
+          <View style={s.card}>
+            <Tracking c={c} lang={lang} />
+          </View>
           <View style={s.row}>
-            {language}
             <Button
               title={"❄ " + mapCopy[lang][7]}
               primary={snow}
               press={() => setSnow(!snow)}
             />
           </View>
-          {error}
           <Text style={s.sub}>
             {endpoint ? "Synthetic demo" : "Configure EXPO_PUBLIC_API_URL"}
           </Text>
@@ -1560,23 +1665,57 @@ export default function Home() {
         </View>
         <Text style={[s.sub, { paddingHorizontal: 14 }]}>
           {c.online
-            ? "● Online"
+            ? "● " + j(lang, "online")
             : t[28] + " · " + new Date(c.stamp).toLocaleString()}{" "}
-          · {c.secure ? "Encrypted" : "Memory only"}
+          · {j(lang, c.secure ? "secure" : "local")}
         </Text>
         {error}
         {c.auth.role !== "citizen" ? (
           <ScrollView contentContainerStyle={s.pad}>
-            {c.cases.map((r) => (
+            <Text style={s.heading}>{j(lang, "queue")}</Text>
+            <TextInput
+              style={s.input}
+              value={queue.search}
+              onChangeText={queue.setSearch}
+              placeholder={j(lang, "query")}
+              accessibilityLabel={j(lang, "query")}
+            />
+            <View style={s.row}>
+              {queue.tabs.map((tab) => (
+                <Button
+                  key={tab.key}
+                  title={j(lang, tab.key) + " · " + tab.count}
+                  primary={tab.key === queue.filter}
+                  press={() => queue.setFilter(tab.key)}
+                />
+              ))}
+            </View>
+            {!queue.rows.length && (
+              <Text style={s.body}>{j(lang, "none")}</Text>
+            )}
+            {queue.rows.map((r) => (
               <View key={r.ref} style={s.card}>
-                <Text selectable>
-                  {r.ref} · {statusLabel(r.state, lang)}
+                <Text style={{ color: teal, fontWeight: "700" }}>
+                  {statusLabel(r.state, lang)} · {talukaName(r.zone, lang)}
                 </Text>
-                <Text>{r.description}</Text>
-                <Text>
-                  {r.supporters ?? 1} reporting · Priority{" "}
-                  {r.priority ?? "pending"}
+                <Text selectable style={s.sub}>
+                  {r.ref} · {r.category}
                 </Text>
+                <Text style={s.body}>{r.description}</Text>
+                <Text style={s.sub}>
+                  {r.supporters ?? 1}{" "}
+                  {j(lang, (r.supporters ?? 1) === 1 ? "report" : "reports")} ·{" "}
+                  {j(lang, "priority")} {r.priority ?? j(lang, "pending")}
+                </Text>
+                {!["CLOSED", "RESOLVED"].includes(r.state) && (
+                  <Text style={s.sub}>
+                    {j(
+                      lang,
+                      Date.parse(r.deadline) < Date.now() ? "overdue" : "due",
+                    )}{" "}
+                    · {localDate(lang, r.deadline)}
+                  </Text>
+                )}
                 {r.state === "REOPENED" && r.closure_alert && (
                   <Text>Closure rejected · {r.closure_alert}</Text>
                 )}
@@ -1609,7 +1748,7 @@ export default function Home() {
                 )}
                 {["HUMAN_REVIEW", "ASSIGNED", "REOPENED"].includes(r.state) && (
                   <Button
-                    title="Start review"
+                    title={j(lang, "start")}
                     press={() => c.action(r, "review")}
                   />
                 )}
@@ -1620,17 +1759,24 @@ export default function Home() {
         ) : (
           <>
             <FlatList
+              key={ticket?.ref ?? c.chat}
               ref={list}
               contentContainerStyle={s.pad}
-              data={events.filter(
-                (e) => !e.kind.startsWith("node") || activity,
-              )}
+              data={
+                ticket && !activity
+                  ? []
+                  : events.filter((e) => !e.kind.startsWith("node") || activity)
+              }
               keyExtractor={(e) => String(e.seq)}
               onContentSizeChange={() =>
+                !ticket &&
+                c.chat &&
                 list.current?.scrollToEnd({ animated: !reduced })
               }
               ListHeaderComponent={
-                !c.chat ? (
+                ticket ? (
+                  <CaseReview c={c} lang={lang} r={ticket} />
+                ) : !c.chat ? (
                   <View style={[s.pad, { paddingTop: 18 }]}>
                     <Orb active={c.busy || recording} />
                     <Text style={[s.heading, { textAlign: "center" }]}>
@@ -1768,50 +1914,10 @@ export default function Home() {
                       )}
                     </View>
                   )}
-                  {ticket ? (
-                    <View style={s.card}>
-                      <Text selectable style={s.body}>
-                        {ticket.ref}
-                      </Text>
-                      <Text>
-                        {statusLabel(ticket.state, lang)} · {ticket.zone}
-                      </Text>
-                      <Text>
-                        Demo SLA · {new Date(ticket.deadline).toLocaleString()}
-                      </Text>
-                      <Tracking c={c} r={ticket} key={ticket.ref} />
-                      {ticket.state === "RESOLVED" && !pending && (
-                        <>
-                          <Button
-                            title={"Still active · " + t[10]}
-                            press={() =>
-                              Alert.alert(t[10], "?", [
-                                { text: t[15] },
-                                {
-                                  text: t[10],
-                                  onPress: () => c.action(ticket, "dispute"),
-                                },
-                              ])
-                            }
-                          />
-                          <Button
-                            title={t[11]}
-                            press={() => c.action(ticket, "confirm-resolution")}
-                          />
-                        </>
-                      )}
-                      <CaseThread
-                        c={c}
-                        t={t}
-                        lang={lang}
-                        r={ticket}
-                        role="citizen"
-                      />
-                    </View>
-                  ) : c.current?.version && !pending ? (
+                  {!ticket && c.current?.version && !pending ? (
                     <View style={s.card}>
                       <Text>{c.current.draft.description}</Text>
-                      <JoinReport c={c} />
+                      <JoinReport c={c} lang={lang} />
                       <Text>{c.current.draft.entities?.join(" ")}</Text>
                       <Button
                         primary
@@ -1823,68 +1929,79 @@ export default function Home() {
                 </View>
               }
             />
-            {c.audio && (
-              <Button
-                title="Transcribe saved audio"
-                press={() =>
-                  c.run(async () => {
-                    const file = new File(Paths.cache, randomUUID() + ".m4a");
-                    try {
-                      file.write(c.audio!.base64, { encoding: "base64" });
-                      await c.voice(file);
-                    } finally {
-                      if (file.exists) file.delete();
+            {!ticket && (
+              <>
+                {c.audio && (
+                  <Button
+                    title="Transcribe saved audio"
+                    press={() =>
+                      c.run(async () => {
+                        const file = new File(
+                          Paths.cache,
+                          randomUUID() + ".m4a",
+                        );
+                        try {
+                          file.write(c.audio!.base64, { encoding: "base64" });
+                          await c.voice(file);
+                        } finally {
+                          if (file.exists) file.delete();
+                        }
+                      })
                     }
-                  })
-                }
-              />
+                  />
+                )}
+                {recording && (
+                  <View style={s.row}>
+                    <View
+                      style={{
+                        height: 8,
+                        width: Math.max(
+                          4,
+                          Math.min(140, (state.metering ?? -70) * 2 + 140),
+                        ),
+                        backgroundColor: teal,
+                      }}
+                    />
+                    <Button
+                      title={t[15]}
+                      press={() => c.run(() => stop(true))}
+                    />
+                  </View>
+                )}
+                <View style={{ padding: 10, gap: 6 }}>
+                  {snow && !reduced && <ComposerSnow />}
+                  <TextInput
+                    multiline
+                    style={[s.input, { maxHeight: 110 }]}
+                    value={c.text}
+                    onChangeText={c.type}
+                    accessibilityLabel={t[9]}
+                    placeholder={j(lang, "message")}
+                  />
+                  <View style={s.row}>
+                    <Button
+                      title="＋"
+                      label={t[20]}
+                      disabled={!c.online}
+                      press={() => show("photo")}
+                    />
+                    <Button
+                      label={recording ? t[29] : t[19]}
+                      title={recording ? t[29] : j(lang, "voice")}
+                      disabled={!c.online && !c.secure}
+                      press={mic}
+                    />
+                    <View style={{ flex: 1 }} />
+                    <Button
+                      primary
+                      disabled={!c.text.trim() || c.busy}
+                      title={t[1]}
+                      press={c.send}
+                    />
+                  </View>
+                </View>
+              </>
             )}
-            {recording && (
-              <View style={s.row}>
-                <View
-                  style={{
-                    height: 8,
-                    width: Math.max(
-                      4,
-                      Math.min(140, (state.metering ?? -70) * 2 + 140),
-                    ),
-                    backgroundColor: teal,
-                  }}
-                />
-                <Button title={t[15]} press={() => c.run(() => stop(true))} />
-              </View>
-            )}
-            <View style={{ padding: 10, gap: 6 }}>
-              {snow && !reduced && <ComposerSnow />}
-              <TextInput
-                multiline
-                style={[s.input, { maxHeight: 110 }]}
-                value={c.text}
-                onChangeText={c.type}
-                accessibilityLabel={t[9]}
-                placeholder={t[9] + "…"}
-              />
-              <View style={s.row}>
-                <Button
-                  title="＋"
-                  label={t[20]}
-                  disabled={!c.online}
-                  press={() => show("photo")}
-                />
-                <Button
-                  title={recording ? t[29] : t[19]}
-                  disabled={!c.online && !c.secure}
-                  press={mic}
-                />
-                <View style={{ flex: 1 }} />
-                <Button
-                  primary
-                  disabled={!c.text.trim() || c.busy}
-                  title={t[1]}
-                  press={c.send}
-                />
-              </View>
-            </View>
           </>
         )}
         {sheet === "edit" && c.current && (
@@ -1899,7 +2016,7 @@ export default function Home() {
         {sheet === "history" && (
           <Sheet close={() => show(null)}>
             <Text style={s.heading}>{t[12]}</Text>
-            <Tracking c={c} />
+            <Tracking lang={lang} c={c} />
             {c.history.map((h) => (
               <Button
                 key={h.chat}

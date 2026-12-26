@@ -46,6 +46,10 @@ try {
   await pause(1500);
   assert.equal(await page.locator("path.boundary").count(), 16);
   assert.equal(await page.locator(".talukaMap image").count(), 1);
+  const radar = page.getByRole("button", { name: "Breach radar", exact: true });
+  await radar.click();
+  assert.equal(await page.locator(".forecast .legend i").count(), 5);
+  await radar.click();
   await pin("Nanded", "Nanded");
   await page.getByRole("button", { name: "District", exact: true }).click();
   assert.equal(await page.locator(".talukaMap image").count(), 0);
@@ -154,6 +158,14 @@ try {
   await login("water");
   await page.locator("header").getByRole("button", { name: "Chat" }).click();
   await page.locator("details.areaUpdates").waitFor();
+  assert.equal(await page.locator("details.areaUpdates").getAttribute("open"), null);
+  const queue = page.locator(".queueTools");
+  await queue.getByRole("searchbox").fill("unmatched-" + Date.now());
+  await page.getByText("No matching cases").waitFor();
+  await queue.getByRole("searchbox").fill("");
+  await queue.getByRole("button", { name: /^Open/ }).click();
+  assert.match(await queue.locator('[aria-pressed="true"]').innerText(), /^Open/);
+  await page.locator("details.areaUpdates > summary").click();
   await page.locator(".verifyBox").waitFor();
   await page.waitForFunction(() =>
     [...document.querySelectorAll(".verifyBox select option")].some((o) =>

@@ -364,8 +364,11 @@ export function statusLabel(state: string, lang: Locale) {
   return lang === "en"
     ? state === "RESOLVED"
       ? "Awaiting citizen confirmation"
-      : state
+      : state === "HUMAN_REVIEW"
+        ? "Manual review"
+        : state.charAt(0) + state.slice(1).toLowerCase().replaceAll("_", " ")
     : (messages[state]?.[lang === "mr" ? 0 : 1] ?? state);
 }
 export * from "./nandedMap";
 export * from "./actions";
+export * from "./journey";

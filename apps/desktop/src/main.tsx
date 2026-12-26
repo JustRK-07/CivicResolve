@@ -1,17 +1,24 @@
 import {
-  signupHelp,
+  useProof,
+  useQueue,
   useMatch,
   useTracker,
-  Proof,
+  type Proof,
   risk,
   radarColor,
-  radarText,
 } from "@civic/contracts";
 import { createRoot } from "react-dom/client";
 import { useEffect, useRef, useState } from "react";
 import { MotionConfig, motion } from "motion/react";
 import {
   labels,
+  journey as j,
+  radarText,
+  legend,
+  signInError,
+  referenceError,
+  milestone,
+  localDate,
   Locale,
   homeActions,
   mapFrame,
@@ -96,98 +103,98 @@ function Orb({ active = false }) {
 }
 function Timeline({
   c,
+  lang,
   reference = "",
   version,
 }: {
   c: Client;
+  lang: Locale;
   reference?: string;
   version?: number;
 }) {
   const [ref, change] = useState(reference);
-  const { steps, error } = useTracker(c, ref, version);
+  const { steps, error: problem } = useTracker(c, ref, version);
+  const error = referenceError(lang, ref, problem);
+  const [audit, show] = useState(false);
   return (
     <details open={!!reference} className="tracker">
       <summary>
-        {reference ? "Case timeline" : "Track a public case"}
+        {reference ? j(lang, "timeline") : j(lang, "track")}
         {!reference && c.following.length > 0
-          ? " · Following " + c.following.length
+          ? " · " + j(lang, "following") + " " + c.following.length
           : ""}
       </summary>
       {!reference && (
         <>
           <input
-            placeholder="CR-…"
-            aria-label="Case reference"
+            placeholder={j(lang, "reference") + " · CR-…"}
+            maxLength={19}
+            spellCheck={false}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") e.preventDefault();
+            }}
+            aria-label={j(lang, "reference")}
             value={ref}
             onChange={(e) => change(e.target.value.trim().toUpperCase())}
           />
           {c.following.map((f) => (
-            <button key={f.ref} onClick={() => change(f.ref)}>
-              Following · {f.zone} · {f.category} · {f.state}
+            <button type="button" key={f.ref} onClick={() => change(f.ref)}>
+              {j(lang, "following")} · {talukaName(f.zone, lang)} · {f.category}{" "}
+              · {statusLabel(f.state, lang)}
             </button>
           ))}
         </>
       )}
-      <small>{error}</small>
-      <ol>
-        {steps.map((step) => (
-          <li key={step.audit}>
-            <b>{step.stage}</b>{" "}
-            {step.target && new Date(step.target).toLocaleString()}
-            <small>
-              {step.department} · {step.role} ·{" "}
-              {new Date(step.at).toLocaleString()}
-            </small>
-            <small>Audit {step.audit}</small>
-          </li>
-        ))}
-      </ol>
+      {error && <small role="alert">{error}</small>}
+      {steps.length > 0 && (
+        <>
+          <ol>
+            {steps.map((step) => (
+              <li key={step.audit}>
+                <b>{milestone(lang, step.stage)}</b>
+                {step.target && <span> · {localDate(lang, step.target)}</span>}
+                <small>
+                  {step.department} · {milestone(lang, step.role)} ·{" "}
+                  {localDate(lang, step.at)}
+                </small>
+                {audit && <small className="audit">{step.audit}</small>}
+              </li>
+            ))}
+          </ol>
+          <button
+            type="button"
+            className="textAction"
+            aria-pressed={audit}
+            onClick={() => show(!audit)}
+          >
+            <ShieldCheck />
+            {j(lang, "audit")} {audit ? "−" : "+"}
+          </button>
+        </>
+      )}
     </details>
   );
 }
 
-function Comparison({ c, r }: { c: Client; r: Ticket }) {
-  const [photos, set] = useState<Proof>();
-  useEffect(() => {
-    let live = true;
-    c.request<Proof>("grievances/" + r.ref + "/proof")
-      .then((p) => {
-        if (live) set(p);
-      })
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [r.ref, r.version]);
+function Comparison({ photos, lang }: { photos: Proof; lang: Locale }) {
   return (
-    <>
-      {r.state === "RESOLVED" && <h3>Awaiting your confirmation</h3>}
-      {photos?.after && (
-        <div className="grid2 comparison">
-          <div>
-            Before
-            {photos.before ? (
-              <img
-                alt="Original evidence"
-                src={"data:image/jpeg;base64," + photos.before}
-              />
-            ) : (
-              <small>No original photo</small>
-            )}
-          </div>
-          <div>
-            After
+    <div className="grid2 comparison">
+      {(["before", "after"] as const).map((key) => (
+        <figure key={key}>
+          <figcaption>{j(lang, key)}</figcaption>
+          {photos[key] ? (
             <img
-              alt="Officer completion"
-              src={"data:image/jpeg;base64," + photos.after}
+              alt={key === "after" ? "Officer completion" : "Original evidence"}
+              src={"data:image/jpeg;base64," + photos[key]}
             />
-          </div>
-        </div>
-      )}
-    </>
+          ) : (
+            <small>{j(lang, "absent")}</small>
+          )}
+        </figure>
+      ))}
+    </div>
   );
 }
-
 function Finish({ c, r }: { c: Client; r: Ticket }) {
   const [eta, setEta] = useState("");
   const [photo, set] = useState<File>();
@@ -243,7 +250,7 @@ function Finish({ c, r }: { c: Client; r: Ticket }) {
     </div>
   );
 }
-function DraftCard({ c, t }: { c: Client; t: string[] }) {
+function DraftCard({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
   const h = c.current!;
   const [d, set] = useState(fields(h.draft));
   const dirty = JSON.stringify(fields(h.draft)) !== JSON.stringify(d);
@@ -270,7 +277,7 @@ function DraftCard({ c, t }: { c: Client; t: string[] }) {
     <article>
       <h3>
         <FileCheck2 />
-        {c.isLocal ? t[18] : t[16]} · v{h.version}
+        {c.isLocal ? t[18] : t[16]}
       </h3>
       <label>
         {t[9]}
@@ -283,11 +290,13 @@ function DraftCard({ c, t }: { c: Client; t: string[] }) {
         <label>
           {t[6]}
           <input
-            placeholder="Find a service"
+            aria-label={j(lang, "service")}
+            placeholder={j(lang, "service")}
             value={search}
             onChange={(e) => filter(e.target.value)}
           />
           <select
+            aria-label={t[6]}
             value={d.category}
             onChange={(e) => set({ ...d, category: e.target.value })}
           >
@@ -368,15 +377,19 @@ function DraftCard({ c, t }: { c: Client; t: string[] }) {
         <div className="notice">
           <b>
             {match.count
-              ? match.count + " residents reported this"
-              : "Similar report nearby"}
+              ? match.count + " " + j(lang, "reports")
+              : j(lang, "similar")}
           </b>
           <small>
             {d.zone} · {d.category} · {new Date(match.created).toLocaleString()}
           </small>
-          <p>Follow the same incident without sharing your evidence.</p>
-          <button disabled={c.busy} onClick={() => c.join(match)}>
-            Join this complaint
+          <p>{j(lang, "follow")}</p>
+          <button
+            className="secondary"
+            disabled={c.busy}
+            onClick={() => c.join(match)}
+          >
+            {j(lang, "join")}
           </button>
         </div>
       )}
@@ -404,67 +417,95 @@ function Receipt({
   r: Ticket;
 }) {
   const [copied, copy] = useState(false);
+  const proof = useProof(c, r);
   const item = c.catalog?.items.find(
     (i) => i.zone === r.zone && i.code === r.category,
   );
   return (
-    <article>
-      <small>
-        {statusLabel(r.state, lang)} · {r.zone} · {r.category}
-      </small>
-      <h3>
-        {r.ref}
+    <article className="receipt">
+      <div className="row wrap">
+        <span className="stage">{statusLabel(r.state, lang)}</span>
+        <small>
+          {talukaName(r.zone, lang)} · {item?.department}
+        </small>
+      </div>
+      <h3>{item?.label || r.category}</h3>
+      <div className="caseMeta">
         <button
           aria-label="Copy"
           onClick={async () => {
-            await navigator.clipboard.writeText(r.ref);
-            copy(true);
+            try {
+              await navigator.clipboard.writeText(r.ref);
+              copy(true);
+            } catch {
+              c.fail(r.ref);
+            }
           }}
         >
+          {r.ref}
           {copied ? <Check /> : <Copy />}
         </button>
-      </h3>
-      <p>
-        {item?.label} · {item?.department}
-      </p>
-      <p>Demo SLA · {new Date(r.deadline).toLocaleString()}</p>
-      {!r.restricted && (
-        <Timeline key={r.ref} c={c} reference={r.ref} version={r.version} />
+        <small>
+          {j(lang, "due")} · {localDate(lang, r.deadline)}
+        </small>
+      </div>
+      {proof.loading && <p role="status">{j(lang, "loading")}</p>}
+      {proof.failed && (
+        <div className="row wrap" role="alert">
+          {j(lang, "failed")} <button onClick={proof.retry}>{t[25]}</button>
+        </div>
       )}
-      {["RESOLVED", "CLOSED"].includes(r.state) && (
-        <Comparison key={r.ref} c={c} r={r} />
-      )}
-      {c.events
-        .filter(
-          (e) =>
-            e.chat === r.chat &&
-            ["receipt", "confirmation", "status"].includes(e.kind),
-        )
-        .map((e) => (
-          <details key={e.seq}>
-            <summary>
-              {e.payload.kind ?? e.payload.state} ·{" "}
-              {new Date(e.at).toLocaleTimeString()}
-            </summary>
-            {e.payload.id ?? e.trace}
-          </details>
-        ))}
+      {proof.photos?.after && <Comparison photos={proof.photos} lang={lang} />}
       {r.state === "RESOLVED" && (
-        <div className="row">
-          <button
-            onClick={() => confirm(t[10] + "?") && c.action(r, "dispute")}
-          >
-            Still active · {t[10]}
-          </button>
-          <button
-            className="primary"
-            onClick={() => c.action(r, "confirm-resolution")}
-          >
-            {t[11]}
-          </button>
+        <div className="decision">
+          <p>{j(lang, "proof")}</p>
+          <div className="row wrap">
+            <button
+              className="secondary"
+              disabled={c.busy}
+              onClick={() =>
+                confirm(j(lang, "reopen")) && c.action(r, "dispute")
+              }
+            >
+              {t[40]}
+            </button>
+            <button
+              className="primary"
+              disabled={c.busy || !proof.photos || !c.online}
+              onClick={() => c.action(r, "confirm-resolution")}
+            >
+              <Check />
+              {t[11]}
+            </button>
+          </div>
         </div>
       )}
       <CaseThread c={c} lang={lang} r={r} role="citizen" />
+      {!r.restricted && (
+        <Timeline
+          key={r.ref}
+          lang={lang}
+          c={c}
+          reference={r.ref}
+          version={r.version}
+        />
+      )}
+
+      <details className="records">
+        <summary>{j(lang, "activity")}</summary>
+        {c.events
+          .filter(
+            (e) =>
+              e.chat === r.chat &&
+              ["receipt", "confirmation", "status"].includes(e.kind),
+          )
+          .map((e) => (
+            <p key={e.seq}>
+              {e.payload.kind ?? e.payload.state} · {localDate(lang, e.at)}
+              <small>{e.payload.id ?? e.trace}</small>
+            </p>
+          ))}
+      </details>
     </article>
   );
 }
@@ -866,6 +907,7 @@ function Correction({ c, r }: { c: Client; r: Ticket }) {
   );
 }
 function Staff({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
+  const queue = useQueue(c);
   const [alerts, show] = useState<{ kind: string; ref: string }[]>([]),
     [groups, group] = useState<
       { category: string; zone: string; incidents: number }[]
@@ -880,7 +922,32 @@ function Staff({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
   return (
     <div className="scroll">
       <div className="content">
-        <h2>Review queue</h2>
+        <div className="queueTitle">
+          <h2>{j(lang, "queue")}</h2>
+          <small>
+            {c.auth?.dept} · {c.auth?.zone}
+          </small>
+        </div>
+        <div className="queueTools">
+          <input
+            aria-label={j(lang, "query")}
+            placeholder={j(lang, "query")}
+            type="search"
+            value={queue.search}
+            onChange={(e) => queue.setSearch(e.target.value)}
+          />
+          <div className="row wrap">
+            {queue.tabs.map((tab) => (
+              <button
+                key={tab.key}
+                aria-pressed={tab.key === queue.filter}
+                onClick={() => queue.setFilter(tab.key)}
+              >
+                {j(lang, tab.key)} <span>{tab.count}</span>
+              </button>
+            ))}
+          </div>
+        </div>
         {["officer", "supervisor"].includes(c.auth?.role ?? "") && (
           <AreaUpdates c={c} t={t} lang={lang} />
         )}
@@ -889,24 +956,40 @@ function Staff({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
             {r.zone} · {r.category} · {r.incidents} incidents
           </p>
         ))}
-        {!c.cases.length && <p>No cases in scope</p>}
-        {c.cases.map((r) => (
-          <article key={r.ref}>
-            <small>
-              {r.ref} · {r.zone} · {r.category} · {statusLabel(r.state, lang)}
-            </small>
+        {!queue.rows.length && <p role="status">{j(lang, "none")}</p>}
+        {queue.rows.map((r) => (
+          <article className="staffCase" key={r.ref}>
+            <div className="row wrap">
+              <span className="stage">{statusLabel(r.state, lang)}</span>
+              <small>
+                {r.ref} · {r.zone} · {r.category}
+              </small>
+            </div>
             <h3>{r.description}</h3>
-            <b>
-              {r.supporters ?? 1} reporting · Priority {r.priority ?? "pending"}
-            </b>
+            <div className="row wrap facts">
+              <b>
+                {r.supporters ?? 1}{" "}
+                {j(lang, (r.supporters ?? 1) === 1 ? "report" : "reports")}
+              </b>
+              <span>
+                {j(lang, "priority")} {r.priority ?? j(lang, "pending")}
+              </span>
+              {!["RESOLVED", "CLOSED"].includes(r.state) && (
+                <span
+                  className={Date.parse(r.deadline) < Date.now() ? "late" : ""}
+                >
+                  {j(
+                    lang,
+                    Date.parse(r.deadline) < Date.now() ? "overdue" : "due",
+                  )}{" "}
+                  · {localDate(lang, r.deadline)}
+                </span>
+              )}
+            </div>
             {r.state === "REOPENED" && r.closure_alert && (
               <p role="alert">Closure rejected · {r.closure_alert}</p>
             )}
             {r.state === "IN_PROGRESS" && <Finish c={c} r={r} />}
-            <p>
-              {r.reason} · Rule match {r.confidence} · {r.sentiment} ·{" "}
-              {r.last_action}
-            </p>
             {alerts
               .filter((a) => a.ref === r.ref)
               .map((a) => (
@@ -928,7 +1011,12 @@ function Staff({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
               ))}
             <details>
               <summary>Evidence & trace</summary>
-              {r.trace}
+              <p>
+                {[r.reason, r.sentiment, r.last_action]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </p>
+              <small>{r.trace}</small>
               <p>{r.evidence?.join(" · ")}</p>
               <Evidence c={c} r={r} />
             </details>
@@ -959,7 +1047,7 @@ function Staff({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
             )}
             {["HUMAN_REVIEW", "ASSIGNED", "REOPENED"].includes(r.state) && (
               <button className="primary" onClick={() => c.action(r, "review")}>
-                Start review
+                {j(lang, "start")}
               </button>
             )}
           </article>
@@ -997,7 +1085,17 @@ function Evidence({ c, r }: { c: Client; r: Ticket }) {
     </button>
   );
 }
-function Composer({ c, t, snow }: { c: Client; t: string[]; snow: boolean }) {
+function Composer({
+  c,
+  t,
+  snow,
+  lang,
+}: {
+  c: Client;
+  t: string[];
+  snow: boolean;
+  lang: Locale;
+}) {
   const [rec, set] = useState<MediaRecorder>(),
     [level, meter] = useState(0),
     [photo, preview] = useState<File>(),
@@ -1090,7 +1188,7 @@ function Composer({ c, t, snow }: { c: Client; t: string[]; snow: boolean }) {
       <div className="composer">
         {snow && <Snow />}
         {photo && (
-          <div className="row">
+          <div className="row wrap">
             <img width="90" src={url} />
             <button
               className="primary"
@@ -1100,7 +1198,7 @@ function Composer({ c, t, snow }: { c: Client; t: string[]; snow: boolean }) {
                 ) && c.run(() => attach(true))
               }
             >
-              Smart report
+              {j(lang, "smart")}
             </button>
             <button onClick={() => c.run(() => attach())}>{t[20]}</button>
             <button onClick={() => preview(undefined)}>{t[15]}</button>
@@ -1141,7 +1239,7 @@ function Composer({ c, t, snow }: { c: Client; t: string[]; snow: boolean }) {
         <textarea
           id="composer"
           aria-label={t[9]}
-          placeholder={t[9] + " CivicResolve…"}
+          placeholder={j(lang, "message")}
           value={c.text}
           onChange={(e) => c.type(e.target.value)}
           onKeyDown={(e) => {
@@ -1157,11 +1255,13 @@ function Composer({ c, t, snow }: { c: Client; t: string[]; snow: boolean }) {
         />
         <div className="row">
           <button
+            title={t[20]}
             aria-label={t[20]}
             disabled={!c.online}
             onClick={() => document.getElementById("file")?.click()}
           >
             <ImagePlus />
+            <span className="mediaLabel">{j(lang, "photo")}</span>
           </button>
           <input
             hidden
@@ -1173,7 +1273,9 @@ function Composer({ c, t, snow }: { c: Client; t: string[]; snow: boolean }) {
               e.target.value = "";
             }}
           />
-          <small>{c.secure ? "Encrypted cache" : "Memory only"}</small>
+          <small className="cacheLabel">
+            {j(lang, c.secure ? "secure" : "local")}
+          </small>
           <div className="grow" />
           {rec && (
             <>
@@ -1188,8 +1290,13 @@ function Composer({ c, t, snow }: { c: Client; t: string[]; snow: boolean }) {
               </button>
             </>
           )}
-          <button aria-label={t[19]} onClick={() => c.run(mic)}>
+          <button
+            title={rec ? t[29] : t[19]}
+            aria-label={rec ? t[29] : t[19]}
+            onClick={() => c.run(mic)}
+          >
             {rec ? <Square /> : <Mic />}
+            <span className="mediaLabel">{rec ? t[29] : j(lang, "voice")}</span>
           </button>
           <button
             className="primary send"
@@ -1202,9 +1309,8 @@ function Composer({ c, t, snow }: { c: Client; t: string[]; snow: boolean }) {
         </div>
       </div>
       <small className="note">
-        Demo ·{" "}
         {c.online
-          ? "Local rules · Check details before submitting"
+          ? j(lang, "demo")
           : t[18] + " · " + new Date(c.stamp).toLocaleString()}
       </small>
     </footer>
@@ -1478,15 +1584,19 @@ function MapView({
             className={heat ? "primary" : ""}
             onClick={() => showHeat(!heat)}
           >
-            Breach radar
+            {j(lang, "radar")}
           </button>
           {heat && (
-            <div className="notice">
-              <b>{radarText(c.regions, zone)}</b>
-              <small>
-                Green low · Yellow watch · Orange due soon · Red overdue · Grey
-                insufficient data
-              </small>
+            <div className="notice forecast">
+              <b>{radarText(c, zone, lang)}</b>
+              <div className="row wrap legend">
+                {legend.map((item) => (
+                  <small key={item.key}>
+                    <i style={{ backgroundColor: item.color }} />
+                    {j(lang, item.key)}
+                  </small>
+                ))}
+              </div>
             </div>
           )}
           {filters.map(([key, label]) => (
@@ -1839,7 +1949,7 @@ function AreaUpdates({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
     setVNoteHi("");
   }
   return (
-    <details className="areaUpdates" open>
+    <details className="areaUpdates">
       <summary>
         {t[45]} · {t[46]}
       </summary>
@@ -1855,7 +1965,9 @@ function AreaUpdates({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
       </label>
       {forecast && (
         <div className="notice">
-          <b>Breach radar · {radarText(c.regions, zone)}</b>
+          <b>
+            {j(lang, "radar")} · {radarText(c, zone, lang)}
+          </b>
           <button
             onClick={() => {
               setTitleEn(
@@ -2150,7 +2262,7 @@ function App() {
     staff = c.auth?.role !== "citizen";
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    end.current?.scrollIntoView();
+    if (!c.ticket) end.current?.scrollIntoView({ block: "nearest" });
   }, [c.chat, events.length, c.current?.version]);
   useEffect(() => {
     document.documentElement.lang = lang;
@@ -2188,7 +2300,7 @@ function App() {
     c.select(id);
     c.type("");
     open(false);
-    if (innerWidth < 850) toggle(false);
+    if (innerWidth <= 850) toggle(false);
   }
   function askZone(z: string) {
     setView("chat");
@@ -2267,32 +2379,49 @@ function App() {
               }}
             >
               {settings}
-              <h2>{signup ? "Create citizen account" : t[4]}</h2>
-              {signup && <small>{signupHelp}</small>}
+              <h2>{signup ? j(lang, "create") : t[4]}</h2>
+              {signup && <small>{j(lang, "help")}</small>}
               <label>
                 {t[22]}
-                <input value={a} onChange={(e) => set(e.target.value)} />
+                <input
+                  required
+                  autoComplete="username"
+                  spellCheck={false}
+                  value={a}
+                  onChange={(e) => set(e.target.value)}
+                />
               </label>
               <label>
                 {t[21]}
                 <input
                   type="password"
+                  required
+                  autoComplete={signup ? "new-password" : "current-password"}
                   value={p}
                   onChange={(e) => password(e.target.value)}
                 />
               </label>
               {signup && (
                 <label>
-                  Repeat password
+                  {j(lang, "repeat")}
                   <input
                     type="password"
+                    required
+                    autoComplete="new-password"
                     value={repeat}
                     onChange={(e) => again(e.target.value)}
                   />
                 </label>
               )}
-              <button className="primary" disabled={c.busy}>
-                {signup ? "Create account" : t[4]}
+              {c.error && <p role="alert">{signInError(lang, c.error)}</p>}
+              {signup && repeat && repeat !== p && (
+                <p role="alert">{j(lang, "mismatch")}</p>
+              )}
+              <button
+                className="primary"
+                disabled={c.busy || !a.trim() || !p || (signup && p !== repeat)}
+              >
+                {signup ? j(lang, "submit") : t[4]}
                 <ArrowRight />
               </button>
               <button
@@ -2305,14 +2434,13 @@ function App() {
                   c.fail("");
                 }}
               >
-                {signup ? "Back to sign in" : "Create citizen account"}
+                {j(lang, signup ? "back" : "create")}
               </button>
-              <Timeline c={c} />
+              <Timeline lang={lang} c={c} />
               <small>
                 <ShieldCheck />
                 HackFusion · Synthetic demo
               </small>
-              <p role="alert">{c.error}</p>
             </form>
           </div>
         ) : (
@@ -2348,7 +2476,7 @@ function App() {
                     </button>
                     <small>{t[12]}</small>
                     <div className="grow scroll">
-                      <Timeline c={c} />
+                      <Timeline lang={lang} c={c} />
                       {list}
                     </div>
                   </>
@@ -2388,10 +2516,13 @@ function App() {
                 >
                   <PanelLeft />
                 </button>
-                <small>{c.online ? "● Online" : t[28]}</small>
+                <small className="connection">
+                  {c.online ? "● " + j(lang, "online") : t[28]}
+                </small>
                 <div className="grow" />
                 <div className="row viewToggle">
                   <button
+                    title={t[51]}
                     className={view === "chat" ? "primary" : ""}
                     aria-label={t[51]}
                     aria-pressed={view === "chat"}
@@ -2400,6 +2531,7 @@ function App() {
                     <MessagesSquare />
                   </button>
                   <button
+                    title={t[52]}
                     className={view === "map" ? "primary" : ""}
                     aria-label={t[52]}
                     aria-pressed={view === "map"}
@@ -2449,7 +2581,7 @@ function App() {
                 <Staff c={c} t={t} lang={lang} />
               ) : (
                 <>
-                  <div className="scroll flow">
+                  <div className="scroll flow" key={c.ticket?.ref ?? "intake"}>
                     <div className="content">
                       {!c.chat ? (
                         <div className="empty">
@@ -2486,67 +2618,79 @@ function App() {
                         </div>
                       ) : (
                         <>
-                          {events.slice(-200).map((e) =>
-                            e.kind.startsWith("message") ? (
-                              <motion.p
-                                initial={{ opacity: 0, y: 6 }}
-                                animate={{ opacity: 1, y: 0 }}
-                                className={
-                                  e.kind === "message" ? "mine" : "reply"
-                                }
-                                key={e.seq}
-                              >
-                                {e.payload.text}
-                              </motion.p>
-                            ) : e.kind === "region_status" ? (
-                              <RegionStatusCard
-                                key={e.seq}
-                                t={t}
-                                lang={lang}
-                                payload={e.payload}
-                                onMap={openMap}
-                                onReport={reportZone}
-                              />
-                            ) : e.kind === "case.message" ? (
-                              <motion.p
-                                initial={{ opacity: 0, y: 6 }}
-                                animate={{ opacity: 1, y: 0 }}
-                                className={
-                                  e.payload.sender === "citizen"
-                                    ? "mine"
-                                    : "reply"
-                                }
-                                key={e.seq}
-                              >
-                                {e.payload.text}
-                              </motion.p>
-                            ) : e.kind === "case.callback_request" ? (
-                              <small className="threadEvent" key={e.seq}>
-                                <ShieldCheck /> {tl.requestSent}:{" "}
-                                {e.payload.text}
-                              </small>
-                            ) : e.kind === "case.callback_shared" ? (
-                              <small className="threadEvent" key={e.seq}>
-                                <ShieldCheck /> {tl.contactShared} · {tl.expiry}
-                              </small>
-                            ) : e.kind === "case.callback_revoked" ? (
-                              <small className="threadEvent" key={e.seq}>
-                                <ShieldCheck /> {tl.contactRevoked}
-                              </small>
-                            ) : e.kind === "case.escalated" ? (
-                              <small className="threadEvent" key={e.seq}>
-                                <ShieldCheck /> {tl.escalated}: {e.payload.text}
-                              </small>
-                            ) : e.kind === "evidence" ? (
-                              <small key={e.seq}>
-                                Photo · {e.payload.id} · unverified
-                              </small>
-                            ) : null,
+                          {c.ticket && (
+                            <Receipt
+                              key={c.ticket.ref}
+                              lang={lang}
+                              c={c}
+                              t={t}
+                              r={c.ticket}
+                            />
                           )}
-                          {c.ticket ? (
-                            <Receipt lang={lang} c={c} t={t} r={c.ticket} />
-                          ) : c.current?.version ? (
+                          <div className={c.ticket ? "pastMessages" : ""}>
+                            {events.slice(-200).map((e) =>
+                              e.kind.startsWith("message") ? (
+                                <motion.p
+                                  initial={{ opacity: 0, y: 6 }}
+                                  animate={{ opacity: 1, y: 0 }}
+                                  className={
+                                    e.kind === "message" ? "mine" : "reply"
+                                  }
+                                  key={e.seq}
+                                >
+                                  {e.payload.text}
+                                </motion.p>
+                              ) : e.kind === "region_status" ? (
+                                <RegionStatusCard
+                                  key={e.seq}
+                                  t={t}
+                                  lang={lang}
+                                  payload={e.payload}
+                                  onMap={openMap}
+                                  onReport={reportZone}
+                                />
+                              ) : e.kind === "case.message" ? (
+                                <motion.p
+                                  initial={{ opacity: 0, y: 6 }}
+                                  animate={{ opacity: 1, y: 0 }}
+                                  className={
+                                    e.payload.sender === "citizen"
+                                      ? "mine"
+                                      : "reply"
+                                  }
+                                  key={e.seq}
+                                >
+                                  {e.payload.text}
+                                </motion.p>
+                              ) : e.kind === "case.callback_request" ? (
+                                <small className="threadEvent" key={e.seq}>
+                                  <ShieldCheck /> {tl.requestSent}:{" "}
+                                  {e.payload.text}
+                                </small>
+                              ) : e.kind === "case.callback_shared" ? (
+                                <small className="threadEvent" key={e.seq}>
+                                  <ShieldCheck /> {tl.contactShared} ·{" "}
+                                  {tl.expiry}
+                                </small>
+                              ) : e.kind === "case.callback_revoked" ? (
+                                <small className="threadEvent" key={e.seq}>
+                                  <ShieldCheck /> {tl.contactRevoked}
+                                </small>
+                              ) : e.kind === "case.escalated" ? (
+                                <small className="threadEvent" key={e.seq}>
+                                  <ShieldCheck /> {tl.escalated}:{" "}
+                                  {e.payload.text}
+                                </small>
+                              ) : e.kind === "evidence" ? (
+                                <small key={e.seq}>
+                                  Photo · {e.payload.id} · unverified
+                                </small>
+                              ) : null,
+                            )}
+                          </div>
+                          {!c.ticket && c.current?.version ? (
                             <DraftCard
+                              lang={lang}
                               key={c.chat + c.current.version}
                               c={c}
                               t={t}
@@ -2558,7 +2702,16 @@ function App() {
                       )}
                     </div>
                   </div>
-                  <Composer c={c} t={t} snow={winter} />
+                  {c.ticket ? (
+                    <footer className="caseFooter">
+                      <button className="secondary" onClick={() => choose("")}>
+                        <Plus />
+                        {t[0]}
+                      </button>
+                    </footer>
+                  ) : (
+                    <Composer c={c} t={t} snow={winter} lang={lang} />
+                  )}
                 </>
               )}
             </main>

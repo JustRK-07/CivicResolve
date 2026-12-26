@@ -1089,3 +1089,430 @@ summary {
   overflow: auto;
   max-height: 100dvh;
 }
+
+/* Keep case actions visible while long references and translations wrap. */
+header.row {
+  flex: none;
+  border-bottom: 1px solid var(--edge);
+}
+.connection {
+  color: var(--t);
+}
+.login form {
+  padding: 22px 5px;
+  width: min(390px, 90%);
+}
+.login form h2 {
+  font-size: clamp(26px, 3vw, 34px);
+  line-height: 1.2;
+  margin: 24px 0 15px;
+}
+.login form .primary {
+  margin: 22px 0 5px;
+}
+.login form > button[type="button"] {
+  width: 100%;
+  justify-content: center;
+  color: var(--t);
+  font-weight: 650;
+}
+.login form > .tracker {
+  margin: 16px 0;
+}
+.login form > small:last-child {
+  justify-content: center;
+}
+.login form p[role="alert"] {
+  margin: 6px 0;
+}
+.login label,
+.login small {
+  font-size: 14px;
+}
+.login .row:has(select) {
+  justify-content: flex-end;
+}
+input:not([type="checkbox"]),
+select,
+textarea {
+  border-color: color-mix(in srgb, var(--mute) 42%, var(--paper));
+  min-width: 0;
+}
+input:not([type="checkbox"]):focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline-offset: 1px;
+}
+input[hidden] {
+  display: none;
+}
+.dark [role="alert"],
+.dark .late {
+  color: #ffb9a9;
+}
+.shell > aside {
+  overflow: auto;
+}
+.shell > aside .grow.scroll {
+  min-height: 78px;
+}
+.shell > aside button,
+.reply,
+.row,
+.grid2 > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.grid2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.secondary,
+.textAction,
+.queueTools button[aria-pressed="true"] {
+  color: var(--t);
+  font-weight: 650;
+}
+.secondary,
+.queueTools button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--t) 8%, var(--paper));
+  border: 1px solid color-mix(in srgb, var(--t) 35%, var(--edge));
+}
+.secondary {
+  padding: 10px 16px;
+  justify-content: center;
+}
+.secondary:hover {
+  background: color-mix(in srgb, var(--t) 16%, var(--paper));
+}
+.notice .secondary {
+  margin-top: 10px;
+}
+.stage {
+  display: inline-flex;
+  border-radius: 20px;
+  font-size: 13px;
+  background: var(--soft);
+  color: var(--t);
+  font-weight: 650;
+  padding: 4px 11px;
+}
+.receipt,
+.staffCase {
+  margin-top: 2px;
+}
+.receipt h3,
+.staffCase h3 {
+  margin: 12px 0 4px;
+  line-height: 1.35;
+  font-size: 21px;
+  letter-spacing: -0.015em;
+}
+.receipt h3 {
+  font-size: 26px;
+}
+.caseMeta,
+.facts {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--edge);
+  margin-bottom: 10px;
+}
+.caseMeta button {
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+  padding: 4px;
+  color: var(--t);
+}
+.caseMeta small,
+.staffCase small,
+.facts,
+.tracker li small {
+  font-size: 13px;
+}
+.comparison {
+  margin: 16px 0;
+}
+.comparison figure {
+  min-width: 0;
+}
+.comparison figcaption {
+  font-size: 13px;
+  color: var(--mute);
+  margin-bottom: 6px;
+  font-weight: 650;
+}
+.comparison figure > small,
+.comparison figure > img {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  background: var(--soft);
+  height: clamp(120px, 21vh, 220px);
+}
+.comparison figure > small {
+  border: 1px dashed var(--edge);
+  text-align: center;
+  padding: 8px;
+}
+.decision {
+  margin: 16px 0 20px;
+}
+.decision .row {
+  margin-top: 12px;
+}
+.decision button {
+  flex: 1 1 145px;
+  min-height: 48px;
+  margin: 0;
+  text-align: center;
+}
+.tracker ol {
+  border-left: 2px solid var(--edge);
+  margin: 14px 6px 0;
+  padding-left: 18px;
+}
+.tracker li {
+  position: relative;
+  list-style: none;
+  padding: 0 0 14px;
+}
+.tracker li:last-child {
+  padding-bottom: 0;
+}
+.tracker li:before {
+  content: "";
+  position: absolute;
+  top: 6px;
+  left: -24px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--t);
+  box-shadow: 0 0 0 3px var(--paper);
+}
+.tracker li:last-child:before {
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--t) 22%, var(--paper));
+}
+.tracker button {
+  font-size: 13px;
+  margin-top: 8px;
+}
+.tracker input {
+  margin-top: 10px;
+}
+.tracker .audit {
+  font-family: monospace;
+}
+.receipt .tracker {
+  background: var(--paper);
+}
+.records {
+  color: var(--mute);
+  margin: 10px 0 0;
+  border: 0;
+}
+.records p {
+  margin: 10px 0;
+}
+.caseFooter {
+  display: flex;
+  justify-content: center;
+  padding: 10px;
+}
+.queueTitle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 20px 0 14px;
+}
+.queueTitle h2 {
+  font-size: 27px;
+  margin: 0;
+}
+.queueTools .row {
+  margin: 10px 0;
+  gap: 5px;
+}
+.queueTools button {
+  font-size: 14px;
+  padding: 6px 10px;
+}
+.queueTools span {
+  background: var(--soft);
+  color: var(--ink);
+  border-radius: 18px;
+  padding: 1px 7px;
+}
+.facts {
+  justify-content: flex-start;
+  color: var(--mute);
+  gap: 8px 16px;
+  margin-top: 12px;
+}
+.facts b {
+  color: var(--t);
+}
+.late {
+  color: #a23224;
+}
+.areaUpdates form {
+  margin-inline: 0;
+  width: 100%;
+}
+.areaUpdates:not([open]) summary {
+  margin-bottom: 0;
+}
+.areaUpdates summary {
+  color: var(--t);
+}
+main,
+.flow {
+  min-height: 0;
+}
+.composer .row {
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.composer meter {
+  max-width: 60px;
+}
+@media (max-width: 650px) {
+  .grid2:not(.comparison) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .grid2 label {
+    margin: 6px 0;
+  }
+  article {
+    padding: 16px;
+    border-radius: 16px;
+  }
+  .art {
+    min-height: 140px;
+    padding: 18px;
+    margin: 10px;
+  }
+  .art h1 {
+    font-size: 25px;
+  }
+  .login form {
+    padding-top: 4px;
+    overflow: visible;
+    max-height: none;
+  }
+  .login form h2 {
+    margin-top: 12px;
+  }
+  .queueTools button {
+    font-size: 13px;
+    padding: 4px 6px;
+    gap: 4px;
+  }
+  .decision button {
+    flex-basis: 115px;
+    font-size: 14px;
+    padding: 8px;
+  }
+  .caseMeta {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .caseFooter {
+    padding: 6px;
+  }
+  .composer {
+    padding: 8px;
+    margin-top: 22px;
+  }
+  .note {
+    margin-bottom: 8px;
+  }
+  .queueTitle {
+    margin-top: 12px;
+  }
+  .comparison {
+    gap: 8px;
+  }
+  button {
+    min-height: 44px;
+  }
+  .suggestions strong {
+    font-size: 15px;
+  }
+}
+@media (max-height: 720px) {
+  .empty {
+    padding-top: 18px;
+  }
+  .empty .orb {
+    width: 60px;
+  }
+  .empty h1 {
+    margin: 12px 0 18px;
+  }
+  .composer textarea {
+    height: 45px;
+  }
+}
+.receipt .caseThread {
+  margin-top: 12px;
+}
+input::placeholder,
+textarea::placeholder {
+  color: var(--mute);
+  opacity: 1;
+}
+.mediaLabel {
+  font-size: 14px;
+  color: var(--t);
+  font-weight: 600;
+}
+.filters .forecast {
+  order: 1;
+  flex-basis: 100%;
+  margin: 2px 0;
+}
+.legend {
+  margin-top: 5px;
+  gap: 6px 16px;
+}
+.legend small {
+  font-size: 13px;
+  gap: 5px;
+}
+.legend i {
+  height: 11px;
+  width: 11px;
+  border-radius: 50%;
+}
+@media (max-width: 650px) {
+  .queueTools .row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .queueTools .row button {
+    justify-content: space-between;
+  }
+  .cacheLabel {
+    display: none;
+  }
+  .decision .row {
+    align-items: stretch;
+  }
+}
+@media (max-width: 385px) {
+  .mediaLabel {
+    font-size: 13px;
+  }
+  .composer .row button {
+    padding-inline: 7px;
+    gap: 4px;
+  }
+}

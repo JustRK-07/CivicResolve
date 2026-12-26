@@ -1,0 +1,185 @@
+import type { Locale } from "./index";
+import type { Client } from "../contracts";
+import { radarPalette, rankedRisk } from "../contracts";
+import { talukaName } from "./nandedMap";
+const phrases = {
+  low: ["Low", "कमी", "कम"],
+  watch: ["Watch", "लक्ष ठेवा", "नज़र रखें"],
+  high: ["Due soon", "मुदत जवळ", "समय कम"],
+  unknown: ["Insufficient reports", "अपुरे अहवाल", "रिपोर्ट कम हैं"],
+  rising: ["Rising", "वाढत आहे", "बढ़ रही हैं"],
+  falling: ["Falling", "घटत आहे", "घट रही हैं"],
+  steady: ["Steady", "स्थिर", "स्थिर"],
+  report: ["report", "तक्रार", "शिकायत"],
+  photo: ["Photo", "फोटो", "फ़ोटो"],
+  voice: ["Voice", "आवाज", "आवाज़"],
+  authError: [
+    "Check the account name and password.",
+    "खाते आणि पासवर्ड तपासा.",
+    "खाता और पासवर्ड जाँचें।",
+  ],
+  taken: [
+    "This username is unavailable. Try another.",
+    "दुसरे खाते नाव निवडा.",
+    "कोई दूसरा नाम चुनें।",
+  ],
+  private: [
+    "Timeline unavailable or private",
+    "तक्रार खाजगी आहे किंवा उपलब्ध नाही",
+    "शिकायत निजी है या उपलब्ध नहीं है",
+  ],
+  format: [
+    "Enter CR- followed by 16 letters (A–F) or digits.",
+    "CR- नंतर १६ अक्षरे (A–F) किंवा अंक लिहा.",
+    "CR- के बाद १६ अक्षर (A–F) या अंक लिखें।",
+  ],
+
+  create: ["Create citizen account", "नागरिक खाते तयार करा", "नागरिक खाता बनाएँ"],
+  submit: ["Create account", "खाते तयार करा", "खाता बनाएँ"],
+  back: ["Back to sign in", "प्रवेशावर परत जा", "साइन इन पर वापस जाएँ"],
+  repeat: ["Repeat password", "पासवर्ड पुन्हा लिहा", "पासवर्ड दोबारा लिखें"],
+  help: [
+    "Use 3–48 lowercase letters, digits, _ or - starting with a letter. Use at least 12 characters for your password.",
+    "खात्यासाठी ३–४८ लहान इंग्रजी अक्षरे, अंक, _ किंवा - वापरा. सुरुवात अक्षराने करा. पासवर्ड किमान १२ अक्षरांचा असावा.",
+    "खाते के लिए ३–४८ छोटे अंग्रेज़ी अक्षर, अंक, _ या - इस्तेमाल करें। अक्षर से शुरू करें। पासवर्ड कम से कम १२ अक्षरों का हो।",
+  ],
+  mismatch: ["Passwords do not match", "पासवर्ड जुळत नाहीत", "पासवर्ड मेल नहीं खाते"],
+  track: ["Track a public case", "सार्वजनिक तक्रार तपासा", "सार्वजनिक शिकायत देखें"],
+  reference: ["Case reference", "तक्रार क्रमांक", "शिकायत संख्या"],
+  following: ["Following", "पाठपुरावा", "फ़ॉलो कर रहे हैं"],
+  timeline: ["Case timeline", "तक्रारीचा प्रवास", "शिकायत का क्रम"],
+  audit: ["Audit reference", "लेखापरीक्षण क्रमांक", "ऑडिट संदर्भ"],
+  due: ["Service deadline", "सेवेची अंतिम मुदत", "सेवा की समय सीमा"],
+  overdue: ["Overdue", "मुदत संपली", "समय सीमा पार"],
+  before: ["Before", "पूर्वी", "पहले"],
+  after: ["After", "नंतर", "बाद में"],
+  absent: ["No original photo", "मूळ फोटो नाही", "मूल फ़ोटो उपलब्ध नहीं"],
+  loading: ["Loading evidence…", "पुरावे लोड होत आहेत…", "सबूत लोड हो रहे हैं…"],
+  failed: ["Could not load evidence", "पुरावे मिळाले नाहीत", "सबूत नहीं मिले"],
+  proof: [
+    "Check the work before accepting. If the issue continues, reopen the case.",
+    "स्वीकारण्यापूर्वी काम तपासा. समस्या कायम असल्यास तक्रार पुन्हा उघडा.",
+    "स्वीकार करने से पहले काम जाँचें। समस्या बनी है तो शिकायत फिर खोलें।",
+  ],
+  reopen: [
+    "Reopen this case and notify the reviewing team?",
+    "तक्रार पुन्हा उघडून तपासणी पथकाला कळवायचे का?",
+    "शिकायत फिर खोलकर समीक्षा टीम को सूचित करें?",
+  ],
+  similar: [
+    "Similar report nearby",
+    "जवळची सारखी तक्रार",
+    "आसपास ऐसी ही शिकायत",
+  ],
+  reports: ["reports", "तक्रारी", "शिकायतें"],
+  join: ["Join this complaint", "या तक्रारीत सहभागी व्हा", "इस शिकायत से जुड़ें"],
+  follow: [
+    "Follow the same incident without sharing your evidence.",
+    "तुमचे पुरावे न देता याच घटनेचा पाठपुरावा करा.",
+    "अपने सबूत साझा किए बिना इसी घटना की स्थिति देखें।",
+  ],
+  service: ["Find a service", "सेवा शोधा", "सेवा खोजें"],
+  queue: ["Review queue", "तपासणीसाठी तक्रारी", "समीक्षा सूची"],
+  query: [
+    "Search by reference, area or issue",
+    "क्रमांक, भाग किंवा समस्या शोधा",
+    "संख्या, क्षेत्र या समस्या खोजें",
+  ],
+  all: ["All", "सर्व", "सभी"],
+  open: ["Open", "प्रलंबित", "खुली"],
+  waiting: ["Awaiting confirmation", "पुष्टीची प्रतीक्षा", "पुष्टि बाकी"],
+  closed: ["Closed", "बंद", "बंद"],
+  none: ["No matching cases", "जुळणारी तक्रार नाही", "कोई मिलती शिकायत नहीं"],
+  start: ["Start review", "तपासणी सुरू करा", "समीक्षा शुरू करें"],
+  priority: ["Priority", "प्राधान्य", "प्राथमिकता"],
+  pending: ["Pending", "प्रलंबित", "लंबित"],
+  message: [
+    "Describe a problem and its location…",
+    "समस्या आणि ठिकाण सांगा…",
+    "समस्या और स्थान बताएँ…",
+  ],
+  online: ["Online", "ऑनलाइन", "ऑनलाइन"],
+  local: ["Memory only", "तात्पुरती साठवण", "अस्थायी संग्रह"],
+  secure: ["Encrypted cache", "कूटबद्ध संचय", "एन्क्रिप्टेड संग्रह"],
+  demo: [
+    "Demo · Check details before submitting",
+    "डेमो · पाठवण्यापूर्वी तपासा",
+    "डेमो · भेजने से पहले जाँचें",
+  ],
+  radar: ["Breach radar", "मुदत जोखीम", "समय सीमा का जोखिम"],
+  smart: ["Smart report", "स्मार्ट तक्रार", "स्मार्ट शिकायत"],
+  activity: ["Technical details", "तांत्रिक तपशील", "तकनीकी विवरण"],
+} as const;
+export const journey = (lang: Locale, key: keyof typeof phrases) =>
+  phrases[key][lang === "mr" ? 1 : lang === "hi" ? 2 : 0];
+const progress: Record<string, [string, string]> = {
+  Submitted: ["सादर केले", "दर्ज हुई"],
+  Triaged: ["तपासले", "जाँच हुई"],
+  Assigned: ["विभागाकडे पाठवले", "विभाग को भेजी"],
+  "Manual review": ["अधिकाऱ्यांकडे तपासणीसाठी", "अधिकारी की समीक्षा"],
+  "Work started": ["काम सुरू", "कार्य शुरू"],
+  "Work order": ["कार्यादेश", "कार्य आदेश"],
+  "SLA target": ["सेवेची मुदत", "सेवा की समय सीमा"],
+  "Estimated completion": ["काम पूर्ण होण्याचा अंदाज", "पूरा होने का अनुमान"],
+  "Awaiting citizen confirmation": [
+    "नागरिकाच्या पुष्टीची प्रतीक्षा",
+    "नागरिक की पुष्टि बाकी है",
+  ],
+  "Citizen confirmed": ["नागरिकाने पुष्टी केली", "नागरिक ने पुष्टि की"],
+  Reopened: ["पुन्हा उघडले", "दोबारा खुली"],
+  "SLA overdue": ["मुदत संपली", "समय सीमा पार"],
+  citizen: ["नागरिक", "नागरिक"],
+  officer: ["अधिकारी", "अधिकारी"],
+  system: ["प्रणाली", "प्रणाली"],
+  supervisor: ["पर्यवेक्षक", "पर्यवेक्षक"],
+  reviewer: ["समीक्षक", "समीक्षक"],
+};
+export function milestone(lang: Locale, value: string) {
+  return lang === "en"
+    ? value
+    : (progress[value]?.[lang === "mr" ? 0 : 1] ?? value);
+}
+export function localDate(lang: Locale, value: string) {
+  return new Date(value).toLocaleString(lang + "-IN", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+export const legend = (
+  Object.keys(radarPalette) as (keyof typeof radarPalette)[]
+).map((key) => ({ key, color: radarPalette[key] }));
+export function radarText(c: Client, zone: string, lang: Locale) {
+  const r = rankedRisk(c.regions, zone);
+  if (!r) return journey(lang, "unknown");
+  const label = c.catalog?.items.find(
+    (i) => i.code === r.category && i.zone === r.zone,
+  )?.label;
+  const trend =
+    r.trend === "rising" || r.trend === "falling" || r.trend === "steady"
+      ? journey(lang, r.trend)
+      : r.trend;
+  return [
+    talukaName(r.zone, lang),
+    label || r.category,
+    r.department,
+    journey(lang, r.level),
+    trend,
+    localDate(lang, r.target),
+  ].join(" · ");
+}
+export function signInError(lang: Locale, message: string) {
+  if (message === "Account unavailable") return journey(lang, "taken");
+  if (message === "Check your username and password")
+    return journey(lang, "help");
+  if (message === "not allowed" || message === "invalid input")
+    return journey(lang, "authError");
+  return message;
+}
+export function referenceError(lang: Locale, value: string, error: string) {
+  if (value && !/^CR-[A-F0-9]{16}$/.test(value)) return journey(lang, "format");
+  return error ? journey(lang, "private") : "";
+}

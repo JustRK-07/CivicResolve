@@ -971,8 +971,6 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
 }
 export type Client = ReturnType<typeof useChat>;
 
-export const signupHelp =
-  "Start with a lowercase letter. Use 3–48 lowercase letters, digits, _ or -. Password must be at least 12 characters.";
 export function useMatch(c: Client, enabled: boolean) {
   const [match, set] = useState<Match | null>(null);
   const version = c.current?.version;
@@ -1035,17 +1033,20 @@ export function useTracker(c: Client, ref: string, version?: number) {
   }, [ref, version, c.online, latest]);
   return { steps, error };
 }
+export const radarPalette = {
+  low: "#17846b",
+  watch: "#d49b14",
+  high: "#ee692a",
+  overdue: "#c92848",
+  unknown: "#758891",
+} as const;
 export function radarColor(r?: Radar | null) {
-  return r
-    ? { low: "#17846b", watch: "#d49b14", high: "#ee692a", overdue: "#c92848" }[
-        r.level
-      ]
-    : "#758891";
+  return radarPalette[r?.level ?? "unknown"];
 }
 export function risk(r?: RegionSummary) {
   return r?.staff_radar ?? r?.radar;
 }
-export function radarText(rows: RegionSummary[], zone: string) {
+export function rankedRisk(rows: RegionSummary[], zone: string) {
   const ranked = rows
     .filter((r) => risk(r) && (!zone || r.zone === zone))
     .sort((a, b) => {
@@ -1060,14 +1061,77 @@ export function radarText(rows: RegionSummary[], zone: string) {
     });
   const top = ranked[0],
     r = risk(top);
-  return r && top
-    ? [
-        top.zone,
-        r.department,
-        r.category,
-        r.level,
-        r.trend,
-        "SLA " + new Date(r.target).toLocaleString(),
-      ].join(" · ")
-    : "Insufficient report volume";
+  return r && top ? { zone: top.zone, ...r } : null;
+}
+
+export function useQueue(c: Client) {
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState("all");
+  useEffect(() => {
+    setSearch("");
+    setFilter("all");
+  }, [c.auth?.account]);
+  const groups = ["all", "open", "waiting", "closed"] as const;
+  const state = (r: Ticket) =>
+    r.state === "CLOSED"
+      ? "closed"
+      : r.state === "RESOLVED"
+        ? "waiting"
+        : "open";
+  const query = search.trim().toLowerCase();
+  const labels = new Map(
+    query ? c.catalog?.items.map((i) => [i.code, i.label]) : [],
+  );
+  const matches = c.cases.filter(
+    (r) =>
+      !query ||
+      [r.ref, r.category, r.zone, labels.get(r.category), r.description]
+        .join(" ")
+        .toLowerCase()
+        .includes(query),
+  );
+  const rows = matches.filter((r) => filter === "all" || state(r) === filter);
+  // Preserve priority order inside each group.
+  const order = { open: 0, waiting: 1, closed: 2 };
+  if (filter === "all") rows.sort((a, b) => order[state(a)] - order[state(b)]);
+  const tabs = groups.map((key) => ({
+    key,
+    count:
+      key === "all"
+        ? matches.length
+        : matches.filter((r) => state(r) === key).length,
+  }));
+  return { search, setSearch, filter, setFilter, tabs, rows };
+}
+
+// Keep private photos in component memory only. Ignore stale results on case changes.
+export function useProof(c: Client, r?: Ticket) {
+  const [attempt, retry] = useState(0);
+  const [result, set] = useState<{ id: string; photos?: Proof }>();
+  const id =
+    r && ["RESOLVED", "CLOSED"].includes(r.state)
+      ? r.ref + "/" + r.version + "/" + attempt
+      : "";
+  useEffect(() => {
+    let live = true;
+    if (id && r)
+      c.request<Proof>("grievances/" + r.ref + "/proof")
+        .then((photos) => {
+          if (live) set({ id, photos });
+        })
+        .catch(() => {
+          if (live) set({ id });
+        });
+    else set(undefined);
+    return () => {
+      live = false;
+    };
+  }, [id, c.online]);
+  const photos = id && result?.id === id ? result.photos : undefined;
+  return {
+    photos,
+    loading: !!id && id !== result?.id,
+    failed: !!id && result?.id === id && !photos,
+    retry: () => retry((n) => n + 1),
+  };
 }

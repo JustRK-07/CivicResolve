@@ -77,11 +77,17 @@ The server considers up to 30 recent open candidates in the same policy pack, ta
 
 ### Track work and verify closure
 
-Use **Track a public case** on the sign-in screen or in history. Enter a full case reference. Only allowlisted milestones appear with timestamps, role, department and audit references. Restricted cases have no public timeline. In-app events update the owner and followers. No SMS, email or WhatsApp is sent.
+Use **Track a public case** on the sign-in screen or in history. Enter a full case reference. The timeline shows each public milestone with the time, department and role. Expand **Audit reference** for the individual record IDs. Restricted cases have no public timeline. In-app events update the owner and followers. No SMS, email or WhatsApp is sent.
 
 ![Officer milestones, work order and service targets in the case tracker](docs/images/timeline.jpg)
 
-- Open the scoped staff queue, start review, and optionally share an estimated completion time once per episode. The service deadline remains distinct from the officer's ETA.
+### Review the officer queue
+
+Search by reference, area, service or description. The **All** view puts open work first, then cases awaiting confirmation and closed cases. Each group preserves priority order. The counts change as you search. Expand **Publish advisory · Update ETA** when you need to update the regional feed.
+
+![Officer queue with searchable cases, status counts and service deadlines](docs/images/queue.jpg)
+
+- Start review and optionally share an estimated completion time once per episode. The service deadline remains distinct from the officer's ETA.
 - Submit a new JPEG or PNG after photo. The API re-encodes and encrypts it for this case and episode. The original reporter can compare it with the first original photo if available. Public tracking never includes images. Exact repeats of the original or earlier completion photos are rejected. A different photo alone cannot establish that work happened.
 - The internal state `RESOLVED` waits for the original citizen. Only their confirmation moves it to `CLOSED`. **Still active** or a missing proof reopens the case with a fresh deadline and alerts the scoped supervisor, or the reviewer for protected cases. Invalid image files leave work in progress. The worker also checks for missing proof. Verified simulated digital tasks retain their existing receipt-based proof.
 
