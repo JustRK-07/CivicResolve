@@ -8,6 +8,7 @@ import {
   nandedTalukas,
   statusLabel,
   talukaName,
+  threadLabels,
   welcome,
 } from "@civic/design";
 import {
@@ -17,6 +18,8 @@ import {
   Vault,
   Ticket,
   Activity as ActivityEvent,
+  CallbackContact,
+  CaseThreadState,
   RegionalAdvisory,
   RegionSummary,
 } from "@civic/contracts";
@@ -251,7 +254,270 @@ function Receipt({
           </button>
         </div>
       )}
+      <CaseThread c={c} lang={lang} r={r} role="citizen" />
     </article>
+  );
+}
+function CaseThread({
+  c,
+  lang,
+  r,
+  role,
+}: {
+  c: Client;
+  lang: Locale;
+  r: Ticket;
+  role: "citizen" | "staff";
+}) {
+  const tl = threadLabels[lang];
+  const [open, setOpen] = useState(false);
+  const [thread, setThread] = useState<CaseThreadState | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [reply, setReply] = useState("");
+  const [note, setNote] = useState("");
+  const [contact, setContact] = useState("");
+  const [consent, setConsent] = useState(false);
+  const [revealed, setRevealed] = useState<CallbackContact | null>(null);
+  const caseEvents = c.events.filter((e) => e.kind.startsWith("case.")).length;
+  const protectedCase = !!r.hidden || !!r.restricted;
+  const apply = (next: CaseThreadState) => {
+    setThread(next);
+    if (next.callback_state !== "shared") setRevealed(null);
+  };
+  async function refresh() {
+    try {
+      apply(await c.getThread(r.ref));
+    } catch (e) {
+      c.fail(e instanceof Error ? e.message : "Unavailable");
+    }
+  }
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    setLoading(true);
+    c.getThread(r.ref)
+      .then((next) => {
+        if (alive) apply(next);
+      })
+      .catch((e) => {
+        if (alive) c.fail(e instanceof Error ? e.message : "Unavailable");
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [open, r.ref, caseEvents, c.stamp]);
+  const showAnonymous = protectedCase || (!!thread && !thread.callback_allowed);
+  return (
+    <div className="caseThreadWrap">
+      {showAnonymous && (
+        <small className="anonymousNote">
+          <ShieldCheck /> {tl.anonymousOnly}
+        </small>
+      )}
+      <details
+        className="caseThread"
+        onToggle={(e) => setOpen(e.currentTarget.open)}
+      >
+        <summary>
+          <MessagesSquare />
+          {tl.caseThread} ·{" "}
+          {role === "citizen" ? tl.messageOfficer : tl.replyToCitizen}
+        </summary>
+        {loading && !thread && <p className="muted">{tl.loading}</p>}
+        {thread && (
+          <>
+            <div className="threadList">
+              {!thread.messages.length && (
+                <p className="muted">{tl.noMessages}</p>
+              )}
+              {thread.messages.map((m) => (
+                <div
+                  key={m.id}
+                  className={"threadMsg" + (m.mine ? " mine" : "")}
+                >
+                  <div className="row wrap">
+                    <span className="roleBadge">{m.sender}</span>
+                    <small>{new Date(m.at).toLocaleString()}</small>
+                    {m.kind !== "message" && (
+                      <span className="pill">{m.kind.replace(/_/g, " ")}</span>
+                    )}
+                  </div>
+                  <p>{m.body}</p>
+                  {m.audit && (
+                    <small className="threadAudit">
+                      {tl.auditRecorded} · {m.audit}
+                    </small>
+                  )}
+                  {m.kind !== "callback_revoked" && (
+                    <small className="mockNote">{tl.mockNotify}</small>
+                  )}
+                </div>
+              ))}
+            </div>
+            <div className="threadComposer">
+              <label>
+                {tl.reply}
+                <textarea
+                  aria-label={tl.reply}
+                  placeholder={tl.maskingNote}
+                  value={reply}
+                  onChange={(e) => setReply(e.target.value)}
+                />
+              </label>
+              <small>{tl.maskingNote}</small>
+              {!c.online && <small className="muted">{tl.offline}</small>}
+              <button
+                className="primary"
+                disabled={!c.online || c.busy || reply.trim().length < 2}
+                onClick={() => {
+                  void c.run(async () => {
+                    await c.sendThreadMessage(r.ref, reply.trim());
+                    setReply("");
+                    await refresh();
+                  });
+                }}
+              >
+                {tl.sendMessage}
+              </button>
+            </div>
+            {role === "citizen" &&
+              thread.callback_allowed &&
+              thread.callback_state === "requested" && (
+                <div className="callbackBox">
+                  <h4>{tl.shareContact}</h4>
+                  <label>
+                    {tl.contact}
+                    <input
+                      value={contact}
+                      placeholder={tl.contactPlaceholder}
+                      onChange={(e) => setContact(e.target.value)}
+                    />
+                  </label>
+                  <label className="row">
+                    <input
+                      type="checkbox"
+                      checked={consent}
+                      onChange={(e) => setConsent(e.target.checked)}
+                    />
+                    {tl.consentShare}
+                  </label>
+                  {!consent && (
+                    <small className="muted">{tl.consentRequired}</small>
+                  )}
+                  <button
+                    className="primary"
+                    disabled={
+                      !c.online ||
+                      c.busy ||
+                      !consent ||
+                      contact.trim().length < 7
+                    }
+                    onClick={() => {
+                      void c.run(async () => {
+                        await c.shareCallback(r.ref, contact.trim());
+                        setContact("");
+                        setConsent(false);
+                        await refresh();
+                      });
+                    }}
+                  >
+                    {tl.shareContact}
+                  </button>
+                </div>
+              )}
+            {role === "citizen" &&
+              thread.callback_allowed &&
+              thread.callback_state === "shared" && (
+                <div className="callbackBox">
+                  <small>
+                    {tl.contactShared} · {tl.expiry}
+                    {thread.callback_expires
+                      ? ": " +
+                        new Date(thread.callback_expires).toLocaleString()
+                      : ""}
+                  </small>
+                  <button
+                    disabled={!c.online || c.busy}
+                    onClick={() => {
+                      void c.run(async () => {
+                        await c.revokeCallback(r.ref);
+                        await refresh();
+                      });
+                    }}
+                  >
+                    {tl.revokeContact}
+                  </button>
+                </div>
+              )}
+            {role === "staff" && thread.callback_allowed && (
+              <div className="callbackBox">
+                <h4>{tl.requestCallback}</h4>
+                <label>
+                  {tl.callbackNote}
+                  <input
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                  />
+                </label>
+                <button
+                  disabled={!c.online || c.busy}
+                  onClick={() => {
+                    void c.run(async () => {
+                      await c.requestCallback(r.ref, note.trim());
+                      setNote("");
+                      await refresh();
+                    });
+                  }}
+                >
+                  {tl.requestCallback}
+                </button>
+                {thread.callback_state === "shared" && (
+                  <div className="callbackShared">
+                    <small>
+                      {tl.contactShared} · {tl.expiry}
+                      {thread.callback_expires
+                        ? ": " +
+                          new Date(thread.callback_expires).toLocaleString()
+                        : ""}
+                    </small>
+                    <button
+                      disabled={!c.online || c.busy}
+                      onClick={() => {
+                        if (!confirm(tl.accessConfirm)) return;
+                        void c.run(async () => {
+                          setRevealed(await c.viewCallback(r.ref));
+                        });
+                      }}
+                    >
+                      {tl.viewContact}
+                    </button>
+                    {revealed && (
+                      <div className="callbackReveal">
+                        <strong>
+                          {tl.contact}: {revealed.contact}
+                        </strong>
+                        <small>
+                          {tl.verifiedConsent} · {tl.consentedAt}:{" "}
+                          {new Date(revealed.consented_at).toLocaleString()}
+                        </small>
+                        <small>
+                          {tl.expires}:{" "}
+                          {new Date(revealed.expires).toLocaleString()}
+                        </small>
+                        <small>{tl.accessAudit}</small>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </details>
+    </div>
   );
 }
 function Correction({ c, r }: { c: Client; r: Ticket }) {
@@ -379,6 +645,7 @@ function Staff({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
                 {t[33]}
               </button>
             )}
+            <CaseThread c={c} lang={lang} r={r} role="staff" />
             {r.duplicate && !r.incident && r.state === "HUMAN_REVIEW" && (
               <button onClick={() => c.action(r, "link")}>
                 Confirm group · {r.duplicate.score}
@@ -1369,6 +1636,7 @@ function App() {
     [view, setView] = useState<"chat" | "map">("chat"),
     [zone, setZone] = useState("");
   const t = labels[lang],
+    tl = threadLabels[lang],
     events = c.events.filter((e) => e.chat === c.chat),
     staff = c.auth?.role !== "citizen";
   const end = useRef<HTMLDivElement>(null);
@@ -1683,6 +1951,32 @@ function App() {
                                 onMap={openMap}
                                 onReport={reportZone}
                               />
+                            ) : e.kind === "case.message" ? (
+                              <motion.p
+                                initial={{ opacity: 0, y: 6 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                className={
+                                  e.payload.sender === "citizen"
+                                    ? "mine"
+                                    : "reply"
+                                }
+                                key={e.seq}
+                              >
+                                {e.payload.text}
+                              </motion.p>
+                            ) : e.kind === "case.callback_request" ? (
+                              <small className="threadEvent" key={e.seq}>
+                                <ShieldCheck /> {tl.requestSent}:{" "}
+                                {e.payload.text}
+                              </small>
+                            ) : e.kind === "case.callback_shared" ? (
+                              <small className="threadEvent" key={e.seq}>
+                                <ShieldCheck /> {tl.contactShared} · {tl.expiry}
+                              </small>
+                            ) : e.kind === "case.callback_revoked" ? (
+                              <small className="threadEvent" key={e.seq}>
+                                <ShieldCheck /> {tl.contactRevoked}
+                              </small>
                             ) : e.kind === "evidence" ? (
                               <small key={e.seq}>
                                 Photo · {e.payload.id} · unverified

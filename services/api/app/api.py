@@ -193,7 +193,7 @@ async def track(ref: str, db=DB, u=AUTH):
 async def queue(db=DB, u=AUTH):
     require(u.role in ("officer", "reviewer", "supervisor"))
     rows = await db.execute(
-        select(Case, Department)
+        select(Case, Department, Category)
         .join(Category, Case.category == Category.id)
         .join(Department, Category.department == Department.id)
         .where(
@@ -203,8 +203,8 @@ async def queue(db=DB, u=AUTH):
         )
     )
     rows = rows.all()
-    permitted = [c.id for c, d in rows if can_review(u, c, d)]
-    permitted_chats = [c.chat for c, d in rows if c.id in set(permitted)]
+    permitted = [c.id for c, d, _ in rows if can_review(u, c, d)]
+    permitted_chats = [c.chat for c, d, _ in rows if c.id in set(permitted)]
     vaults = (
         set(
             await db.scalars(
@@ -240,12 +240,13 @@ async def queue(db=DB, u=AUTH):
             **view(c),
             **info.get(c.id, {}),
             restricted=c.restricted,
+            hidden=cat.hidden,
             description=c.details["description"],
             confidence=c.details["confidence"],
             incident=c.incident,
             unmask=c.chat in vaults,
         )
-        for c, d in rows
+        for c, d, cat in rows
         if can_review(u, c, d)
     ]
 

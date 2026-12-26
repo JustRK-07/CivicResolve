@@ -17,13 +17,19 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { useState, useRef, useEffect } from "react";
 import {
   labels,
+  threadLabels,
   welcome,
   Locale,
   teal,
   nandedTalukas,
   talukaName,
 } from "@civic/design";
-import type { RegionalAdvisory } from "@civic/contracts";
+import type {
+  CallbackContact,
+  CaseThreadState,
+  RegionalAdvisory,
+  Ticket,
+} from "@civic/contracts";
 import { Client, fields, useChat } from "@civic/contracts";
 import { randomUUID, digest, CryptoDigestAlgorithm } from "expo-crypto";
 import {
@@ -317,6 +323,353 @@ function Editor({
     </Sheet>
   );
 }
+const threadStyles = StyleSheet.create({
+  wrap: { gap: 8, marginTop: 4 },
+  toggle: {
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    backgroundColor: "#e0eeeb",
+  },
+  msg: {
+    borderWidth: 1,
+    borderColor: "#dce8e5",
+    borderRadius: 12,
+    padding: 10,
+    backgroundColor: "#f8faf7",
+    gap: 4,
+  },
+  msgMine: { borderColor: "#9ccfc7", backgroundColor: "#eaf6f3" },
+  meta: { fontSize: 12, color: "#526765" },
+  body: { fontSize: 15, color: "#163738", lineHeight: 21 },
+  box: {
+    borderWidth: 1,
+    borderColor: "#dce8e5",
+    borderRadius: 12,
+    padding: 10,
+    backgroundColor: "#f8faf7",
+    gap: 8,
+  },
+  note: { fontSize: 13, color: "#526765" },
+  notice: {
+    borderWidth: 1,
+    borderColor: "#e5c07b",
+    backgroundColor: "#fbf4e2",
+    borderRadius: 10,
+    padding: 8,
+  },
+  rowCheck: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
+  check: {
+    width: 24,
+    height: 24,
+    borderRadius: 6,
+    borderWidth: 2,
+    borderColor: "#8bb5ae",
+    alignItems: "center",
+    justifyContent: "center",
+    marginTop: 2,
+  },
+  checkOn: { backgroundColor: teal, borderColor: teal },
+  reveal: { backgroundColor: "#e8f4f1", borderRadius: 10, padding: 8, gap: 4 },
+});
+function CaseThread({
+  c,
+  t,
+  lang,
+  r,
+  role,
+}: {
+  c: Client;
+  t: string[];
+  lang: Locale;
+  r: Ticket;
+  role: "citizen" | "staff";
+}) {
+  const tl = threadLabels[lang];
+  const [open, setOpen] = useState(false);
+  const [thread, setThread] = useState<CaseThreadState | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [reply, setReply] = useState("");
+  const [note, setNote] = useState("");
+  const [contact, setContact] = useState("");
+  const [consent, setConsent] = useState(false);
+  const [revealed, setRevealed] = useState<CallbackContact | null>(null);
+  const caseEvents = c.events.filter((e) => e.kind.startsWith("case.")).length;
+  const protectedCase = !!r.hidden || !!r.restricted;
+  const apply = (next: CaseThreadState) => {
+    setThread(next);
+    if (next.callback_state !== "shared") setRevealed(null);
+  };
+  async function refresh() {
+    try {
+      apply(await c.getThread(r.ref));
+    } catch (e) {
+      c.fail(e instanceof Error ? e.message : "Unavailable");
+    }
+  }
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    setLoading(true);
+    c.getThread(r.ref)
+      .then((next) => {
+        if (alive) apply(next);
+      })
+      .catch((e) => {
+        if (alive) c.fail(e instanceof Error ? e.message : "Unavailable");
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [open, r.ref, caseEvents, c.stamp]);
+  const showAnonymous = protectedCase || (!!thread && !thread.callback_allowed);
+  return (
+    <View style={threadStyles.wrap}>
+      {showAnonymous && (
+        <View style={threadStyles.notice}>
+          <Text style={threadStyles.note}>{tl.anonymousOnly}</Text>
+        </View>
+      )}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        style={threadStyles.toggle}
+        onPress={() => setOpen(!open)}
+      >
+        <Text style={{ color: "#114c46", fontWeight: "700", fontSize: 15 }}>
+          {tl.caseThread} ·{" "}
+          {role === "citizen" ? tl.messageOfficer : tl.replyToCitizen}
+        </Text>
+      </Pressable>
+      {open && (
+        <View style={{ gap: 8 }}>
+          {loading && !thread && (
+            <Text style={threadStyles.note}>{tl.loading}</Text>
+          )}
+          {thread && (
+            <>
+              {thread.messages.length === 0 && (
+                <Text style={threadStyles.note}>{tl.noMessages}</Text>
+              )}
+              {thread.messages.map((m) => (
+                <View
+                  key={m.id}
+                  style={[threadStyles.msg, m.mine && threadStyles.msgMine]}
+                >
+                  <View style={s.row}>
+                    <Text
+                      style={{
+                        fontWeight: "700",
+                        fontSize: 12,
+                        color: "#114c46",
+                      }}
+                    >
+                      {m.sender}
+                    </Text>
+                    <Text style={threadStyles.meta}>
+                      {new Date(m.at).toLocaleString()}
+                    </Text>
+                    {m.kind !== "message" && (
+                      <Text style={threadStyles.meta}>
+                        {m.kind.replace(/_/g, " ")}
+                      </Text>
+                    )}
+                  </View>
+                  <Text selectable style={threadStyles.body}>
+                    {m.body}
+                  </Text>
+                  {m.audit && (
+                    <Text style={threadStyles.meta}>
+                      {tl.auditRecorded} · {m.audit}
+                    </Text>
+                  )}
+                  {m.kind !== "callback_revoked" && (
+                    <Text style={threadStyles.meta}>{tl.mockNotify}</Text>
+                  )}
+                </View>
+              ))}
+              <TextInput
+                multiline
+                style={s.input}
+                accessibilityLabel={tl.reply}
+                placeholder={tl.maskingNote}
+                value={reply}
+                onChangeText={setReply}
+              />
+              <Text style={threadStyles.note}>{tl.maskingNote}</Text>
+              {!c.online && <Text style={threadStyles.note}>{tl.offline}</Text>}
+              <Button
+                primary
+                title={tl.sendMessage}
+                disabled={!c.online || c.busy || reply.trim().length < 2}
+                press={() =>
+                  void c.run(async () => {
+                    await c.sendThreadMessage(r.ref, reply.trim());
+                    setReply("");
+                    await refresh();
+                  })
+                }
+              />
+              {role === "citizen" &&
+                thread.callback_allowed &&
+                thread.callback_state === "requested" && (
+                  <View style={threadStyles.box}>
+                    <Text style={{ fontWeight: "700" }}>{tl.shareContact}</Text>
+                    <TextInput
+                      style={s.input}
+                      accessibilityLabel={tl.contact}
+                      placeholder={tl.contactPlaceholder}
+                      value={contact}
+                      onChangeText={setContact}
+                    />
+                    <Pressable
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: consent }}
+                      style={threadStyles.rowCheck}
+                      onPress={() => setConsent(!consent)}
+                    >
+                      <View
+                        style={[
+                          threadStyles.check,
+                          consent && threadStyles.checkOn,
+                        ]}
+                      >
+                        {consent && (
+                          <Text style={{ color: "white", fontSize: 13 }}>
+                            ✓
+                          </Text>
+                        )}
+                      </View>
+                      <Text style={[threadStyles.note, { flex: 1 }]}>
+                        {tl.consentShare}
+                      </Text>
+                    </Pressable>
+                    {!consent && (
+                      <Text style={threadStyles.note}>
+                        {tl.consentRequired}
+                      </Text>
+                    )}
+                    <Button
+                      primary
+                      title={tl.shareContact}
+                      disabled={
+                        !c.online ||
+                        c.busy ||
+                        !consent ||
+                        contact.trim().length < 7
+                      }
+                      press={() =>
+                        void c.run(async () => {
+                          await c.shareCallback(r.ref, contact.trim());
+                          setContact("");
+                          setConsent(false);
+                          await refresh();
+                        })
+                      }
+                    />
+                  </View>
+                )}
+              {role === "citizen" &&
+                thread.callback_allowed &&
+                thread.callback_state === "shared" && (
+                  <View style={threadStyles.box}>
+                    <Text style={threadStyles.note}>
+                      {tl.contactShared} · {tl.expiry}
+                      {thread.callback_expires
+                        ? `: ${new Date(thread.callback_expires).toLocaleString()}`
+                        : ""}
+                    </Text>
+                    <Button
+                      title={tl.revokeContact}
+                      disabled={!c.online || c.busy}
+                      press={() =>
+                        void c.run(async () => {
+                          await c.revokeCallback(r.ref);
+                          await refresh();
+                        })
+                      }
+                    />
+                  </View>
+                )}
+              {role === "staff" && thread.callback_allowed && (
+                <View style={threadStyles.box}>
+                  <Text style={{ fontWeight: "700" }}>
+                    {tl.requestCallback}
+                  </Text>
+                  <TextInput
+                    style={s.input}
+                    accessibilityLabel={tl.callbackNote}
+                    placeholder={tl.callbackNote}
+                    value={note}
+                    onChangeText={setNote}
+                  />
+                  <Button
+                    title={tl.requestCallback}
+                    disabled={!c.online || c.busy}
+                    press={() =>
+                      void c.run(async () => {
+                        await c.requestCallback(r.ref, note.trim());
+                        setNote("");
+                        await refresh();
+                      })
+                    }
+                  />
+                  {thread.callback_state === "shared" && (
+                    <View style={{ gap: 6 }}>
+                      <Text style={threadStyles.note}>
+                        {tl.contactShared} · {tl.expiry}
+                        {thread.callback_expires
+                          ? `: ${new Date(thread.callback_expires).toLocaleString()}`
+                          : ""}
+                      </Text>
+                      <Button
+                        title={tl.viewContact}
+                        disabled={!c.online || c.busy}
+                        press={() =>
+                          Alert.alert(tl.viewContact, tl.accessConfirm, [
+                            { text: t[15] },
+                            {
+                              text: tl.viewContact,
+                              onPress: () =>
+                                void c.run(async () => {
+                                  setRevealed(await c.viewCallback(r.ref));
+                                }),
+                            },
+                          ])
+                        }
+                      />
+                      {revealed && (
+                        <View style={threadStyles.reveal}>
+                          <Text selectable style={{ fontWeight: "700" }}>
+                            {tl.contact}: {revealed.contact}
+                          </Text>
+                          <Text style={threadStyles.note}>
+                            {tl.verifiedConsent} · {tl.consentedAt}:{" "}
+                            {new Date(revealed.consented_at).toLocaleString()}
+                          </Text>
+                          <Text style={threadStyles.note}>
+                            {tl.expires}:{" "}
+                            {new Date(revealed.expires).toLocaleString()}
+                          </Text>
+                          <Text style={threadStyles.note}>
+                            {tl.accessAudit}
+                          </Text>
+                        </View>
+                      )}
+                    </View>
+                  )}
+                </View>
+              )}
+            </>
+          )}
+        </View>
+      )}
+    </View>
+  );
+}
 const mapStyles = StyleSheet.create({
   pins: {
     position: "relative",
@@ -577,6 +930,7 @@ export default function Home() {
   const state = useAudioRecorderState(rec, 150),
     reduced = useReducedMotion();
   const t = labels[lang],
+    tl = threadLabels[lang],
     ticket = c.ticket,
     events = c.events.filter((e) => e.chat === c.chat);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -789,6 +1143,7 @@ export default function Home() {
                     press={() => c.action(r, "review")}
                   />
                 )}
+                <CaseThread c={c} t={t} lang={lang} r={r} role="staff" />
               </View>
             ))}
           </ScrollView>
@@ -850,6 +1205,36 @@ export default function Home() {
                         press={() => reportZone(e.payload.zone ?? "")}
                       />
                     </View>
+                  </View>
+                ) : e.kind === "case.message" ? (
+                  <Animated.View
+                    entering={reduced ? undefined : FadeIn.duration(170)}
+                    style={[
+                      s.bubble,
+                      e.payload.sender === "citizen"
+                        ? { backgroundColor: "#ddf1eb", alignSelf: "flex-end" }
+                        : { backgroundColor: "white" },
+                    ]}
+                  >
+                    <Text selectable style={s.body}>
+                      {e.payload.text}
+                    </Text>
+                  </Animated.View>
+                ) : e.kind === "case.callback_request" ? (
+                  <View style={s.card}>
+                    <Text style={threadStyles.note}>
+                      {tl.requestSent}: {e.payload.text}
+                    </Text>
+                  </View>
+                ) : e.kind === "case.callback_shared" ? (
+                  <View style={s.card}>
+                    <Text style={threadStyles.note}>
+                      {tl.contactShared} · {tl.expiry}
+                    </Text>
+                  </View>
+                ) : e.kind === "case.callback_revoked" ? (
+                  <View style={s.card}>
+                    <Text style={threadStyles.note}>{tl.contactRevoked}</Text>
                   </View>
                 ) : (
                   <Animated.View
@@ -923,6 +1308,13 @@ export default function Home() {
                           />
                         </>
                       )}
+                      <CaseThread
+                        c={c}
+                        t={t}
+                        lang={lang}
+                        r={ticket}
+                        role="citizen"
+                      />
                     </View>
                   ) : c.current?.version && !pending ? (
                     <View style={s.card}>

@@ -12,9 +12,10 @@ from datetime import timedelta
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from pydantic import Field
 from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError
 
 from .api import AUTH, DB, authorized
 from .db import (
@@ -83,6 +84,17 @@ def _record_audit(db, c, actor_id, reason, **fields):
     return row.id
 
 
+async def _save_operation(db, u, operation, fp, receipt):
+    # SQLite has no row locks: a concurrent duplicate operation UUID surfaces
+    # as a unique-constraint race at flush. Translate it to a recoverable 409
+    # (the transaction rolls back message/audit/mock_notify writes with it).
+    db.add(Operation(owner=u.id, key=str(operation), fingerprint=fp, receipt=receipt))
+    try:
+        await db.flush()
+    except IntegrityError:
+        raise HTTPException(409, "conflict, retry") from None
+
+
 def _mock_notify(db, c, target, message_id, kind):
     db.add(
         Action(
@@ -109,13 +121,31 @@ async def _callback_state(db, c, cat):
     if cb:
         if utc(cb.expires) > now():
             return True, "shared", utc(cb.expires).isoformat()
+        recent = await db.scalar(
+            select(CaseMessage.kind)
+            .where(
+                CaseMessage.ref == c.id,
+                CaseMessage.kind.in_(("callback_request", "callback_revoked")),
+                CaseMessage.created > cb.expires,
+            )
+            .order_by(CaseMessage.created.desc(), CaseMessage.id.desc())
+            .limit(1)
+        )
+        if recent == "callback_request":
+            return True, "requested", None
         return True, "expired", None
-    requested = await db.scalar(
-        select(CaseMessage.id)
-        .where(CaseMessage.ref == c.id, CaseMessage.kind == "callback_request")
+    # No active row: the latest request/revoke message decides whether the
+    # citizen should see a pending consent form again after revoking.
+    latest = await db.scalar(
+        select(CaseMessage.kind)
+        .where(
+            CaseMessage.ref == c.id,
+            CaseMessage.kind.in_(("callback_request", "callback_revoked")),
+        )
+        .order_by(CaseMessage.created.desc(), CaseMessage.id.desc())
         .limit(1)
     )
-    return True, ("requested" if requested else "none"), None
+    return True, ("requested" if latest == "callback_request" else "none"), None
 
 
 async def _list_thread(db, c, cat, viewer_is_staff=False):
@@ -204,9 +234,7 @@ async def staff_send(ref: str, body: ThreadMessage, db=DB, u=AUTH):
         c.trace,
     )
     receipt = _msg_view(msg, mine=True)
-    db.add(
-        Operation(owner=u.id, key=str(body.operation), fingerprint=fp, receipt=receipt)
-    )
+    await _save_operation(db, u, body.operation, fp, receipt)
     return receipt
 
 
@@ -241,9 +269,7 @@ async def citizen_send(ref: str, body: ThreadMessage, db=DB, u=AUTH):
         c.trace,
     )
     receipt = _msg_view(msg, mine=True)
-    db.add(
-        Operation(owner=u.id, key=str(body.operation), fingerprint=fp, receipt=receipt)
-    )
+    await _save_operation(db, u, body.operation, fp, receipt)
     return receipt
 
 
@@ -284,9 +310,7 @@ async def request_callback(ref: str, body: CallbackRequest, db=DB, u=AUTH):
         c.trace,
     )
     receipt = _msg_view(msg, mine=True)
-    db.add(
-        Operation(owner=u.id, key=str(body.operation), fingerprint=fp, receipt=receipt)
-    )
+    await _save_operation(db, u, body.operation, fp, receipt)
     return receipt
 
 
@@ -348,15 +372,19 @@ async def share_callback(ref: str, body: CallbackConsent, db=DB, u=AUTH):
         c.trace,
     )
     receipt = dict(shared=True, expires=expires.isoformat(), message=msg.id)
-    db.add(
-        Operation(owner=u.id, key=str(body.operation), fingerprint=fp, receipt=receipt)
-    )
+    await _save_operation(db, u, body.operation, fp, receipt)
     return receipt
 
 
 @router.post("/grievances/{ref}/callback-revoke")
 async def revoke_callback(ref: str, body: CallbackRevoke, db=DB, u=AUTH):
     c = await owned(db, u, ref)
+    cat, _ = await mapping(db, c.pack, c.details)
+    require(
+        not cat.hidden and not c.restricted,
+        403,
+        "callback unavailable for protected cases",
+    )
     fp = fingerprint(["callback_revoke", ref])
     if saved := await previous(db, u, body.operation, fp):
         return saved
@@ -381,9 +409,7 @@ async def revoke_callback(ref: str, body: CallbackRevoke, db=DB, u=AUTH):
         c.trace,
     )
     receipt = dict(shared=False, message=msg.id)
-    db.add(
-        Operation(owner=u.id, key=str(body.operation), fingerprint=fp, receipt=receipt)
-    )
+    await _save_operation(db, u, body.operation, fp, receipt)
     return receipt
 
 

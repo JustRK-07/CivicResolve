@@ -679,3 +679,124 @@ summary {
     font-size: 26px;
   }
 }
+
+/* Masked two-way case thread and consented callback vault */
+.caseThreadWrap {
+  margin-top: 12px;
+  min-width: 0;
+}
+.anonymousNote {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid #e5c07b;
+  border-radius: 10px;
+  background: color-mix(in srgb, #e5c07b 16%, transparent);
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+}
+.caseThread {
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  padding: 10px 12px;
+  background: var(--bg);
+  min-width: 0;
+}
+.caseThread summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.caseThread summary svg {
+  color: var(--t);
+}
+.threadList {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0;
+}
+.threadMsg {
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  padding: 9px 11px;
+  background: var(--paper);
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.threadMsg.mine {
+  border-color: color-mix(in srgb, var(--t) 45%, var(--edge));
+  background: color-mix(in srgb, var(--t) 8%, var(--paper));
+}
+.threadMsg p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.roleBadge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  background: var(--soft);
+  border: 1px solid var(--edge);
+}
+.threadAudit,
+.mockNote {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.threadComposer {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+.threadComposer label {
+  margin: 0;
+}
+.threadComposer textarea {
+  min-height: 68px;
+  resize: vertical;
+}
+.callbackBox {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 10px;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--paper);
+  min-width: 0;
+}
+.callbackBox h4 {
+  margin: 0;
+  font-size: 15px;
+}
+.callbackBox label {
+  margin: 0;
+}
+.callbackShared,
+.callbackReveal {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.callbackReveal {
+  padding: 8px;
+  border-radius: 10px;
+  background: var(--soft);
+}
+.threadEvent {
+  display: flex;
+  gap: 6px;
+  margin: 8px 0;
+  overflow-wrap: anywhere;
+}

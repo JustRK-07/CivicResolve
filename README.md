@@ -67,6 +67,8 @@ npm run desktop
 
 For lightweight starter fixtures without `Datasets/`, run `make up` instead of `make pack`. All development accounts share the generated `DEMO_PASSWORD` in your ignored `.env` (`citizen`, `second`, `water`, `lead`, `safety`, `routing`, plus the regional-demo supervisors `roads`, `lights`, `sanitation`, `transport`). Never use real citizen data or real passwords.
 
+Every case card also includes a collapsible **Case thread** (masked two-way citizen↔staff messages with audit references and simulated `mock_notify` records) and, for non-protected cases, an optional citizen-consented callback request/share/revoke flow whose contact is stored only as 7-day AES-GCM ciphertext and each officer access is audit-logged. Protected cases allow only the anonymous masked thread with the scoped reviewer (all callback endpoints return `403`).
+
 The desktop **Area Map** tab (also `Ctrl+M`) shows the 16-taluka schematic Nanded map with officer-verified regional advisories, ETA states (`On track` / `Delayed` / `Verified Done`), k-anonymized active-problem counts (`>= 3` only), feedback buttons, and chat integration ("What is going on in Bhokar?" returns a grounded status card with **Open on map**). All advisory content is synthetic and verified only by signed-in human staff.
 
 Optional providers (configured only by pasting real keys into the ignored `.env`; `make setup` leaves them blank):
@@ -86,7 +88,7 @@ Optional providers (configured only by pasting real keys into the ignored `.env`
 | `services/worker` | Celery outbox pump, dispatch, SLA/vault scanner, pgvector indexing |
 | `ml` | Reproducible SHA-256 JSON classifier (`char` & `E5-base exemplar-max`) and leak-free SLA diagnostic |
 | `infra` | Prometheus and Grafana provisioning |
-| `tests` / `scripts` | 50 regression tests, graph benchmark, load driver, Electron demo + Area Map click-through (`map-e2e.mjs`) automation |
+| `tests` / `scripts` | 59 regression tests, graph benchmark, load driver, Electron demo + Area Map (`map-e2e.mjs`) and case-thread/callback (`thread-e2e.mjs`) click-through automation |
 
 ## Remaining External Items
 

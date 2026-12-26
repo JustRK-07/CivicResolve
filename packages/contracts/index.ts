@@ -34,6 +34,7 @@ export type Ticket = {
   description?: string;
   incident?: string;
   restricted?: boolean;
+  hidden?: boolean;
   confidence?: number;
   reason?: string;
   duplicate?: { candidate: string; score: number };
@@ -42,6 +43,34 @@ export type Ticket = {
   last_action?: string;
   priority?: number;
   unmask?: boolean;
+};
+export type CaseMessage = {
+  id: string;
+  sender: string;
+  kind: string;
+  body: string;
+  at: string;
+  audit: string | null;
+  mine?: boolean;
+};
+export type CaseThreadState = {
+  ref: string;
+  restricted: boolean;
+  callback_allowed: boolean;
+  callback_state: "none" | "requested" | "shared" | "expired" | "unavailable";
+  callback_expires: string | null;
+  messages: CaseMessage[];
+};
+export type CallbackContact = {
+  contact: string;
+  consented_at: string;
+  expires: string;
+  verified_consent: true;
+};
+export type CallbackReceipt = {
+  shared: boolean;
+  expires?: string;
+  message: string;
 };
 export type Activity = {
   seq: number;
@@ -61,6 +90,8 @@ export type Activity = {
     clusters?: RegionCluster[];
     eta?: string | null;
     verified_count?: number;
+    sender?: string;
+    expires?: string;
   };
 };
 export type Catalog = {
@@ -689,6 +720,43 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     update({ pending: pending.filter((x) => x.op.local !== id) });
     select(id);
   }
+  function threadBase(ref: string) {
+    const scope = auth?.role === "citizen" ? "grievances/" : "officer/";
+    return scope + encodeURIComponent(ref);
+  }
+  function getThread(ref: string) {
+    return request<CaseThreadState>(threadBase(ref) + "/messages");
+  }
+  function sendThreadMessage(ref: string, text: string) {
+    return request<CaseMessage>(threadBase(ref) + "/messages", {
+      text,
+      operation: uuid(),
+    });
+  }
+  function requestCallback(ref: string, note: string) {
+    return request<CaseMessage>(
+      "officer/" + encodeURIComponent(ref) + "/callback-request",
+      { note, operation: uuid() },
+    );
+  }
+  function shareCallback(ref: string, contact: string) {
+    return request<CallbackReceipt>(
+      "grievances/" + encodeURIComponent(ref) + "/callback-consent",
+      { contact, consent: true, operation: uuid() },
+    );
+  }
+  function revokeCallback(ref: string) {
+    return request<CallbackReceipt>(
+      "grievances/" + encodeURIComponent(ref) + "/callback-revoke",
+      { operation: uuid() },
+    );
+  }
+  function viewCallback(ref: string) {
+    return request<CallbackContact>(
+      "officer/" + encodeURIComponent(ref) + "/callback-contact",
+      {},
+    );
+  }
   return {
     auth,
     history,
@@ -722,6 +790,12 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     action,
     resolveConflict,
     upload,
+    getThread,
+    sendThreadMessage,
+    requestCallback,
+    shareCallback,
+    revokeCallback,
+    viewCallback,
     regions: snapshot.regions ?? [],
     region: snapshot.region ?? null,
     regionsAt: snapshot.regionsAt ?? 0,
