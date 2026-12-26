@@ -74,3 +74,19 @@ Checks included npm test and git diff --cached --check. Changed files including 
 - docs/models.md
 - ml/pipeline.py
 - tests/test_ml.py
+
+## 04 · Conversation
+
+scripts/check.sh passed 15 tests including four follow-up flows and replay. Added local rule intake, optional loopback structured LLM and Whisper adapters, SSE, polling and shared initial chat UI. No speech model or device verified. Full edit cards, permissions and polish follow in 08 and 09. Next graph orchestration.
+
+Checks included npm test and git diff --cached --check. Changed files including this log
+
+- apps/desktop/src/main.tsx
+- apps/mobile/app/index.tsx
+- apps/mobile/package.json
+- package-lock.json
+- packages/contracts/index.ts
+- packages/design/index.ts
+- services/api/app/chat.py
+- services/api/app/main.py
+- tests/test_api.py

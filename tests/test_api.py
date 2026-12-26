@@ -94,3 +94,28 @@ async def test_restricted(client):
 )
 def test_privacy(text, secret):
     assert secret not in mask(text).text
+
+
+@pytest.mark.parametrize(
+    "msg", ["पाणी येत नाही", "पानी नहीं आ रहा", "No water", "pani nahi please help"]
+)
+async def test_conversation(client, msg):
+    id = (await client.post("intake/sessions")).json()["chat"]
+    path = f"intake/sessions/{id}/"
+    a = (
+        await client.post(
+            path + "messages", json=dict(text=msg + " 9876543210", version=0)
+        )
+    ).json()
+    assert "zone" in a["draft"]["missing"] and "9876543210" not in str(a)
+    assert (await client.post(path + "confirm", json=intent())).status_code == 409
+    b = (
+        await client.post(
+            path + "messages", json=dict(text="Central normal 2 people", version=1)
+        )
+    ).json()
+    assert b["draft"]["category"] == "water"
+    assert (await client.post(path + "confirm", json=intent(2))).status_code == 200
+    events = (await client.get("events")).json()
+    assert "9876543210" not in str(events)
+    assert (await client.get("events?after=" + str(events[-1]["seq"]))).json() == []

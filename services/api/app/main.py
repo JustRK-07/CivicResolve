@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from .api import router
+from .chat import router as chat_router
 from .db import Current, database
 
 app = FastAPI(title="CivicResolve")
@@ -58,3 +59,6 @@ async def guard(request, call_next):
     response = await call_next(request)
     response.headers["Cache-Control"] = "no-store"
     return response
+
+
+app.include_router(chat_router)
