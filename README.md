@@ -57,6 +57,14 @@ Only run one stack on the default port at a time. `make demo` uses its own Compo
 
 ![Sign-in screen with the circular assistant and English, Hindi and Marathi language controls](docs/images/welcome.jpg)
 
+### Chat in English, Marathi or Hindi
+
+Switch languages at any point. Try “नांदेडमध्ये पाणी येत नाही”, tap a suggested answer, then ask “नीति” for service deadlines or “similar” for nearby reports. Send your CR reference for status, or add “proof” to see how to review closure photos. “SLA radar” shows the highest ranked area visible to your account.
+
+Use the speaker on a reply to hear it, or enable **Auto-speak replies** in the header. Install a matching local voice for English (India), Marathi or Hindi. Configure the mobile speech engine for offline playback if privacy requires it.
+
+Offline, suggested answers update the local draft. Review and confirm it to queue submission. The server returns a receipt when the queued submission succeeds. Set `CHAT_LLM_PHRASING=off` to keep the default wording. With a configured provider, `auto` and `on` allow selection of a reviewed alternative for eligible prompts.
+
 ### From a photo or recording to a reviewed report
 
 Choose **Create citizen account** on desktop or mobile. Pick a 3–48 character username starting with a lowercase letter and a password of at least 12 characters. Registration always creates a citizen. The server stores an Argon2 hash and issues a one-hour session. This demo has no identity verification, password recovery or self-service staff registration.
@@ -273,7 +281,7 @@ cd apps/mobile
 npx expo export --platform android --platform ios --max-workers 2
 ~~~
 
-The latest local run passed **102 Python tests** and both TypeScript checks. A clean source checkout without the challenge data skips the private pack validation. The Electron map, case-thread and multilingual-chat (`chat-i18n-e2e.mjs`) walkthroughs passed on isolated synthetic data. They create votes, modify example estimates and exercise case actions, so run them only on disposable test stacks. The thread and chat scripts target the full Compose database.
+The latest local run passed **113 Python tests** and both TypeScript checks. A clean source checkout without the challenge data skips the private pack validation. The Electron map, case-thread and multilingual-chat (`chat-i18n-e2e.mjs`) walkthroughs passed on isolated synthetic data. They create votes, modify example estimates and exercise case actions, so run them only on disposable test stacks. The thread and chat scripts target the full Compose database.
 
 The [verification report](docs/test-results.md) also covers a live advisory change and a new service code absent from the lexicon.
 

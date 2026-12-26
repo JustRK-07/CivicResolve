@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
 
+from . import i18n
 from .db import (
     Audit,
     Case,
@@ -285,6 +286,7 @@ async def edit(db, u, chat, d):
         chat.vault = None
     chat.version += 1
     chat.pack = pack
+    data["lang"] = chat.draft.get("lang") or i18n.detect_lang(protected.text)
     chat.draft = data
     await emit(db, chat, "draft", snapshot(chat))
     return snapshot(chat)
@@ -340,4 +342,12 @@ async def submit(db, u, chat, d, sync_fp=None):
     audit(db, c, u.id, "confirmed")
     audit(db, c, "AI_SYSTEM", rule)
     await emit(db, chat, "confirmation", receipt, c.trace)
+    lang = chat.draft.get("lang", "en")
+    await emit(
+        db,
+        chat,
+        "message.delta",
+        dict(text=i18n.t("received", lang, ref=c.id), lang=lang, mode="confirmation"),
+        c.trace,
+    )
     return receipt

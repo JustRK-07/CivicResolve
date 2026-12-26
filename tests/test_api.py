@@ -236,6 +236,18 @@ async def test_push(client):
     ).status_code == 409
     a, b = [(await client.post("sync/push", json=obj)).json() for _ in range(2)]
     assert a["ref"] == b["ref"]
+    from services.api.app.db import Event
+
+    async with sessions() as db:
+        acknowledgement = (
+            await db.scalars(
+                select(Event).where(
+                    Event.chat == obj["local"], Event.kind == "message.delta"
+                )
+            )
+        ).one()
+        assert acknowledgement.payload["lang"] == "en"
+        assert a["ref"] in acknowledgement.payload["text"]
     assert (
         await client.post("sync/push", json=dict(obj, account="second"))
     ).status_code == 403

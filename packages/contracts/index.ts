@@ -7,6 +7,7 @@ export async function health(base: string) {
 }
 import { useEffect, useState, useRef } from "react";
 export type Draft = {
+  lang?: "en" | "mr" | "hi";
   description: string;
   category: string;
   zone: string;
@@ -315,6 +316,7 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     [remote, setRemote] = useState<Chat[]>([]),
     [chat, select] = useState(""),
     [error, fail] = useState(""),
+    [errorCode, setErrorCode] = useState<string>(),
     [busy, wait] = useState(false),
     [online, connect] = useState(true),
     [text, type] = useState(""),
@@ -400,9 +402,12 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
   async function run(fn: () => Promise<void>) {
     wait(true);
     fail("");
+    setErrorCode(undefined);
     try {
       await fn();
     } catch (e) {
+      if (e instanceof Error && "code" in e && typeof e.code === "string")
+        setErrorCode(e.code);
       fail(e instanceof Error ? e.message : "Unavailable");
     } finally {
       wait(false);
@@ -653,7 +658,15 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     const entry = {
       chat: id,
       pack: catalog?.pack ?? "",
-      draft: d,
+      draft: {
+        ...d,
+        missing: [
+          !d.category && "category",
+          !d.zone && "zone",
+          d.urgency === "unknown" && "urgency",
+          !d.affected && "affected",
+        ].filter((key): key is string => !!key),
+      },
       version: isLocal ? (current?.version ?? 0) + 1 : 1,
     };
     update({ local: [entry, ...local.filter((h) => h.chat !== id)] });
@@ -677,6 +690,25 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
       await refresh();
       await sync();
     });
+  function answerChip(chip: {
+    field: "category" | "zone" | "urgency" | "affected";
+    value: string;
+    text: string;
+  }) {
+    if (online && !isLocal) return sendText(chip.text);
+    return run(async () => {
+      if (
+        !current ||
+        current.draft.missing?.[0] !== chip.field ||
+        pending.some((p) => p.op.local === chat)
+      )
+        return;
+      const d = fields(current.draft);
+      if (chip.field === "affected") d.affected = Number(chip.value);
+      else d[chip.field] = chip.value;
+      localDraft({ ...d, lang: current.draft.lang });
+    });
+  }
   function save(d: Draft) {
     return run(async () => {
       if (isLocal) {
@@ -887,6 +919,7 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     cases,
     catalog,
     error,
+    errorCode,
     busy,
     online,
     text,
@@ -897,6 +930,7 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     ticket,
     send: () => sendText(text),
     sendText,
+    answerChip,
     confirm,
     save,
     voice,

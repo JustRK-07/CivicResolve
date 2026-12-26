@@ -149,10 +149,13 @@ const TTS_LANG: Record<string, string> = {
   mr: "mr-IN",
   hi: "hi-IN",
 };
-function speakText(text?: string, lang?: string) {
+let speechRequest = 0;
+async function speakText(text?: string, lang?: string) {
   if (!text) return;
   try {
-    Speech.stop();
+    const request = ++speechRequest;
+    await Speech.stop();
+    if (request !== speechRequest) return;
     Speech.speak(text, { language: TTS_LANG[lang ?? ""] ?? "en-IN" });
   } catch {
     /* speech engine unavailable; text remains visible */
@@ -160,7 +163,8 @@ function speakText(text?: string, lang?: string) {
 }
 function stopSpeaking() {
   try {
-    Speech.stop();
+    speechRequest++;
+    void Speech.stop().catch(() => {});
   } catch {
     /* ignore */
   }
@@ -1460,7 +1464,8 @@ export default function Home() {
       .filter((e) => e.kind === "message.delta")
       .slice(-1)[0];
     spoken.current = latest?.seq ?? 0;
-  }, [c.chat]);
+    return stopSpeaking;
+  }, [c.chat, c.auth]);
   useEffect(() => {
     const bot = events.filter((e) => e.kind === "message.delta").slice(-1)[0];
     if (!bot || !c.voiceOut || bot.seq === spoken.current) return;
@@ -1598,12 +1603,13 @@ export default function Home() {
   const chips = quickChips(
     c.current?.draft,
     c.catalog?.items ?? [],
-    ((c.current?.draft as { lang?: Locale } | undefined)?.lang as Locale) ||
-      lang,
+    c.current?.draft.lang || lang,
   );
   const error = c.error ? (
     <Text accessibilityRole="alert" style={{ color: "#982722", padding: 8 }}>
-      {c.auth ? localizeError(c.error, lang) : signInError(lang, c.error)}
+      {c.auth
+        ? localizeError(c.error, lang, c.errorCode)
+        : signInError(lang, c.error)}
     </Text>
   ) : null;
   if (!c.auth)
@@ -2065,7 +2071,8 @@ export default function Home() {
                 <View style={{ padding: 10, gap: 6 }}>
                   {snow && !reduced && <ComposerSnow />}
                   {!ticket &&
-                    c.current?.draft?.missing?.length &&
+                    !pending &&
+                    !!c.current?.draft?.missing?.length &&
                     chips.length > 0 && (
                       <ScrollView
                         horizontal
@@ -2078,7 +2085,7 @@ export default function Home() {
                             key={chip.field + chip.text}
                             title={chip.label}
                             disabled={c.busy}
-                            press={() => void c.sendText(chip.text)}
+                            press={() => void c.answerChip(chip)}
                           />
                         ))}
                       </ScrollView>
@@ -2146,6 +2153,7 @@ export default function Home() {
               press={() => {
                 if (recording) void stop(true);
                 show(null);
+                stopSpeaking();
                 c.logout();
               }}
             />

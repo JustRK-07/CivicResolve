@@ -2,7 +2,12 @@ import type { Locale } from "./index";
 import { categoryText } from "./categories";
 import { talukaName } from "./nandedMap";
 
-export type QuickChip = { field: string; label: string; text: string };
+export type QuickChip = {
+  field: "category" | "zone" | "urgency" | "affected";
+  label: string;
+  text: string;
+  value: string;
+};
 type Item = { code: string; label: string; zone: string };
 
 export function zoneText(zone: string, lang: Locale) {
@@ -11,16 +16,22 @@ export function zoneText(zone: string, lang: Locale) {
 }
 
 export function quickChips(
-  draft: { missing?: string[]; zone?: string } | undefined,
+  draft: { missing?: string[]; zone?: string; category?: string } | undefined,
   items: Item[],
   lang: Locale,
 ): QuickChip[] {
   const field = draft?.missing?.[0];
   if (!field || !items.length) return [];
   if (field === "zone") {
-    return Array.from(new Set(items.map((i) => i.zone))).map((zone) => {
+    return Array.from(
+      new Set(
+        items
+          .filter((i) => !draft?.category || i.code === draft.category)
+          .map((i) => i.zone),
+      ),
+    ).map((zone) => {
       const label = zoneText(zone, lang);
-      return { field: "zone", label, text: label };
+      return { field: "zone", value: zone, label, text: label };
     });
   }
   if (field === "category") {
@@ -32,11 +43,12 @@ export function quickChips(
       if (!seen.has(item.code))
         seen.set(item.code, categoryText(item.code, lang, item.label));
     }
-    return Array.from(seen, ([, label]) => ({
+    return Array.from(seen, ([value, label]) => ({
       field: "category",
+      value,
       label,
       text: label,
-    })).slice(0, 6);
+    }));
   }
   if (field === "urgency") {
     const rows: [string, string][] =
@@ -57,11 +69,17 @@ export function quickChips(
               ["सामान्य", "सामान्य"],
               ["तुरंत", "तुरंत"],
             ];
-    return rows.map(([label, text]) => ({ field: "urgency", label, text }));
+    return rows.map(([label, text], index) => ({
+      field: "urgency",
+      value: ["low", "normal", "high"][index],
+      label,
+      text,
+    }));
   }
   if (field === "affected") {
     return [1, 2, 5, 10].map((n) => ({
       field: "affected",
+      value: String(n),
       label: String(n),
       text:
         lang === "mr" ? `${n} लोक` : lang === "hi" ? `${n} लोग` : `${n} people`,

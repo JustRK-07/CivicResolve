@@ -57,6 +57,9 @@ async def session(client, first: str, lang: str | None = None, **extra):
         ("pani nahi aa raha hai", "hi"),
         ("CR-ABCDEF0123456789", "en"),
         ("12345", "en"),
+        ("No water yet", "en"),
+        ("jaldi", "hi"),
+        ("paani yet nahi", "mr"),
         ("", "en"),
     ],
 )
@@ -68,6 +71,9 @@ def test_detect_lang_neutral_uses_fallback():
     assert i18n.detect_lang("CR-ABCDEF0123456789", "mr") == "mr"
     assert i18n.detect_lang("12345", "hi") == "hi"
     assert i18n.detect_lang("", "mr") == "mr"
+    assert i18n.detect_lang("१२", "mr") == "mr"
+    assert i18n.detect_lang("cr-abcdef0123456789", "mr") == "mr"
+    assert i18n.detect_lang("Water issue", "mr", "hi") == "en"
     assert i18n.detect_lang("hello", "xx") == "en"
 
 
@@ -121,7 +127,7 @@ async def test_per_message_language_switching(client):
 
 async def test_voice_or_client_language_hint_used_for_neutral_text(client):
     await login(client, "citizen")
-    chat, snap = await session(client, "Central 2 people", lang="mr")
+    chat, snap = await session(client, "१२", lang="mr")
     assert snap["draft"]["lang"] == "mr"
     delta = await last_delta(client, chat)
     assert delta["payload"]["lang"] == "mr"
@@ -468,3 +474,99 @@ async def test_bare_zone_answer_fills_draft_instead_of_region_news(client):
     assert r.status_code == 200, r.text
     events = await chat_events(client, chat)
     assert any(e["kind"] == "region_status" for e in events)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        'prefix {"reply":"कृपया परिसर सांगा."}',
+        '{"reply":"कृपया परिसर सांगा.","extra":true}',
+        '{"reply":"Your complaint was approved."}',
+        '{"reply":"abstain"}',
+    ],
+)
+async def test_untrusted_phrasing_is_discarded(monkeypatch, content):
+    monkeypatch.setenv("SARVAM_API_KEY", "test")
+    monkeypatch.setattr(httpx, "AsyncClient", FakeClient)
+    monkeypatch.setattr(FakeClient, "content", content)
+    monkeypatch.setattr(FakeClient, "fail", False)
+    template = i18n.t("ask_zone", "mr")
+    assert await chat_module.phrase_reply(
+        template, "mr", {"missing": ["zone"]}, "s"
+    ) == (template, None)
+
+
+async def test_restricted_category_skips_phrasing_even_when_partial(
+    client, monkeypatch
+):
+    from services.api.app.privacy import Protected
+
+    await login(client, "citizen")
+    # Simulate an unflagged label for a hidden catalog category.
+    monkeypatch.setattr(
+        chat_module, "mask", lambda text, **kw: Protected(text, {}, False)
+    )
+
+    async def forbidden(*args):
+        pytest.fail("restricted draft reached the phraser")
+
+    monkeypatch.setattr(chat_module, "phrase_reply", forbidden)
+    await session(client, "anonymous")
+    await session(client, "anonymous North normal 2 people")
+
+
+async def test_intent_language_and_explicit_proof_reference(client):
+    await login(client, "citizen")
+    case = await create(client, "water", "Central", "water issue for proof")
+    chat, _ = await session(client, "धोरण")
+    url = f"intake/sessions/{chat}/messages"
+    for text, mode in [(case["ref"], "case"), ("पुरावा " + case["ref"], "proof")]:
+        resp = await client.post(url, json=dict(text=text, version=0))
+        assert resp.status_code == 200
+        payload = (await last_delta(client, chat))["payload"]
+        assert payload["lang"] == "mr" and payload["mode"] == mode
+        assert case["ref"] in payload["text"]
+
+
+async def test_sarvam_neutral_transcript(client, monkeypatch):
+    await login(client, "citizen")
+    chat = (await client.post("intake/sessions")).json()["chat"]
+    monkeypatch.setenv("SARVAM_API_KEY", "test")
+    monkeypatch.setenv("VOICE_PROVIDER", "sarvam")
+    monkeypatch.setattr(chat_module, "validate_audio_duration", lambda blob: 1)
+
+    async def transcribe(blob, mime):
+        return "123", "mr-IN"
+
+    monkeypatch.setattr(chat_module, "sarvam_transcribe", transcribe)
+    url = f"intake/sessions/{chat}"
+    heard = (
+        await client.post(
+            url + "/audio?consent=true",
+            files={"file": ("a.webm", b"audio", "audio/webm")},
+        )
+    ).json()
+    assert heard["language"] == "mr-IN"
+    resp = await client.post(
+        url + "/messages",
+        json=dict(
+            text=heard["transcript"],
+            smart="voice",
+            lang=heard["language"][:2],
+            version=0,
+        ),
+    )
+    assert resp.json()["draft"]["lang"] == "mr"
+
+
+async def test_timeline_and_join_without_draft(client):
+    await login(client, "citizen")
+    for text, mode, lang in [
+        ("घटनाक्रम", "timeline", "mr"),
+        ("समयरेखा", "timeline", "hi"),
+        ("similar", "join", "en"),
+    ]:
+        chat, snap = await session(client, text)
+        assert snap["version"] == 0
+        payload = (await last_delta(client, chat))["payload"]
+        assert payload["lang"] == lang and payload["mode"] == mode

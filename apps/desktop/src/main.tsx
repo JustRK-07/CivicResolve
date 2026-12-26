@@ -96,6 +96,16 @@ function speakText(text: string | undefined, lang?: string) {
     synth.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = TTS_LANG[lang ?? ""] ?? "en-IN";
+    const voice = synth
+      .getVoices()
+      .find(
+        (v) =>
+          v.localService &&
+          v.lang.replace("_", "-").toLowerCase() ===
+            utterance.lang.toLowerCase(),
+      );
+    if (!voice) return;
+    utterance.voice = voice;
     utterance.rate = 1;
     synth.speak(utterance);
   } catch {
@@ -110,15 +120,13 @@ function stopSpeaking() {
   }
 }
 function QuickChips({ c, lang }: { c: Client; lang: Locale }) {
-  const chipLang =
-    ((c.current?.draft as { lang?: Locale } | undefined)?.lang as Locale) ||
-    lang;
+  const chipLang = c.current?.draft.lang || lang;
   const chips = quickChips(c.current?.draft, c.catalog?.items ?? [], chipLang);
   if (
     !c.current?.draft?.missing?.length ||
     !chips.length ||
     c.ticket ||
-    c.isLocal
+    c.pending.some((p) => p.op.local === c.chat)
   )
     return null;
   return (
@@ -132,7 +140,7 @@ function QuickChips({ c, lang }: { c: Client; lang: Locale }) {
           key={chip.field + chip.text}
           type="button"
           disabled={c.busy}
-          onClick={() => void c.sendText(chip.text)}
+          onClick={() => void c.answerChip(chip)}
         >
           {chip.label}
         </button>
@@ -2338,7 +2346,8 @@ function App() {
       .filter((e) => e.kind === "message.delta")
       .slice(-1)[0];
     spoken.current = latest?.seq ?? 0;
-  }, [c.chat]);
+    return stopSpeaking;
+  }, [c.chat, c.auth]);
   useEffect(() => {
     const bot = events.filter((e) => e.kind === "message.delta").slice(-1)[0];
     if (!bot || !c.voiceOut || bot.seq === spoken.current) return;
@@ -2592,6 +2601,7 @@ function App() {
                 <button
                   onClick={() => {
                     stopSpeaking();
+                    stopSpeaking();
                     c.logout();
                     setView("chat");
                     setZone("");
@@ -2654,7 +2664,7 @@ function App() {
               {c.error && (
                 <button role="alert" onClick={() => c.fail("")}>
                   <TriangleAlert />
-                  {localizeError(c.error, lang)}
+                  {localizeError(c.error, lang, c.errorCode)}
                   <X />
                 </button>
               )}

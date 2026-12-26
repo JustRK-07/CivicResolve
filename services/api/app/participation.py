@@ -85,7 +85,7 @@ async def scores(db, description, candidates):
 
 async def candidates(db, u, chat, ref=None):
     d = chat.draft
-    if not d or d.get("missing") or chat.pack != await current(db):
+    if not d.get("category") or d.get("missing") or chat.pack != await current(db):
         return []
     cat, _ = await mapping(db, chat.pack, d)
     if policy(cat, d) in ("RESTRICTED", "MOCK_ONLY") or cat.code == "other":

@@ -5,7 +5,7 @@ const pick = (row: Row, lang: Locale) =>
   row[lang === "en" ? 0 : lang === "mr" ? 1 : 2];
 
 export const voiceLabels = {
-  speak: ["Read aloud", "ऐवाजे वाचा", "पढ़कर सुनाएँ"],
+  speak: ["Read aloud", "मोठ्याने वाचा", "पढ़कर सुनाएँ"],
   stop: ["Stop", "थांबा", "रोकें"],
   autoSpeak: ["Auto-speak replies", "उत्तरे आपोआप वाचा", "उत्तर अपने आप पढ़ें"],
   quickFill: ["Quick answers", "झटपट उत्तरे", "झटपट जवाब"],

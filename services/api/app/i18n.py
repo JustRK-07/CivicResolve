@@ -12,19 +12,19 @@ LANGS = ("en", "mr", "hi")
 # (समस्या, प्रकार, विभाग, अधिकारी, लोक) are deliberately left out of both sets.
 _MR_DEV = re.compile(
     r"पाणी|नाही|आहे|आहेत|आहोत|माझ|आमच्या|पावती|करा|करत|झाल|होत|येत|नको|"
-    r"पाहिजे|किती|कोणता|कोणती|कुठे|तक्रार|धोरण|काय|मध्ये|जवळ|सुरू|दुरुस्त|"
+    r"पाहिजे|किती|कोणता|कोणती|कुठे|तक्रार|घटनाक्रम|धोरण|काय|मध्ये|जवळ|सुरू|दुरुस्त|"
     r"खड्डे|रस्त|उजेड|कचरा|गटार|परिसर|स्थिती|मदत|तातडीचे|लोकांना|मिळाले|"
     r"पुष्टी|तपासा|कधी|कसे|कशी|रडार|धोका|जोखीम|सहभागी|सारख|पुरावा|आक्षेप|नोंदव"
 )
 _HI_DEV = re.compile(
-    r"है|हैं|नहीं|हुआ|हुई|हुए|करें|करो|किया|गया|गई|रहा|रही|रहे|चाहिए|"
+    r"में|नीति|सबूत|प्रमाण|समयरेखा|है|हैं|नहीं|हुआ|हुई|हुए|करें|करो|किया|गया|गई|रहा|रही|रहे|चाहिए|"
     r"कितना|कितनी|कितने|कौन|कहाँ|शिकायत|सड़क|गड्ढा|बिजली|कूड़ा|नाला|इलाका|"
     r"स्थिति|क्या|क्यों|कैसे|कब|होगा|समाधान|जाँच|पुष्टि|दर्ज|तुरंत|"
     r"समय|सीमा|जोखिम|जुड़|जोड़|शामिल|सहमति"
 )
 # Romanised code-mixed hints.
 _MR_ROMAN = re.compile(
-    r"\b(?:ahe|aahe|ahet|madhe|madhye|yet|yete|kiti|kuthe|majha|mazha|"
+    r"\b(?:ahe|aahe|ahet|madhe|madhye|yete|kiti|kuthe|majha|mazha|"
     r"amchya|pahije|nako|durust|rasta|khadda|porisar|parisar|sahbhagi|"
     r"purava|doka|dhoka)\b",
     re.I,
@@ -33,17 +33,17 @@ _HI_ROMAN = re.compile(
     r"\b(?:hai|hain|nahin|nahi|karo|karen|kijiye|chahiye|kitna|kitne|kaun|"
     r"kahan|shikayat|sadak|gaddha|bijli|kachra|naali|nala|ilaka|samay|seema|"
     r"madad|samadhan|kya|kyun|kaise|kab|mein|raha|rahi|rahe|pani|paani|"
-    r"jankari|purava)\b",
+    r"jaldi|jankari|purava)\b",
     re.I,
 )
-_DEVANAGARI = re.compile(r"[\u0900-\u097f]")
+_DEVANAGARI = re.compile(r"[\u0904-\u0939\u0958-\u0961]")
 
 
 def detect_lang(text: str | None, fallback: str = "en", hint: str | None = None) -> str:
     """Pick mr/hi/en from the message text.
 
     Clear script/code-mix markers win; otherwise an explicit voice/STT `hint`
-    wins, then plain Latin text is English and neutral text keeps `fallback`.
+    applies to neutral text before the conversation fallback.
     """
     if fallback not in LANGS:
         fallback = "en"
@@ -51,6 +51,8 @@ def detect_lang(text: str | None, fallback: str = "en", hint: str | None = None)
         hint = None
     if not text or not text.strip():
         return hint or fallback
+    text = re.sub(r"CR-[0-9a-f]{16}", " ", text, flags=re.I)
+    text = re.sub(r"\[[A-Z]+_\d+\]", " ", text)
     if _DEVANAGARI.search(text):
         mr = len(_MR_DEV.findall(text))
         hi = len(_HI_DEV.findall(text))
@@ -62,20 +64,19 @@ def detect_lang(text: str | None, fallback: str = "en", hint: str | None = None)
         if hint:
             return hint
         return fallback if fallback in ("mr", "hi") else "hi"
-    cleaned = re.sub(r"CR-[0-9A-Fa-f]{16}", " ", text)
-    mr = len(_MR_ROMAN.findall(cleaned))
-    hi = len(_HI_ROMAN.findall(cleaned))
+    mr = len(_MR_ROMAN.findall(text))
+    hi = len(_HI_ROMAN.findall(text))
+    if re.search(r"\byet\s+nahi\b", text, re.I):
+        return "mr"
     if mr:
         mr += 1  # distinctive Marathi roman forms outweigh generic "nahi"
     if mr > hi:
         return "mr"
     if hi > mr:
         return "hi"
-    if hint:
-        return hint
-    if re.search(r"[A-Za-z]{2,}", cleaned):
+    if re.search(r"[A-Za-z]{2,}", text):
         return "en"
-    return fallback
+    return hint or fallback
 
 
 CATEGORY_LABELS: dict[str, dict[str, str]] = {
@@ -286,7 +287,55 @@ def level_label(level: str, lang: str = "en") -> str:
     return _pick(LEVEL_LABELS.get(level, (level, level, level)), lang)
 
 
+# The model may select only a reviewed alternative for the current prompt.
+ALTERNATIVES = {
+    "ask_zone": ("Which area is affected?", "कृपया परिसर सांगा.", "कृपया इलाका बताएँ।"),
+    "ask_category": (
+        "Please select the issue type.",
+        "कृपया समस्येचा प्रकार निवडा.",
+        "कृपया समस्या का प्रकार चुनें।",
+    ),
+    "ask_urgency": (
+        "How urgent is the issue?",
+        "समस्या किती तातडीची आहे?",
+        "समस्या कितनी ज़रूरी है?",
+    ),
+    "ask_affected": (
+        "How many people does this affect?",
+        "किती लोकांना त्रास होत आहे?",
+        "कितने लोग प्रभावित हुए हैं?",
+    ),
+    "check_draft": (
+        "Review the masked draft before confirming.",
+        "पुष्टीआधी लपवलेली माहिती असलेला मसुदा तपासा.",
+        "पुष्टि से पहले छिपी जानकारी वाला मसौदा जाँचें।",
+    ),
+}
+
+
+def alternative(text, lang):
+    for key, variants in ALTERNATIVES.items():
+        if text in REPLIES[key].values():
+            return _pick(variants, lang)
+    return None
+
+
 REPLIES: dict[str, dict[str, str]] = {
+    "received": {
+        "en": "Complaint {ref} received. Open the case card to track it.",
+        "mr": "तक्रार {ref} मिळाली. प्रगती पाहण्यासाठी तक्रार कार्ड उघडा.",
+        "hi": "शिकायत {ref} मिली। प्रगति देखने के लिए शिकायत कार्ड खोलें।",
+    },
+    "saved": {
+        "en": "Draft saved. Confirm to submit.",
+        "mr": "मसुदा जतन केला. पाठवण्यासाठी पुष्टी करा.",
+        "hi": "मसौदा सहेजा गया। भेजने के लिए पुष्टि करें।",
+    },
+    "fallback": {
+        "en": "Please describe the issue and the area.",
+        "mr": "कृपया समस्या आणि परिसर सांगा.",
+        "hi": "कृपया समस्या और इलाका बताएँ।",
+    },
     "ask_category": {
         "en": "Choose a category.",
         "mr": "प्रकार निवडा.",
@@ -357,6 +406,12 @@ REPLIES: dict[str, dict[str, str]] = {
         "mr": "अद्याप मुदत-जोखीम ठिकाण उपलब्ध नाही. परिसर नकाशावर अद्यतने पाहा.",
         "hi": "अभी समय-सीमा जोखिम स्थान उपलब्ध नहीं है। क्षेत्र मानचित्र पर अपडेट देखें।",
     },
+    "timeline": {
+        "en": "Enter the CR reference in Track a complaint to see its public timeline. Private cases have no public timeline.",
+        "mr": "सार्वजनिक घटनाक्रम पाहण्यासाठी तक्रारीचा CR क्रमांक टाका. खाजगी तक्रारींचा घटनाक्रम सार्वजनिक नसतो.",
+        "hi": "सार्वजनिक समयरेखा देखने के लिए शिकायत का CR नंबर डालें। निजी शिकायतों की समयरेखा सार्वजनिक नहीं होती।",
+    },
+    "hours": {"en": "h", "mr": " तास", "hi": " घंटे"},
     "policy_title": {
         "en": "Service timelines:",
         "mr": "सेवेची कालमर्यादा:",

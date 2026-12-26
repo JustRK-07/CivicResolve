@@ -50,7 +50,11 @@ async function newChat() {
     .first();
   if (await btn.count()) await btn.click();
   else {
-    await page.locator("header").getByRole("button", { name: /New/ }).first().click();
+    await page
+      .locator("header")
+      .getByRole("button", { name: /New/ })
+      .first()
+      .click();
   }
   await pause(500);
 }
@@ -76,9 +80,7 @@ try {
   await login("citizen");
 
   // Switch UI to Marathi; bot replies must still auto-detect per message.
-  await page
-    .locator('select[aria-label="Language"]')
-    .selectOption("mr");
+  await page.locator('select[aria-label="Language"]').selectOption("mr");
   await pause(500);
 
   // 1. Marathi message -> Marathi bot reply + speaker + Marathi quick chips.
@@ -86,15 +88,25 @@ try {
   assert.equal(await bubble.getAttribute("data-lang"), "mr");
   assert.match(await bubble.textContent(), MR_PROMPTS);
   await bubble.locator(".speakBtn").click();
+  // Capture dispatch without requiring installed OS voice packs on CI.
+  await page.evaluate(() => {
+    window.spokenLocales = [];
+    window.SpeechSynthesisUtterance = class {
+      constructor(text) {
+        this.text = text;
+      }
+    };
+    const synth = window.speechSynthesis;
+    synth.getVoices = () =>
+      ["mr-IN", "hi-IN", "en-IN"].map((lang) => ({ lang, localService: true }));
+    synth.speak = (utterance) => window.spokenLocales.push(utterance.lang);
+  });
+  await bubble.locator(".speakBtn").click();
+  assert.deepEqual(await page.evaluate(() => window.spokenLocales), ["mr-IN"]);
   for (let i = 0; i < 6; i++) {
     const last = page.locator(".botBubble").last();
     const text = (await last.textContent()) || "";
-    if (
-      /पुष्टी करण्यापूर्वी|पुष्टि से पहले|Check the masked draft/.test(
-        text,
-      )
-    )
-      break;
+    if (/पुष्टी करण्यापूर्वी|पुष्टि से पहले|Check the masked draft/.test(text)) break;
     const chips = page.locator(".quickChips button");
     await chips.first().waitFor();
     const labels = (await chips.allTextContents()).map((x) => x.trim());
@@ -130,14 +142,15 @@ try {
   const toggle = (await voiceToggle.count()) ? voiceToggle : speakToggle;
   await toggle.click();
   assert.equal(await toggle.getAttribute("aria-pressed"), "true");
-  await toggle.click();
-  assert.equal(await toggle.getAttribute("aria-pressed"), "false");
 
   // 3. English message while UI stays Marathi -> English reply + English chips.
   await newChat();
   bubble = await send("There is a pothole on the main road in Nanded");
   assert.equal(await bubble.getAttribute("data-lang"), "en");
   assert.match(await bubble.textContent(), EN_PROMPTS);
+  await page.waitForFunction(() => window.spokenLocales.includes("en-IN"));
+  await toggle.click();
+  assert.equal(await toggle.getAttribute("aria-pressed"), "false");
   const enChips = page.locator(".quickChips button");
   await enChips.first().waitFor();
   const enLabels = (await enChips.allTextContents()).map((x) => x.trim());
@@ -153,6 +166,8 @@ try {
   bubble = await send("सड़क पर गढ्ढा है");
   assert.equal(await bubble.getAttribute("data-lang"), "hi");
   assert.match(await bubble.textContent(), HI_PROMPTS);
+  await bubble.locator(".speakBtn").click();
+  assert.equal(await page.evaluate(() => window.spokenLocales.at(-1)), "hi-IN");
   const hiChips = page.locator(".quickChips button");
   await hiChips.first().waitFor();
   const hiLabels = (await hiChips.allTextContents()).map((x) => x.trim());
@@ -168,11 +183,30 @@ try {
   await page.getByRole("button", { name: "Theme" }).click();
   await pause(500);
   await viewport(1240, 800);
+  await bubble.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await pause(300);
   await page.screenshot({ path: ".cache/chat-i18n-mr-1240.png" });
   await viewport(510, 800);
+  await bubble.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await pause(300);
   await page.screenshot({ path: ".cache/chat-i18n-mr-510.png" });
   await clearViewport();
 
+  // Disconnect midway through intake. A chip must edit only its own field.
+  const description = page.locator("article textarea").first();
+  const original = await description.inputValue();
+  await page.context().setOffline(true);
+  await page.waitForFunction(
+    () => !document.querySelector(".connection")?.textContent.includes("●"),
+  );
+  await page.locator(".quickChips button").first().click();
+  await page
+    .locator("article small")
+    .filter({ hasText: "Local ·" })
+    .first()
+    .waitFor();
+  assert.equal(await description.inputValue(), original);
+  await page.context().setOffline(false);
   console.log("CHAT I18N E2E PASSED");
 } finally {
   await app.close();

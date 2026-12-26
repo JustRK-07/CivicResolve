@@ -1540,6 +1540,8 @@ textarea::placeholder {
   height: 16px;
 }
 .quickChips {
+  max-height: 104px;
+  overflow-y: auto;
   width: min(740px, 93%);
   margin: 0 auto 6px;
   display: flex;

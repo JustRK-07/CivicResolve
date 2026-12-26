@@ -12,6 +12,7 @@ from pydantic import ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
+from . import i18n
 from .db import (
     Action,
     Case,
@@ -179,7 +180,16 @@ async def start(db=DB, u=AUTH):
 
 @router.put("/intake/sessions/{id}/draft")
 async def draft(id: str, body: Draft, db=DB, u=AUTH):
-    return await edit(db, u, await scoped_chat(db, u, id), body)
+    chat = await scoped_chat(db, u, id)
+    saved = await edit(db, u, chat, body)
+    lang = chat.draft["lang"]
+    await emit(
+        db,
+        chat,
+        "message.delta",
+        dict(text=i18n.t("saved", lang), mode="saved", lang=lang),
+    )
+    return saved
 
 
 @router.post("/intake/sessions/{id}/confirm")
