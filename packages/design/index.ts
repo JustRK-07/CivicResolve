@@ -357,12 +357,14 @@ export function statusLabel(state: string, lang: Locale) {
     ASSIGNED: ["विभागाकडे पाठवले", "विभाग को भेजी"],
     HUMAN_REVIEW: ["अधिकाऱ्यांकडे तपासणीसाठी", "अधिकारी की समीक्षा"],
     IN_PROGRESS: ["काम सुरू", "कार्य जारी"],
-    RESOLVED: ["निराकरण झाले", "समाधान हुआ"],
+    RESOLVED: ["नागरिकाच्या पुष्टीची प्रतीक्षा", "नागरिक की पुष्टि बाकी है"],
     CLOSED: ["बंद", "बंद"],
     REOPENED: ["पुन्हा उघडले", "दोबारा खुली"],
   };
   return lang === "en"
-    ? state
+    ? state === "RESOLVED"
+      ? "Awaiting citizen confirmation"
+      : state
     : (messages[state]?.[lang === "mr" ? 0 : 1] ?? state);
 }
 export * from "./nandedMap";

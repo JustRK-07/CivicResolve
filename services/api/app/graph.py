@@ -59,6 +59,7 @@ async def read(name, c):
                 anchor = await db.get(Case, incident.anchor)
                 if (
                     not anchor
+                    or anchor.id == c.id
                     or anchor.state in ("RESOLVED", "CLOSED")
                     or anchor.restricted
                     or anchor.pack != c.pack

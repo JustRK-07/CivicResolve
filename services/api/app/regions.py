@@ -9,7 +9,7 @@ exact street/GPS coordinates, and no raw complaint text is exposed here.
 
 import re
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal
 from uuid import UUID
 
@@ -217,6 +217,8 @@ async def _zone_cluster_stats(db, pack):
                 Category.policy_data,
                 Case.state,
                 Case.deadline,
+                Case.created,
+                Department.code,
             )
             .select_from(Case)
             .join(Category, Case.category == Category.id)
@@ -232,7 +234,7 @@ async def _zone_cluster_stats(db, pack):
         )
     ).all()
     zones = {}
-    for zone, code, pd, state, deadline in rows:
+    for zone, code, pd, state, deadline, created, department in rows:
         bucket = zones.setdefault(zone, {}).setdefault(
             code,
             dict(
@@ -240,8 +242,11 @@ async def _zone_cluster_stats(db, pack):
                 count=0,
                 states=Counter(),
                 deadlines=[],
+                arrivals=[],
+                department=department,
             ),
         )
+        bucket["arrivals"].append(utc(created))
         bucket["count"] += 1
         bucket["states"][state] += 1
         if deadline:
@@ -336,7 +341,60 @@ async def region_detail(db, zone, lang="en", viewer_id=None):
     )
 
 
-async def region_list(db):
+def radar(groups, at, scope=None):
+    risks = []
+    for code, g in groups.items():
+        if scope and g["department"] != scope:
+            continue
+        if (not scope and g["count"] < K_ANONYMITY) or not g["deadlines"]:
+            continue
+        late = sum(t <= at for t in g["deadlines"])
+        soon = sum(at < t <= at + timedelta(hours=4) for t in g["deadlines"])
+        recent = sum(t >= at - timedelta(days=1) for t in g["arrivals"])
+        previous = sum(
+            at - timedelta(days=2) <= t < at - timedelta(days=1) for t in g["arrivals"]
+        )
+        growth = max(0, recent - previous) / g["count"]
+        score = round(
+            100 * (0.65 * late + 0.45 * soon) / g["count"]
+            + 20 * growth
+            + 15 * min(g["count"] / 20, 1)
+        )
+        level = (
+            "overdue"
+            if late
+            else "high"
+            if soon or score >= 40
+            else "watch"
+            if score >= 20
+            else "low"
+        )
+        risks.append(
+            dict(
+                level=level,
+                score=score,
+                department=g["department"],
+                category=code,
+                trend="rising"
+                if recent > previous
+                else "falling"
+                if recent < previous
+                else "steady",
+                target=min(g["deadlines"]),
+            )
+        )
+    return max(
+        risks,
+        key=lambda r: (
+            ["low", "watch", "high", "overdue"].index(r["level"]),
+            r["score"],
+            -r["target"].timestamp(),
+        ),
+        default=None,
+    )
+
+
+async def region_list(db, u=None):
     pack = await current(db)
     zones = await active_zones(db, pack)
     at = now()
@@ -380,6 +438,10 @@ async def region_list(db):
         out.append(
             dict(
                 zone=zone,
+                radar=radar(stats.get(zone, {}), at),
+                staff_radar=radar(stats.get(zone, {}), at, u.dept)
+                if u and u.role in ("officer", "supervisor") and u.zone == zone
+                else None,
                 headline={
                     lg: getattr(featured, f"title_{lg}") or featured.title_en
                     for lg in ("en", "mr", "hi")
@@ -456,7 +518,7 @@ def _require_staff(u, dept, zone):
 
 @router.get("/regions")
 async def regions(db=DB, u=AUTH):
-    return await region_list(db)
+    return await region_list(db, u)
 
 
 @router.get("/regions/{zone}")

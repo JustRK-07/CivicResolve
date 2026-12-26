@@ -32,7 +32,7 @@ npm run desktop
 3. Select **Nanded** for water maintenance, **Bhokar** for a delayed repair or **Loha** for a completed streetlight job. Seeded estimates run from the time of first import.
 4. For a conversation with an officer, submit a water complaint in Nanded using category `C004`. Sign out and sign back in as `water` to reply. The development accounts share the generated password.
 
-The API binds to `127.0.0.1:8741`. Check [readiness](http://127.0.0.1:8741/health/ready) and the [development API explorer](http://127.0.0.1:8741/docs). Swagger, ReDoc and the live schema are disabled outside development. A [static OpenAPI snapshot](docs/openapi.json) covers 42 paths.
+The API binds to `127.0.0.1:8741`. Check [readiness](http://127.0.0.1:8741/health/ready) and the [development API explorer](http://127.0.0.1:8741/docs). Swagger, ReDoc and the live schema are disabled outside development. A [static OpenAPI snapshot](docs/openapi.json) covers 50 paths.
 
 ~~~sh
 docker compose -f compose.yaml -f compose.demo.yaml ps
@@ -56,6 +56,46 @@ Only run one stack on the default port at a time. `make demo` uses its own Compo
 ## Walkthrough
 
 ![Sign-in screen with the circular assistant and English, Hindi and Marathi language controls](docs/images/welcome.jpg)
+
+### From a photo or recording to a reviewed report
+
+Choose **Create citizen account** on desktop or mobile. Pick a 3–48 character username starting with a lowercase letter and a password of at least 12 characters. Registration always creates a citizen. The server stores an Argon2 hash and issues a one-hour session. This demo has no identity verification, password recovery or self-service staff registration.
+
+1. Start a conversation or choose **Report a problem** on a taluka. Record speech such as “नांदेडमध्ये पाणी येत नाही” or “भोकर में पानी नहीं आ रहा है”. For an image, choose **Smart report** and consent to OCR. You can attach a photo privately without sending it for text extraction.
+2. The client passes masked text to the draft service. The active catalogue, local language patterns and optional local classifier suggest a service. A named or previously selected area supplies the location. Multiple areas need a decision. If unspecified, urgency starts at normal and affected people at one.
+3. Check the description, category, area, urgency and number affected. Search for another category if necessary. Confirm to submit. A recording or upload alone never files a complaint.
+
+OCR reads text, so an unlabelled photo of a pothole still needs a description. This release supports Latin-script photo text through OCR.space and multilingual speech through configured STT. The optional E5 classifier needs artifacts for the active policy pack. Smart drafts bypass external text generation and treat transcription as input rather than chat commands.
+
+### Join a nearby incident
+
+Try submitting a Nanded water report. With another citizen account, describe the same issue. **Join this complaint** subscribes the second account to public progress. The officer sees one incident and an updated priority. Joining keeps the original owner's evidence, contact details, messages and closure rights private. A separate problem can still be filed independently.
+
+![Matching draft with a choice to join the existing Nanded incident](docs/images/join.jpg)
+
+The server considers up to 30 recent open candidates in the same policy pack, taluka and service within 48 hours. It compares masked descriptions, using a lexical threshold of 0.72 and optional local E5 with pgvector cosine similarity of at least 0.92. The server rechecks eligibility on join. Each additional account contributes 0.05 to queue priority up to a 0.30 boost, capped at 1. The displayed crowd count includes the reporter and appears from three participants. Map incident totals count open cases separately. Accounts are not verified unique residents.
+
+### Track work and verify closure
+
+Use **Track a public case** on the sign-in screen or in history. Enter a full case reference. Only allowlisted milestones appear with timestamps, role, department and audit references. Restricted cases have no public timeline. In-app events update the owner and followers. No SMS, email or WhatsApp is sent.
+
+![Officer milestones, work order and service targets in the case tracker](docs/images/timeline.jpg)
+
+- Open the scoped staff queue, start review, and optionally share an estimated completion time once per episode. The service deadline remains distinct from the officer's ETA.
+- Submit a new JPEG or PNG after photo. The API re-encodes and encrypts it for this case and episode. The original reporter can compare it with the first original photo if available. Public tracking never includes images. Exact repeats of the original or earlier completion photos are rejected. A different photo alone cannot establish that work happened.
+- The internal state `RESOLVED` waits for the original citizen. Only their confirmation moves it to `CLOSED`. **Still active** or a missing proof reopens the case with a fresh deadline and alerts the scoped supervisor, or the reviewer for protected cases. Invalid image files leave work in progress. The worker also checks for missing proof. Verified simulated digital tasks retain their existing receipt-based proof.
+
+### Breach radar
+
+Switch on **Breach radar** in Area Map. Select a taluka to see the service with the highest risk there, or clear the selection to compare the district. The coloured boundaries represent deadline pressure. Pins still describe regional news.
+
+![Nanded SLA radar with satellite boundaries and advisory pins](docs/images/radar.jpg)
+
+The radar uses open non-protected cases. Public results require three cases per area and service. Scoped officers and supervisors can see their own department with fewer reports. Grey means insufficient data. Green, yellow, orange and red indicate low risk, watch, near deadline and overdue. A four-hour window identifies approaching targets. The score weights overdue share up to 65 points, approaching share up to 45, positive growth up to 20 and volume up to 15. Growth compares still-open arrivals in adjacent 24-hour windows. Volume saturates at 20 cases. Results rank by risk level, score and earliest deadline. This heuristic has no measured predictive accuracy.
+
+In desktop **Area updates**, use **Draft advisory for review** to populate the current service, trend and severity. Review the wording and timing before publishing. Staff verification stays separate. Radar never publishes a notice or verifies a repair automatically.
+
+Existing databases need `uv run alembic upgrade head` before the API and worker start. Migration `c71f9a4bd803` adds incident participation and episode photos. The [API schema](docs/openapi.json) and [integration tests](tests/test_participation.py) describe the new endpoints.
 
 ### Start in Marathi, Hindi or English
 
@@ -227,7 +267,7 @@ cd apps/mobile
 npx expo export --platform android --platform ios --max-workers 2
 ~~~
 
-The latest local run passed **72 Python tests** and both TypeScript checks. A clean source checkout without the challenge data passed **71** and skipped the private pack validation. The Electron map and case-thread walkthroughs passed on isolated synthetic data. They create votes, modify example estimates and exercise case actions, so run them only on disposable test stacks. The thread script targets the full Compose database.
+The latest local run passed **81 Python tests** and both TypeScript checks. A clean source checkout without the challenge data passed **80** and skipped the private pack validation. The Electron map and case-thread walkthroughs passed on isolated synthetic data. They create votes, modify example estimates and exercise case actions, so run them only on disposable test stacks. The thread script targets the full Compose database.
 
 The [verification report](docs/test-results.md) also covers a live advisory change and a new service code absent from the lexicon.
 

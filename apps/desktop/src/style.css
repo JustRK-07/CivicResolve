@@ -1049,3 +1049,43 @@ summary {
     display: none;
   }
 }
+.notice,
+.tracker {
+  padding: 0.85rem;
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  margin-block: 0.6rem;
+  background: var(--soft);
+  overflow-wrap: anywhere;
+}
+.tracker summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--t);
+}
+.tracker ol {
+  padding-left: 1rem;
+  border-left: 2px solid var(--t);
+  margin: 0.6rem;
+}
+.tracker li {
+  list-style: disc;
+  padding: 0.45rem 0.25rem;
+}
+.tracker li::marker {
+  color: var(--t);
+}
+.tracker small,
+.notice small {
+  display: block;
+}
+.comparison img {
+  width: 100%;
+  max-height: 280px;
+  object-fit: contain;
+  border-radius: 10px;
+}
+.login form {
+  overflow: auto;
+  max-height: 100dvh;
+}

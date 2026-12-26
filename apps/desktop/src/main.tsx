@@ -1,3 +1,12 @@
+import {
+  signupHelp,
+  useMatch,
+  useTracker,
+  Proof,
+  risk,
+  radarColor,
+  radarText,
+} from "@civic/contracts";
 import { createRoot } from "react-dom/client";
 import { useEffect, useRef, useState } from "react";
 import { MotionConfig, motion } from "motion/react";
@@ -85,10 +94,161 @@ function Orb({ active = false }) {
     </div>
   );
 }
+function Timeline({
+  c,
+  reference = "",
+  version,
+}: {
+  c: Client;
+  reference?: string;
+  version?: number;
+}) {
+  const [ref, change] = useState(reference);
+  const { steps, error } = useTracker(c, ref, version);
+  return (
+    <details open={!!reference} className="tracker">
+      <summary>
+        {reference ? "Case timeline" : "Track a public case"}
+        {!reference && c.following.length > 0
+          ? " · Following " + c.following.length
+          : ""}
+      </summary>
+      {!reference && (
+        <>
+          <input
+            placeholder="CR-…"
+            aria-label="Case reference"
+            value={ref}
+            onChange={(e) => change(e.target.value.trim().toUpperCase())}
+          />
+          {c.following.map((f) => (
+            <button key={f.ref} onClick={() => change(f.ref)}>
+              Following · {f.zone} · {f.category} · {f.state}
+            </button>
+          ))}
+        </>
+      )}
+      <small>{error}</small>
+      <ol>
+        {steps.map((step) => (
+          <li key={step.audit}>
+            <b>{step.stage}</b>{" "}
+            {step.target && new Date(step.target).toLocaleString()}
+            <small>
+              {step.department} · {step.role} ·{" "}
+              {new Date(step.at).toLocaleString()}
+            </small>
+            <small>Audit {step.audit}</small>
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
+}
+
+function Comparison({ c, r }: { c: Client; r: Ticket }) {
+  const [photos, set] = useState<Proof>();
+  useEffect(() => {
+    let live = true;
+    c.request<Proof>("grievances/" + r.ref + "/proof")
+      .then((p) => {
+        if (live) set(p);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [r.ref, r.version]);
+  return (
+    <>
+      {r.state === "RESOLVED" && <h3>Awaiting your confirmation</h3>}
+      {photos?.after && (
+        <div className="grid2 comparison">
+          <div>
+            Before
+            {photos.before ? (
+              <img
+                alt="Original evidence"
+                src={"data:image/jpeg;base64," + photos.before}
+              />
+            ) : (
+              <small>No original photo</small>
+            )}
+          </div>
+          <div>
+            After
+            <img
+              alt="Officer completion"
+              src={"data:image/jpeg;base64," + photos.after}
+            />
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+function Finish({ c, r }: { c: Client; r: Ticket }) {
+  const [eta, setEta] = useState("");
+  const [photo, set] = useState<File>();
+  return (
+    <div className="notice">
+      <label>
+        Estimated completion
+        {r.estimate ? (
+          <span>{new Date(r.estimate).toLocaleString()}</span>
+        ) : (
+          <input
+            type="datetime-local"
+            value={eta}
+            onChange={(e) => setEta(e.target.value)}
+          />
+        )}
+      </label>
+      {!r.estimate && (
+        <button
+          disabled={!eta || c.busy}
+          onClick={() => c.estimate(r, new Date(eta))}
+        >
+          Share ETA
+        </button>
+      )}
+      <label>
+        After photo · JPEG or PNG
+        <input
+          type="file"
+          accept="image/jpeg,image/png"
+          onChange={(e) => set(e.target.files?.[0])}
+        />
+      </label>
+      <button
+        className="primary"
+        disabled={c.busy || !photo}
+        onClick={() =>
+          c.run(async () => {
+            if (!photo || photo.size > 5000000)
+              throw Error("Select a photo up to 5 MB");
+            const data = await new Promise<string>((ok, fail) => {
+              const reader = new FileReader();
+              reader.onerror = () => fail(Error("Could not read photo"));
+              reader.onload = () => ok(String(reader.result).split(",")[1]);
+              reader.readAsDataURL(photo);
+            });
+            await c.complete(r, data);
+          })
+        }
+      >
+        Request citizen confirmation
+      </button>
+    </div>
+  );
+}
 function DraftCard({ c, t }: { c: Client; t: string[] }) {
   const h = c.current!;
   const [d, set] = useState(fields(h.draft));
   const dirty = JSON.stringify(fields(h.draft)) !== JSON.stringify(d);
+  const match = useMatch(c, !dirty);
+  const [search, filter] = useState("");
   const pending = c.pending.find((p) => p.op.local === h.chat);
   const items = c.catalog?.items ?? [];
   if (pending)
@@ -122,13 +282,29 @@ function DraftCard({ c, t }: { c: Client; t: string[] }) {
       <div className="grid2">
         <label>
           {t[6]}
+          <input
+            placeholder="Find a service"
+            value={search}
+            onChange={(e) => filter(e.target.value)}
+          />
           <select
             value={d.category}
             onChange={(e) => set({ ...d, category: e.target.value })}
           >
             <option value="">—</option>
             {Array.from(
-              new Map(items.map((i) => [i.code, i.label])),
+              new Map(
+                items
+                  .filter(
+                    (i) =>
+                      i.code === d.category ||
+                      [i.code, i.label, ...(i.aliases ?? [])]
+                        .join(" ")
+                        .toLowerCase()
+                        .includes(search.toLowerCase()),
+                  )
+                  .map((i) => [i.code, i.label]),
+              ),
               ([k, v]) => (
                 <option key={k} value={k}>
                   {v}
@@ -188,6 +364,22 @@ function DraftCard({ c, t }: { c: Client; t: string[] }) {
           {t[31]}
         </label>
       )}
+      {match && (
+        <div className="notice">
+          <b>
+            {match.count
+              ? match.count + " residents reported this"
+              : "Similar report nearby"}
+          </b>
+          <small>
+            {d.zone} · {d.category} · {new Date(match.created).toLocaleString()}
+          </small>
+          <p>Follow the same incident without sharing your evidence.</p>
+          <button disabled={c.busy} onClick={() => c.join(match)}>
+            Join this complaint
+          </button>
+        </div>
+      )}
       <button
         className="primary"
         disabled={!valid || c.busy}
@@ -236,6 +428,12 @@ function Receipt({
         {item?.label} · {item?.department}
       </p>
       <p>Demo SLA · {new Date(r.deadline).toLocaleString()}</p>
+      {!r.restricted && (
+        <Timeline key={r.ref} c={c} reference={r.ref} version={r.version} />
+      )}
+      {["RESOLVED", "CLOSED"].includes(r.state) && (
+        <Comparison key={r.ref} c={c} r={r} />
+      )}
       {c.events
         .filter(
           (e) =>
@@ -256,7 +454,7 @@ function Receipt({
           <button
             onClick={() => confirm(t[10] + "?") && c.action(r, "dispute")}
           >
-            {t[10]}
+            Still active · {t[10]}
           </button>
           <button
             className="primary"
@@ -695,9 +893,16 @@ function Staff({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
         {c.cases.map((r) => (
           <article key={r.ref}>
             <small>
-              {r.ref} · {r.zone} · {r.category} · {r.state}
+              {r.ref} · {r.zone} · {r.category} · {statusLabel(r.state, lang)}
             </small>
             <h3>{r.description}</h3>
+            <b>
+              {r.supporters ?? 1} reporting · Priority {r.priority ?? "pending"}
+            </b>
+            {r.state === "REOPENED" && r.closure_alert && (
+              <p role="alert">Closure rejected · {r.closure_alert}</p>
+            )}
+            {r.state === "IN_PROGRESS" && <Finish c={c} r={r} />}
             <p>
               {r.reason} · Rule match {r.confidence} · {r.sentiment} ·{" "}
               {r.last_action}
@@ -798,8 +1003,8 @@ function Composer({ c, t, snow }: { c: Client; t: string[]; snow: boolean }) {
     [photo, preview] = useState<File>(),
     [url, src] = useState("");
   const cancel = useRef(false);
-  const [uploadId, setUploadId] = useState<string>();
-  useEffect(() => setUploadId(undefined), [c.chat]);
+  const [uploadId, setUploadId] = useState<{ id: string; chat: string }>();
+
   useEffect(() => {
     if (!photo) return;
     const u = URL.createObjectURL(photo);
@@ -859,7 +1064,7 @@ function Composer({ c, t, snow }: { c: Client; t: string[]; snow: boolean }) {
     m.start();
     set(m);
   }
-  async function attach() {
+  async function attach(smart = false) {
     if (!photo) return;
     if (photo.size > 5000000) throw Error("5 MB maximum");
     const bytes = await photo.arrayBuffer();
@@ -873,8 +1078,12 @@ function Composer({ c, t, snow }: { c: Client; t: string[]; snow: boolean }) {
       reader.readAsDataURL(photo);
     });
     const done = await c.upload(raw, hash, photo.type, photo.size);
-    setUploadId(done.id);
+    setUploadId(done);
     preview(undefined);
+    if (smart) {
+      await c.photoReport(done.chat, done.id);
+      setUploadId(undefined);
+    }
   }
   return (
     <footer>
@@ -883,7 +1092,17 @@ function Composer({ c, t, snow }: { c: Client; t: string[]; snow: boolean }) {
         {photo && (
           <div className="row">
             <img width="90" src={url} />
-            <button onClick={() => c.run(attach)}>{t[20]}</button>
+            <button
+              className="primary"
+              onClick={() =>
+                confirm(
+                  "Upload evidence and send this photo to OCR.space to draft a report?",
+                ) && c.run(() => attach(true))
+              }
+            >
+              Smart report
+            </button>
+            <button onClick={() => c.run(() => attach())}>{t[20]}</button>
             <button onClick={() => preview(undefined)}>{t[15]}</button>
           </div>
         )}
@@ -906,20 +1125,12 @@ function Composer({ c, t, snow }: { c: Client; t: string[]; snow: boolean }) {
             Transcribe saved recording
           </button>
         )}
-        {uploadId && (
+        {uploadId && uploadId.chat === c.chat && !c.ticket && (
           <button
             onClick={() =>
               c.run(async () => {
                 if (!confirm(t[32] + "?")) return;
-                const done = await c.request<{ text: string }>(
-                  "intake/sessions/" +
-                    c.chat +
-                    "/evidence/" +
-                    uploadId +
-                    "/ocr?consent=true",
-                  {},
-                );
-                c.type(done.text);
+                await c.photoReport(uploadId.chat, uploadId.id);
                 setUploadId(undefined);
               })
             }
@@ -1221,6 +1432,7 @@ function MapView({
   onReport: (z: string) => void;
   canReport: boolean;
 }) {
+  const [heat, showHeat] = useState(false);
   const [satellite, setSatellite] = useState(true);
   const [zoom, setZoom] = useState(1);
   const copy = mapCopy[lang];
@@ -1261,6 +1473,22 @@ function MapView({
     <div className="scroll flow">
       <div className="mapWrap">
         <div className="row wrap filters" role="group" aria-label={t[52]}>
+          <button
+            aria-pressed={heat}
+            className={heat ? "primary" : ""}
+            onClick={() => showHeat(!heat)}
+          >
+            Breach radar
+          </button>
+          {heat && (
+            <div className="notice">
+              <b>{radarText(c.regions, zone)}</b>
+              <small>
+                Green low · Yellow watch · Orange due soon · Red overdue · Grey
+                insufficient data
+              </small>
+            </div>
+          )}
           {filters.map(([key, label]) => (
             <button
               key={key}
@@ -1356,6 +1584,14 @@ function MapView({
                 <path
                   key={tk.zone}
                   d={tk.path}
+                  style={
+                    heat
+                      ? {
+                          fill: radarColor(risk(summary(tk.zone))),
+                          fillOpacity: 0.73,
+                        }
+                      : undefined
+                  }
                   className={"boundary" + (zone === tk.zone ? " chosen" : "")}
                   onClick={() => setZone(tk.zone)}
                 />
@@ -1552,6 +1788,7 @@ function AreaUpdates({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
   );
   const detail = c.region && c.region.zone === zone ? c.region : null;
   const selected = detail?.advisories.find((a) => a.id === selId);
+  const forecast = c.regions.find((r) => r.zone === zone)?.staff_radar;
   async function publish() {
     if (!zone || !confirmPublish || !titleEn.trim() || !bodyEn.trim()) return;
     const saved = await c.publishAdvisory(zone, {
@@ -1616,6 +1853,49 @@ function AreaUpdates({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
           ))}
         </select>
       </label>
+      {forecast && (
+        <div className="notice">
+          <b>Breach radar · {radarText(c.regions, zone)}</b>
+          <button
+            onClick={() => {
+              setTitleEn(
+                zone +
+                  " · " +
+                  (items.find((i) => i.code === forecast.category)?.label ??
+                    forecast.category) +
+                  " service update",
+              );
+              setBodyEn(
+                "Service reports in " +
+                  zone +
+                  " are " +
+                  forecast.trend +
+                  ". " +
+                  (forecast.level === "overdue"
+                    ? "A service target has passed."
+                    : "Service deadlines are being monitored.") +
+                  " Please follow this advisory for verified updates.",
+              );
+              setCategory(forecast.category);
+              setSeverity(
+                ["high", "overdue"].includes(forecast.level)
+                  ? "HIGH"
+                  : "MEDIUM",
+              );
+              setConfirmPublish(false);
+              setEtaAt("");
+              setIncidentId("");
+              setTitleMr("");
+              setTitleHi("");
+              setBodyMr("");
+              setBodyHi("");
+              setStatus("IN_PROGRESS");
+            }}
+          >
+            Draft advisory for review
+          </button>
+        </div>
+      )}
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -1844,6 +2124,15 @@ function Snow() {
 function App() {
   const [winter, setWinter] = useState(true);
   const c = useChat("http://127.0.0.1:8741", uuid, window.vault);
+  const [signup, register] = useState(false),
+    [repeat, again] = useState("");
+  useEffect(() => {
+    if (c.auth) {
+      register(false);
+      again("");
+      set("");
+    }
+  }, [c.auth]);
   const [a, set] = useState("citizen"),
     [p, password] = useState(""),
     [lang, locale] = useState<Locale>("en"),
@@ -1972,12 +2261,14 @@ function App() {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                void c.signin(a, p);
+                void c.signin(a, p, signup, repeat);
+                again("");
                 password("");
               }}
             >
               {settings}
-              <h2>{t[4]}</h2>
+              <h2>{signup ? "Create citizen account" : t[4]}</h2>
+              {signup && <small>{signupHelp}</small>}
               <label>
                 {t[22]}
                 <input value={a} onChange={(e) => set(e.target.value)} />
@@ -1990,10 +2281,33 @@ function App() {
                   onChange={(e) => password(e.target.value)}
                 />
               </label>
+              {signup && (
+                <label>
+                  Repeat password
+                  <input
+                    type="password"
+                    value={repeat}
+                    onChange={(e) => again(e.target.value)}
+                  />
+                </label>
+              )}
               <button className="primary" disabled={c.busy}>
-                {t[4]}
+                {signup ? "Create account" : t[4]}
                 <ArrowRight />
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  register(!signup);
+                  set("");
+                  again("");
+                  password("");
+                  c.fail("");
+                }}
+              >
+                {signup ? "Back to sign in" : "Create citizen account"}
+              </button>
+              <Timeline c={c} />
               <small>
                 <ShieldCheck />
                 HackFusion · Synthetic demo
@@ -2033,7 +2347,10 @@ function App() {
                       <kbd>Ctrl K</kbd>
                     </button>
                     <small>{t[12]}</small>
-                    <div className="grow scroll">{list}</div>
+                    <div className="grow scroll">
+                      <Timeline c={c} />
+                      {list}
+                    </div>
                   </>
                 )}
                 {staff && <div className="grow" />}

@@ -244,3 +244,20 @@ class AdvisoryFeedback(Record, Base):
     owner: M[str] = col(ForeignKey("accounts.id"))
     vote: M[str]
     __table_args__ = (UniqueConstraint("advisory_id", "owner"),)
+
+
+class Support(Record, Base):
+    __tablename__ = "incident_support"
+    ref: M[str] = col(ForeignKey("grievances.id"))
+    owner: M[str] = col(ForeignKey("accounts.id"))
+    chat: M[str] = col(ForeignKey("sessions.id"), unique=True)
+    __table_args__ = (UniqueConstraint("ref", "owner"),)
+
+
+class Completion(Record, Base):
+    __tablename__ = "completion_photos"
+    ref: M[str] = col(ForeignKey("grievances.id"))
+    episode: M[int]
+    encrypted: M[bytes]
+    digest: M[str]
+    __table_args__ = (UniqueConstraint("ref", "episode"),)

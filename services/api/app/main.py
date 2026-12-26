@@ -17,6 +17,7 @@ from .db import Audit, Current, database, now, sessions, utc
 from .domain import RateLimited
 from .metrics import latency, requests
 from .metrics import router as metrics_router
+from .participation import router as participation_router
 from .regions import router as regions_router
 from .sync import router as sync_router
 from .thread import router as thread_router
@@ -56,6 +57,7 @@ app.add_middleware(
 
 
 app.include_router(router)
+app.include_router(participation_router)
 app.include_router(metrics_router)
 limits = defaultdict(deque)
 
@@ -106,7 +108,7 @@ async def rate_limited(request, exc: RateLimited):
 
 @app.middleware("http")
 async def guard(request, call_next):
-    login = request.url.path.endswith("/auth")
+    login = request.url.path.rstrip("/").endswith(("/auth", "/signup"))
     host = request.client.host if request.client else "unknown"
     t = monotonic()
     if len(limits) > 1000:

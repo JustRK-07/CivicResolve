@@ -1,6 +1,15 @@
 # Verification report · 26 December 2026
 
-## Release verification
+## Citizen participation and verified closure
+
+The participation release adds eight API paths, bringing the static schema to 50. Migration `c71f9a4bd803` follows `e6b2d9c4a7f1`. Verification used disposable databases.
+
+- The full SQLite suite passed 81 tests. A clean checkout passed 80 and skipped the private dataset check. Both TypeScript projects, Ruff, Prettier and the desktop production build passed. npm audit reported zero vulnerabilities.
+- All nine [participation tests](../tests/test_participation.py) also passed on PostgreSQL 17 with pgvector. They cover account scope, smart draft ambiguity, incident isolation, simultaneous join and submit, private photos, resubmission, officer ETA, public audit fields, supervisor alerts and risk ranking. A separate smoke check with multilingual E5 small returned cosine similarity 0.964 for “no water supply” and “no water supply today”. This single example verifies the query path and gives no estimate of classification accuracy.
+- A sandboxed Electron walkthrough on the public demo registered a citizen, joined a matching report, read the shared tracker, switched on radar, and checked that the officer saw two participants. The officer started work, entered an ETA and uploaded a synthetic completion photo. The original reporter could see both the estimate and the photo.
+- Expo exported Android and iOS Hermes bundles. Physical devices, live paid providers, and production notification delivery were outside this run. Tests used synthetic media, stubbed providers and masked sample transcripts.
+
+## Earlier release verification
 
 - An isolated, provider-free SQLite walkthrough used a newly published, randomly titled Nanded advisory. The running Electron home screen refreshed, then opened the matching grounded chat and the matching map notice. The region API test checks removal after resolution.
 - A separate test imported a previously unknown service code, matched its label and area, and verified that the assistant requested urgency and affected count. The map test exercised both layers, zoom, reset, feedback, audit details, dark mode, Marathi and an officer ETA update. All 16 pins were also selected in each of three locales.

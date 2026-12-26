@@ -8,8 +8,8 @@ from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import HTTPBearer
-from pydantic import Field
-from sqlalchemy import select
+from pydantic import ConfigDict, Field
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from .db import (
@@ -18,6 +18,7 @@ from .db import (
     Category,
     Chat,
     Department,
+    Support,
     User,
     Vault,
     database,
@@ -40,6 +41,7 @@ from .domain import (
     submit,
     view,
 )
+from .importer import DEMO_ACCOUNTS
 from .lexicon import aliases
 from .privacy import unseal
 
@@ -82,6 +84,34 @@ async def login(body: Login, db=DB):
         require(ok, 401)
     except VerificationError:
         require(False, 401)
+    return signed(user)
+
+
+class Signup(Login):
+    model_config = ConfigDict(str_strip_whitespace=False)
+    account: str = Field(pattern=r"^[a-z][a-z0-9_-]{2,47}$")
+    password: str = Field(min_length=12, max_length=200)
+
+
+@router.post("/signup", status_code=201)
+async def signup(body: Signup, db=DB):
+    require(body.password.strip() == body.password, 422, "Remove outer whitespace")
+    reserved = {name for name, *_ in DEMO_ACCOUNTS}
+    require(body.account not in reserved, 409, "Account unavailable")
+    user = User(
+        id=body.account,
+        password=await to_thread(PasswordHasher().hash, body.password),
+        role="citizen",
+    )
+    db.add(user)
+    try:
+        await db.flush()
+    except IntegrityError:
+        raise HTTPException(409, "Account unavailable") from None
+    return signed(user)
+
+
+def signed(user):
     return dict(
         account=user.id,
         role=user.role,
@@ -156,7 +186,7 @@ async def draft(id: str, body: Draft, db=DB, u=AUTH):
 async def confirm(id: str, body: Confirm, db=DB, u=AUTH):
     await db.get(User, u.id, with_for_update={"key_share": True})
     try:
-        return await submit(db, u, await scoped_chat(db, u, id), body)
+        return await submit(db, u, await scoped_chat(db, u, id, finalize=True), body)
     except IntegrityError:
         # Concurrent double confirmation on SQLite (no row locks) surfaces as a
         # recoverable conflict instead of a 500. PostgreSQL serializes on the
@@ -234,14 +264,27 @@ async def queue(db=DB, u=AUTH):
                 next_step=syn.get("next_step"),
                 **a.payload.get("impact", {}).get("value", {}),
             )
+        if a.kind == "officer_eta":
+            data["estimate"] = a.payload["target"]
+        if a.kind == "closure_alert":
+            data["closure_alert"] = a.payload["reason"]
         if a.kind == "possible_duplicate":
             data["duplicate"] = a.payload
         data["last_action"] = a.kind
+    for ref, count in await db.execute(
+        select(Support.ref, func.count())
+        .where(Support.ref.in_(permitted))
+        .group_by(Support.ref)
+    ):
+        item = info.setdefault(ref, {})
+        item["supporters"] = count + 1
+        item["priority"] = round(
+            min(1, (item.get("priority") or 0) + min(0.3, 0.05 * count)), 2
+        )
     return [
         dict(
             **view(c),
             **info.get(c.id, {}),
-            restricted=c.restricted,
             hidden=cat.hidden,
             description=c.details["description"],
             confidence=c.details["confidence"],
@@ -282,6 +325,11 @@ async def review(ref: str, body: Confirm, db=DB, u=AUTH):
     )
     c.state = "IN_PROGRESS"
     c.version += 1
+    from .actions import find, notify_followers, record
+
     audit(db, c, u.id, "review accepted")
+    await notify_followers(db, c, "IN_PROGRESS")
+    if not await find(db, c, "work_order"):
+        await record(db, c, "work_order", dict(dept=u.dept, trace=c.trace), u.id)
     await emit(db, await db.get(Chat, c.chat), "status", view(c), c.trace)
     return view(c)

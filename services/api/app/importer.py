@@ -12,6 +12,25 @@ from argon2 import PasswordHasher
 
 from .db import Category, Current, Department, History, Pack, User, sessions, uid
 
+DEMO_ACCOUNTS = [
+    ("citizen", "citizen", None, None),
+    ("second", "citizen", None, None),
+    ("officer", "officer", "utilities", "Central"),
+    ("reviewer", "reviewer", "care", "Central"),
+    ("north", "reviewer", "care", "North"),
+    ("supervisor", "supervisor", "utilities", "Central"),
+    ("admin", "admin", None, None),
+    ("water", "officer", "D002", "Nanded"),
+    ("lead", "supervisor", "D002", "Nanded"),
+    ("safety", "reviewer", "D017", "Nanded"),
+    ("routing", "officer", "D020", "Nanded"),
+    # Department supervisors used by the regional advisory demo.
+    ("roads", "supervisor", "D001", "Nanded"),
+    ("sanitation", "supervisor", "D003", "Nanded"),
+    ("lights", "supervisor", "D005", "Nanded"),
+    ("transport", "supervisor", "D012", "Nanded"),
+]
+
 FIX = Path("data/fixtures")
 
 
@@ -133,24 +152,7 @@ async def activate(folder=FIX, seed=False):
         if seed:
             if not demo or os.getenv("MODE") != "development":
                 raise ValueError("development only")
-            for name, role, dept, zone in [
-                ("citizen", "citizen", None, None),
-                ("second", "citizen", None, None),
-                ("officer", "officer", "utilities", "Central"),
-                ("reviewer", "reviewer", "care", "Central"),
-                ("north", "reviewer", "care", "North"),
-                ("supervisor", "supervisor", "utilities", "Central"),
-                ("admin", "admin", None, None),
-                ("water", "officer", "D002", "Nanded"),
-                ("lead", "supervisor", "D002", "Nanded"),
-                ("safety", "reviewer", "D017", "Nanded"),
-                ("routing", "officer", "D020", "Nanded"),
-                # Department supervisors used by the regional advisory demo.
-                ("roads", "supervisor", "D001", "Nanded"),
-                ("sanitation", "supervisor", "D003", "Nanded"),
-                ("lights", "supervisor", "D005", "Nanded"),
-                ("transport", "supervisor", "D012", "Nanded"),
-            ]:
+            for name, role, dept, zone in DEMO_ACCOUNTS:
                 if not await db.get(User, name):
                     db.add(
                         User(

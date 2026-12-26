@@ -6,7 +6,7 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from .db import (
     Audit,
@@ -18,6 +18,7 @@ from .db import (
     Event,
     Operation,
     Outbox,
+    Support,
     Vault,
     now,
     uid,
@@ -119,8 +120,16 @@ def policy(cat, d, verified=False):
     return "ASSIGN"
 
 
-async def scoped_chat(db, u, id):
+async def scoped_chat(db, u, id, *, finalize=False):
     require(u.role == "citizen")
+    # A join and a submission consume the same draft but write different tables.
+    # SQLite ignores FOR UPDATE. Acquire its writer lock before checking either.
+    if finalize and db.bind.dialect.name == "sqlite":
+        await db.execute(
+            update(Chat)
+            .where(Chat.id == id, Chat.owner == u.id)
+            .values(version=Chat.version)
+        )
     c = await db.get(Chat, id, with_for_update={"key_share": True})
     require(c and c.owner == u.id, 404)
     return c
@@ -204,6 +213,7 @@ def view(c):
         deadline=utc(c.deadline).isoformat() if c.deadline else None,
         episode=c.episode,
         trace=c.trace,
+        restricted=c.restricted,
     )
 
 
@@ -214,6 +224,7 @@ def snapshot(chat):
 async def edit(db, u, chat, d):
     require(
         chat.version == d.version
+        and not await db.scalar(select(Support.id).where(Support.chat == chat.id))
         and not await db.scalar(select(Case).where(Case.chat == chat.id)),
         409,
         "draft changed",
@@ -303,6 +314,7 @@ async def submit(db, u, chat, d, sync_fp=None):
         and chat.version == d.version
         and chat.pack == await current(db)
         and not chat.draft.get("missing")
+        and not await db.scalar(select(Support.id).where(Support.chat == chat.id))
         and not await db.scalar(select(Case.id).where(Case.chat == chat.id)),
         409,
         "preview again",

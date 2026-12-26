@@ -5,16 +5,20 @@ import random
 from datetime import timedelta
 from typing import Literal
 
-from sqlalchemy import delete, select
+from sqlalchemy import String, cast, delete, select
 
 from .db import (
     Action,
     Case,
     CaseCallback,
     Chat,
+    Completion,
+    Event,
     Incident,
     Operation,
     Outbox,
+    Support,
+    User,
     Vault,
     now,
     sessions,
@@ -39,10 +43,23 @@ Tool = Literal["triage", "dispatch", "perform", "verify"]
 log = logging.getLogger("civic.actions")
 
 
+async def notify_followers(db, c, stage):
+    if c.restricted:
+        return
+    for chat in await db.scalars(
+        select(Chat)
+        .join(Support, Support.chat == Chat.id)
+        .where(Support.ref == c.id)
+        .order_by(Chat.owner)
+    ):
+        await emit(db, chat, "following", dict(ref=c.id, state=stage))
+
+
 async def status(db, c, state, actor="AI_SYSTEM"):
     c.version += 1
     c.state = state
     audit(db, c, actor, state)
+    await notify_followers(db, c, state)
     await emit(db, await db.get(Chat, c.chat), "status", view(c), c.trace)
 
 
@@ -51,7 +68,8 @@ async def record(db, c, kind, payload, actor="AI_SYSTEM", notify=True):
         id=uid(), ref=c.id, kind=kind, key=f"{c.id}:{c.episode}:{kind}", payload=payload
     )
     db.add(a)
-    audit(db, c, actor, kind, receipt=a.id)
+    fields = dict(target=payload["target"]) if kind == "officer_eta" else {}
+    audit(db, c, actor, kind, receipt=a.id, **fields)
     if notify:
         await emit(
             db,
@@ -60,6 +78,13 @@ async def record(db, c, kind, payload, actor="AI_SYSTEM", notify=True):
             dict(ref=c.id, kind=kind, id=a.id),
             c.trace,
         )
+    if kind in ("work_order", "breach", "officer_eta"):
+        await notify_followers(db, c, kind)
+    if kind == "work_order" and c.deadline:
+        target = utc(c.deadline).isoformat()
+        audit(db, c, "AI_SYSTEM", "eta", target=target)
+        await emit(db, await db.get(Chat, c.chat), "eta", dict(ref=c.id, target=target))
+        await notify_followers(db, c, "eta")
     return a
 
 
@@ -92,10 +117,11 @@ async def triage(db, c, rule, result, cat, dept):
         await record(db, c, "possible_duplicate", match, notify=False)
         await status(db, c, "HUMAN_REVIEW")
         return
-    incident = Incident(id=uid(), service=cat.code, zone=dept.zone, anchor=c.id)
-    db.add(incident)
-    await db.flush()
-    c.incident = incident.id
+    if not c.incident:
+        incident = Incident(id=uid(), service=cat.code, zone=dept.zone, anchor=c.id)
+        db.add(incident)
+        await db.flush()
+        c.incident = incident.id
     await status(db, c, "ASSIGNED")
     await record(
         db,
@@ -246,6 +272,30 @@ async def reserve():
 async def scan(at=None):
     at = at or now()
     async with sessions.begin() as db:
+        missing = await db.scalars(
+            select(Case)
+            .where(
+                Case.state == "RESOLVED",
+                Case.pack == await current(db),
+                ~select(Completion.id)
+                .where(Completion.ref == Case.id, Completion.episode == Case.episode)
+                .exists(),
+                ~select(Action.id)
+                .where(
+                    Action.ref == Case.id,
+                    Action.key
+                    == Case.id
+                    + ":"
+                    + cast(Case.episode, String)
+                    + ":verified_mock_completion",
+                )
+                .exists(),
+            )
+            .with_for_update(skip_locked=True)
+        )
+        for c in missing:
+            cat, _ = await mapping(db, c.pack, c.details)
+            await reopen(db, c, cat, "missing proof", "AI_SYSTEM")
         expired = select(Vault.id).where(Vault.expires <= at)
         from sqlalchemy import update
 
@@ -269,6 +319,29 @@ async def scan(at=None):
                 )
 
 
+async def reopen(db, c, cat, reason, actor):
+    _, dept = await mapping(db, c.pack, c.details)
+    c.episode += 1
+    c.deadline = now() + timedelta(hours=cat.hours)
+    await status(db, c, "REOPENED", actor)
+    role = "reviewer" if c.restricted else "supervisor"
+    await record(db, c, "closure_alert", dict(reason=reason, role=role, simulated=True))
+    for account in await db.scalars(
+        select(User.id).where(
+            User.role == role, User.zone == dept.zone, User.dept == dept.code
+        )
+    ):
+        db.add(
+            Event(
+                owner=account,
+                chat=None,
+                kind="closure_alert",
+                payload=dict(ref=c.id, reason=reason),
+                trace=c.trace,
+            )
+        )
+
+
 async def resolution(db, c, u, body, dispute, sync_fp=None):
     fp = sync_fp or fingerprint([c.id, body.version, dispute])
     if saved := await previous(db, u, body.operation, fp):
@@ -280,17 +353,23 @@ async def resolution(db, c, u, body, dispute, sync_fp=None):
         409,
     )
     cat, _ = await mapping(db, c.pack, c.details)
+    photo = await db.scalar(
+        select(Completion.id).where(
+            Completion.ref == c.id, Completion.episode == c.episode
+        )
+    )
+    missing = not photo and not await find(db, c, "verified_mock_completion")
     await record(
         db,
         c,
-        "dispute" if dispute else "accepted",
+        "missing proof" if missing else "dispute" if dispute else "accepted",
         dict(deadline=utc(c.deadline).isoformat()),
         u.id,
     )
-    if dispute:
-        c.episode += 1
-        c.deadline = now() + timedelta(hours=cat.hours)
-    await status(db, c, "REOPENED" if dispute else "CLOSED", u.id)
+    if dispute or missing:
+        await reopen(db, c, cat, "missing proof" if missing else "still active", u.id)
+    else:
+        await status(db, c, "CLOSED", u.id)
     db.add(
         Operation(owner=u.id, key=str(body.operation), fingerprint=fp, receipt=view(c))
     )

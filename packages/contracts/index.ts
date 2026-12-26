@@ -23,6 +23,9 @@ export type Chat = {
   pack: string;
 };
 export type Ticket = {
+  estimate?: string;
+  supporters?: number;
+  closure_alert?: string;
   chat: string;
   ref: string;
   category: string;
@@ -124,7 +127,17 @@ type Session = {
   zone?: string | null;
   token: string;
 };
+export type Radar = {
+  level: "low" | "watch" | "high" | "overdue";
+  score: number;
+  department: string;
+  category: string;
+  target: string;
+  trend: string;
+};
 export type RegionSummary = {
+  radar?: Radar | null;
+  staff_radar?: Radar | null;
   zone: string;
   headline?: Partial<Record<"en" | "mr" | "hi", string>>;
   active_advisories: number;
@@ -226,7 +239,15 @@ type Pending = {
   attempts: number;
   retry: number;
 };
+type Follow = Pick<Ticket, "ref" | "zone" | "state" | "category">;
+type Match = {
+  ref: string;
+  count: number | null;
+  version: number;
+  created: string;
+};
 type Cache = {
+  following?: Follow[];
   stamp: number;
   catalog?: Catalog;
   cases: Ticket[];
@@ -343,7 +364,7 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     const controller = new AbortController(),
       timer = setTimeout(
         () => controller.abort(),
-        path.includes("audio") ? 90000 : 12000,
+        /audio|ocr|messages/.test(path) ? 90000 : 12000,
       );
     try {
       const response = await fetch(base + "/api/v1/" + path, {
@@ -382,14 +403,22 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
   }
   async function refresh() {
     const staff = auth?.role !== "citizen";
-    const [h, c, k] = await Promise.all([
+    const [h, c, k, following] = await Promise.all([
       request<Chat[]>("intake/sessions"),
       request<Ticket[]>(staff ? "officer/queue" : "grievances"),
       request<Catalog>("catalog"),
+      staff ? [] : request<Follow[]>("following"),
     ]);
     if (auth !== user.current) return;
     setRemote(h);
-    update({ cases: c, catalog: k, stamp: Date.now() });
+    update({
+      following,
+      cases: staff
+        ? c.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0))
+        : c,
+      catalog: k,
+      stamp: Date.now(),
+    });
   }
   async function refreshRegions(silent = false) {
     try {
@@ -511,7 +540,10 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
       if (user.current !== auth) return;
       if (batch.length)
         update({ events: [...cache.current.events, ...batch].slice(-1000) });
-      if (batch.some((e) => e.kind === "region.advisory")) {
+      if (
+        batch.some((e) => e.kind === "region.advisory") ||
+        Date.now() - (cache.current.regionsAt ?? 0) > 60000
+      ) {
         // Officer published/verified an advisory: refresh any region view.
         try {
           await refreshRegions(true);
@@ -721,12 +753,36 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
       await sync();
     });
   }
+  async function smart(id: string, source: "voice" | "photo", value: string) {
+    const input = value.trim().slice(0, 2000);
+    if (input.length < 2)
+      throw Error(
+        "No readable text. Describe the issue or record a voice report.",
+      );
+    await request("intake/sessions/" + id + "/messages", {
+      text: input,
+      smart: source,
+      version: id === chat ? (current?.version ?? 0) : 0,
+    });
+    type("");
+    await refresh();
+    await sync();
+  }
+  async function photoReport(id: string, uploadId: string) {
+    const result = await request<{ text: string }>(
+      "intake/sessions/" + id + "/evidence/" + uploadId + "/ocr?consent=true",
+      {},
+    );
+    await smart(id, "photo", result.text);
+  }
   function voice(file: Blob) {
     return run(async () => {
       const id = await session();
       const data = new FormData();
       data.append("file", file);
-      type(
+      await smart(
+        id,
+        "voice",
         (
           await request<{ transcript: string }>(
             "intake/sessions/" + id + "/audio?consent=true",
@@ -744,7 +800,7 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     size: number,
   ) {
     if (isLocal) throw Error("Sync this draft before uploading evidence");
-    const id = chat || (await session());
+    const id = await session();
     let offset = 0;
     let done: { id: string; offset: number; complete: boolean } | undefined;
     while (offset < size) {
@@ -759,7 +815,7 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     }
     if (!done) throw Error("Upload empty");
     await sync();
-    return done;
+    return { ...done, chat: id };
   }
   function resolveConflict(id: string) {
     update({ pending: pending.filter((x) => x.op.local !== id) });
@@ -830,6 +886,39 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     confirm,
     save,
     voice,
+    photoReport,
+    following: snapshot.following ?? [],
+    join: (match: Match) =>
+      run(async () => {
+        await request("intake/sessions/" + chat + "/join", {
+          ref: match.ref,
+          version: match.version,
+          confirm: true,
+          operation: uuid(),
+        });
+        select("");
+        await refresh();
+        await sync();
+      }),
+    estimate: (r: Ticket, target: Date) =>
+      run(async () => {
+        await request("officer/" + r.ref + "/eta", {
+          version: r.version,
+          target: target.toISOString(),
+          confirm: true,
+          operation: uuid(),
+        });
+        await refresh();
+      }),
+    complete: async (r: Ticket, photo: string) => {
+      await request("officer/" + r.ref + "/complete", {
+        photo,
+        version: r.version,
+        confirm: true,
+        operation: uuid(),
+      });
+      await refresh();
+    },
     request,
     refresh,
     logout,
@@ -860,12 +949,125 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     regionPrompt,
     audio: snapshot.audio,
     storeAudio: (audio?: Cache["audio"]) => update({ audio }),
-    signin: (account: string, password: string) =>
+    signin: (account: string, password: string, signup = false, repeat = "") =>
       run(async () => {
-        const s = await request<Session>("auth", { account, password });
+        if (
+          signup &&
+          (!/^[a-z][a-z0-9_-]{2,47}$/.test(account) ||
+            password.length < 12 ||
+            password.trim() !== password)
+        )
+          throw Error("Check your username and password");
+        if (signup && repeat !== password)
+          throw Error("Passwords do not match");
+        const s = await request<Session>(signup ? "signup" : "auth", {
+          account,
+          password,
+        });
         user.current = s;
         login(s);
       }),
   };
 }
 export type Client = ReturnType<typeof useChat>;
+
+export const signupHelp =
+  "Start with a lowercase letter. Use 3–48 lowercase letters, digits, _ or -. Password must be at least 12 characters.";
+export function useMatch(c: Client, enabled: boolean) {
+  const [match, set] = useState<Match | null>(null);
+  const version = c.current?.version;
+  useEffect(() => {
+    let active = true;
+    set(null);
+    if (
+      enabled &&
+      c.online &&
+      !c.isLocal &&
+      version &&
+      !c.current?.draft.missing?.length
+    )
+      c.request<Match | null>("intake/sessions/" + c.chat + "/matches")
+        .then((m) => {
+          if (active && m?.version === version) set(m);
+        })
+        .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [c.chat, version, c.online, enabled, c.isLocal]);
+  return enabled ? match : null;
+}
+export type Step = {
+  stage: string;
+  role: string;
+  department: string;
+  at: string;
+  audit: string;
+  target?: string;
+};
+export type Proof = { before: string | null; after: string | null };
+export function useTracker(c: Client, ref: string, version?: number) {
+  const latest = c.events
+    .slice()
+    .reverse()
+    .find(
+      (e) =>
+        e.payload.ref === ref &&
+        ["following", "status", "receipt", "eta"].includes(e.kind),
+    )?.seq;
+  const [steps, set] = useState<Step[]>([]);
+  const [error, fail] = useState("");
+  useEffect(() => {
+    let active = true;
+    set([]);
+    fail("");
+    if (/^CR-[A-F0-9]{16}$/.test(ref))
+      c.request<Step[]>("public/timeline/" + ref)
+        .then((rows) => {
+          if (active) set(rows);
+        })
+        .catch(() => {
+          if (active) fail("Timeline unavailable or private");
+        });
+    return () => {
+      active = false;
+    };
+  }, [ref, version, c.online, latest]);
+  return { steps, error };
+}
+export function radarColor(r?: Radar | null) {
+  return r
+    ? { low: "#17846b", watch: "#d49b14", high: "#ee692a", overdue: "#c92848" }[
+        r.level
+      ]
+    : "#758891";
+}
+export function risk(r?: RegionSummary) {
+  return r?.staff_radar ?? r?.radar;
+}
+export function radarText(rows: RegionSummary[], zone: string) {
+  const ranked = rows
+    .filter((r) => risk(r) && (!zone || r.zone === zone))
+    .sort((a, b) => {
+      const x = risk(a)!,
+        y = risk(b)!;
+      const levels = ["low", "watch", "high", "overdue"];
+      return (
+        levels.indexOf(y.level) - levels.indexOf(x.level) ||
+        y.score - x.score ||
+        Date.parse(x.target) - Date.parse(y.target)
+      );
+    });
+  const top = ranked[0],
+    r = risk(top);
+  return r && top
+    ? [
+        top.zone,
+        r.department,
+        r.category,
+        r.level,
+        r.trend,
+        "SLA " + new Date(r.target).toLocaleString(),
+      ].join(" · ")
+    : "Insufficient report volume";
+}

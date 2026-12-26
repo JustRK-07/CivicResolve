@@ -1,3 +1,12 @@
+import {
+  signupHelp,
+  useMatch,
+  useTracker,
+  Proof,
+  risk,
+  radarColor,
+  radarText,
+} from "@civic/contracts";
 import Svg, {
   Image as MapPhoto,
   G,
@@ -259,6 +268,121 @@ function Sheet({
     </Modal>
   );
 }
+function Tracking({ c, r }: { c: Client; r?: Ticket }) {
+  const [ref, change] = useState(r?.ref ?? "");
+  const { steps, error } = useTracker(c, ref, r?.version);
+  const [photos, set] = useState<Proof>();
+  useEffect(() => {
+    let live = true;
+    if (r && ["RESOLVED", "CLOSED"].includes(r.state))
+      c.request<Proof>("grievances/" + r.ref + "/proof")
+        .then((p) => {
+          if (live) set(p);
+        })
+        .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [r?.ref, r?.version]);
+  return (
+    <View style={s.card}>
+      {!r && (
+        <>
+          <Text style={s.body}>Track a public case</Text>
+          <TextInput
+            style={s.input}
+            placeholder="CR-…"
+            value={ref}
+            onChangeText={(x) => change(x.trim().toUpperCase())}
+          />
+          {c.following.map((f) => (
+            <Button
+              key={f.ref}
+              title={["Following", f.zone, f.category, f.state].join(" · ")}
+              press={() => change(f.ref)}
+            />
+          ))}
+        </>
+      )}
+      {error && <Text style={s.sub}>{error}</Text>}
+      {steps.map((step) => (
+        <View
+          key={step.audit}
+          style={{
+            paddingLeft: 10,
+            borderLeftWidth: 2,
+            borderLeftColor: "#17846b",
+          }}
+        >
+          <Text style={s.body}>
+            {step.stage} {step.target && new Date(step.target).toLocaleString()}
+          </Text>
+          <Text selectable style={s.sub}>
+            {step.role} · {step.department} ·{" "}
+            {new Date(step.at).toLocaleString()} · Audit {step.audit}
+          </Text>
+        </View>
+      ))}
+      {photos?.after &&
+        (["before", "after"] as const).map((k) => (
+          <View key={k}>
+            <Text>{k}</Text>
+            {photos[k] ? (
+              <Image
+                source={{ uri: "data:image/jpeg;base64," + photos[k] }}
+                style={{ width: "100%", height: 175 }}
+                resizeMode="contain"
+              />
+            ) : (
+              <Text>No original photo</Text>
+            )}
+          </View>
+        ))}
+    </View>
+  );
+}
+function Estimate({ c, r }: { c: Client; r: Ticket }) {
+  const [hours, set] = useState("");
+  if (r.estimate)
+    return <Text>ETA · {new Date(r.estimate).toLocaleString()}</Text>;
+  return (
+    <View style={s.row}>
+      <TextInput
+        style={[s.input, { flex: 1 }]}
+        placeholder="Hours to completion"
+        keyboardType="numeric"
+        value={hours}
+        onChangeText={set}
+      />
+      <Button
+        title="Share ETA"
+        disabled={c.busy || !(Number(hours) > 0)}
+        press={() =>
+          c.estimate(r, new Date(Date.now() + Number(hours) * 3600000))
+        }
+      />
+    </View>
+  );
+}
+function JoinReport({ c }: { c: Client }) {
+  const match = useMatch(c, true);
+  return match ? (
+    <View style={s.card}>
+      <Text>
+        {match.count
+          ? match.count + " residents reported this"
+          : "Similar report nearby"}{" "}
+        · {c.current?.draft.zone} · {c.current?.draft.category} ·{" "}
+        {new Date(match.created).toLocaleString()}
+      </Text>
+      <Button
+        title="Join this complaint"
+        disabled={c.busy}
+        press={() => c.join(match)}
+      />
+    </View>
+  ) : null;
+}
 function Editor({
   c,
   t,
@@ -280,6 +404,7 @@ function Editor({
   const dirty =
     JSON.stringify(fields(h.draft)) !== JSON.stringify(d) ||
     h.pack !== c.catalog?.pack;
+  const [search, filter] = useState("");
   const categories = new Map(items.map((i) => [i.code, i.label]));
   const keys =
     pick === "zone"
@@ -319,16 +444,32 @@ function Editor({
     <Sheet close={close}>
       <Text style={s.heading}>{t[16]}</Text>
       {pick ? (
-        keys.map((k) => (
-          <Button
-            key={k}
-            title={pick === "category" ? categories.get(k)! : k}
-            press={() => {
-              set({ ...d, [pick]: k });
-              choose(undefined);
-            }}
+        <>
+          <TextInput
+            style={s.input}
+            value={search}
+            onChangeText={filter}
+            placeholder="Search"
           />
-        ))
+          {keys
+            .filter((k) =>
+              (k + " " + (pick === "category" ? categories.get(k) : ""))
+                .toLowerCase()
+                .includes(search.toLowerCase()),
+            )
+            .slice(0, 100)
+            .map((k) => (
+              <Button
+                key={k}
+                title={pick === "category" ? categories.get(k)! : k}
+                press={() => {
+                  set({ ...d, [pick]: k });
+                  filter("");
+                  choose(undefined);
+                }}
+              />
+            ))}
+        </>
       ) : (
         <>
           <Text style={s.sub}>
@@ -848,6 +989,7 @@ function MapSheet({
   onReport: (z: string) => void;
 }) {
   const [zone, setZone] = useState(initialZone);
+  const [heat, showHeat] = useState(false);
   const [satellite, switchLayer] = useState(true);
   const [zoom, setZoom] = useState(1);
   const copy = mapCopy[lang];
@@ -864,6 +1006,20 @@ function MapSheet({
   return (
     <Sheet close={close}>
       <Text style={s.heading}>{t[52]}</Text>
+      <Button
+        primary={heat}
+        title="Breach radar"
+        press={() => showHeat(!heat)}
+      />
+      {heat && (
+        <>
+          <Text style={s.body}>{radarText(c.regions, zone)}</Text>
+          <Text style={s.sub}>
+            Green low · Yellow watch · Orange due soon · Red overdue · Grey
+            insufficient data
+          </Text>
+        </>
+      )}
       <Text style={s.sub}>
         {t[58]}
         {c.region?.offline
@@ -931,11 +1087,13 @@ function MapSheet({
               key={tk.zone}
               d={tk.path}
               fill={
-                tk.zone === zone
-                  ? "#ffcb4c66"
-                  : satellite
-                    ? "#062d3010"
-                    : "#a2d3c7"
+                heat
+                  ? radarColor(risk(summary(tk.zone))) + "b8"
+                  : tk.zone === zone
+                    ? "#ffcb4c66"
+                    : satellite
+                      ? "#062d3010"
+                      : "#a2d3c7"
               }
               stroke={tk.zone === zone ? "#ffcd50" : "#ffffffe0"}
               strokeWidth={tk.zone === zone ? 6 : 3}
@@ -1139,6 +1297,15 @@ function MapSheet({
 export default function Home() {
   const [snow, setSnow] = useState(true);
   const c = useChat(endpoint, randomUUID, vault);
+  const [signup, register] = useState(false),
+    [repeat, again] = useState("");
+  useEffect(() => {
+    if (c.auth) {
+      register(false);
+      again("");
+      set("");
+    }
+  }, [c.auth]);
   const [a, set] = useState("citizen"),
     [p, password] = useState(""),
     [lang, locale] = useState<Locale>("en"),
@@ -1236,16 +1403,33 @@ export default function Home() {
       ),
       (b) => b.toString(16).padStart(2, "0"),
     ).join("");
-    Alert.alert(t[20], "Private · unverified", [
-      { text: t[15] },
-      {
-        text: t[20],
-        onPress: () =>
-          c.run(async () => {
-            await c.upload(await file.base64(), hash, file.type, file.size);
-          }),
-      },
-    ]);
+    Alert.alert(
+      t[20],
+      "Attach privately or send to OCR.space for a smart draft?",
+      [
+        {
+          text: "Smart report",
+          onPress: () =>
+            c.run(async () => {
+              const done = await c.upload(
+                await file.base64(),
+                hash,
+                file.type,
+                file.size,
+              );
+              await c.photoReport(done.chat, done.id);
+            }),
+        },
+        { text: t[15] },
+        {
+          text: t[20],
+          onPress: () =>
+            c.run(async () => {
+              await c.upload(await file.base64(), hash, file.type, file.size);
+            }),
+        },
+      ],
+    );
   }
   function select(id: string) {
     c.select(id);
@@ -1304,15 +1488,39 @@ export default function Home() {
             value={p}
             onChangeText={password}
           />
+          {signup && (
+            <>
+              <Text style={s.sub}>{signupHelp}</Text>
+              <TextInput
+                style={s.input}
+                placeholder="Repeat password"
+                secureTextEntry
+                value={repeat}
+                onChangeText={again}
+              />
+            </>
+          )}
           <Button
             primary
-            title={t[4]}
+            title={signup ? "Create account" : t[4]}
             disabled={c.busy || !endpoint}
             press={() => {
-              void c.signin(a, p);
+              void c.signin(a, p, signup, repeat);
+              again("");
               password("");
             }}
           />
+          <Button
+            title={signup ? "Back to sign in" : "Create citizen account"}
+            press={() => {
+              register(!signup);
+              set("");
+              again("");
+              password("");
+              c.fail("");
+            }}
+          />
+          <Tracking c={c} />
           <View style={s.row}>
             {language}
             <Button
@@ -1362,9 +1570,34 @@ export default function Home() {
             {c.cases.map((r) => (
               <View key={r.ref} style={s.card}>
                 <Text selectable>
-                  {r.ref} · {r.state}
+                  {r.ref} · {statusLabel(r.state, lang)}
                 </Text>
                 <Text>{r.description}</Text>
+                <Text>
+                  {r.supporters ?? 1} reporting · Priority{" "}
+                  {r.priority ?? "pending"}
+                </Text>
+                {r.state === "REOPENED" && r.closure_alert && (
+                  <Text>Closure rejected · {r.closure_alert}</Text>
+                )}
+                {r.state === "IN_PROGRESS" && <Estimate c={c} r={r} />}
+                {r.state === "IN_PROGRESS" && (
+                  <Button
+                    title="Submit after photo for confirmation"
+                    press={() =>
+                      c.run(async () => {
+                        const result = await Photos.launchImageLibraryAsync({
+                          mediaTypes: ["images"],
+                          quality: 0.82,
+                        });
+                        if (result.canceled) return;
+                        const file = new File(result.assets[0].uri);
+                        if (file.size > 5000000) throw Error("5 MB maximum");
+                        await c.complete(r, await file.base64());
+                      })
+                    }
+                  />
+                )}
                 <Text>
                   {r.reason} · {r.zone} · {r.last_action}
                 </Text>
@@ -1546,10 +1779,11 @@ export default function Home() {
                       <Text>
                         Demo SLA · {new Date(ticket.deadline).toLocaleString()}
                       </Text>
+                      <Tracking c={c} r={ticket} key={ticket.ref} />
                       {ticket.state === "RESOLVED" && !pending && (
                         <>
                           <Button
-                            title={t[10]}
+                            title={"Still active · " + t[10]}
                             press={() =>
                               Alert.alert(t[10], "?", [
                                 { text: t[15] },
@@ -1577,6 +1811,7 @@ export default function Home() {
                   ) : c.current?.version && !pending ? (
                     <View style={s.card}>
                       <Text>{c.current.draft.description}</Text>
+                      <JoinReport c={c} />
                       <Text>{c.current.draft.entities?.join(" ")}</Text>
                       <Button
                         primary
@@ -1664,6 +1899,7 @@ export default function Home() {
         {sheet === "history" && (
           <Sheet close={() => show(null)}>
             <Text style={s.heading}>{t[12]}</Text>
+            <Tracking c={c} />
             {c.history.map((h) => (
               <Button
                 key={h.chat}

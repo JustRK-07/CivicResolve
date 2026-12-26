@@ -376,7 +376,8 @@ def test_alembic_upgrade_downgrade(tmp_path):
     }
     assert {"regional_advisories", "advisory_feedback", "events"} <= tables
     ver = con.execute("select version_num from alembic_version").fetchone()[0]
-    assert ver == "e6b2d9c4a7f1"
+    assert {"incident_support", "completion_photos"} <= tables
+    assert ver == "c71f9a4bd803"
     cols = {r[1]: r for r in con.execute("PRAGMA table_info(events)")}
     assert cols["owner"][3] == 0 and cols["chat"][3] == 0  # nullable after upgrade
     msg_cols = {r[1] for r in con.execute("PRAGMA table_info(case_messages)")}

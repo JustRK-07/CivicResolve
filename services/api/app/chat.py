@@ -4,6 +4,7 @@ import json
 import os
 import re
 from functools import lru_cache
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
@@ -13,7 +14,7 @@ from sqlalchemy import select
 from ml.pipeline import predict
 
 from .api import AUTH, DB, catalog
-from .db import Audit, Case, Chat, Event, sessions, utc
+from .db import Audit, Case, Chat, Event, Support, sessions, utc
 from .domain import (
     Draft,
     Input,
@@ -38,6 +39,8 @@ router = APIRouter(prefix="/api/v1")
 
 
 class Message(Input):
+    smart: Literal["photo", "voice"] | None = None
+    area: str = Field(default="", max_length=64)
     text: str = Field(min_length=2, max_length=2000)
     version: int = Field(ge=0)
 
@@ -146,9 +149,9 @@ async def sarvam_transcribe(blob, content_type):
         )
         r.raise_for_status()
         data = r.json()
-        return mask((data.get("transcript") or "")[:2000]).text, data.get(
-            "language_code"
-        )
+        return mask(
+            (data.get("transcript") or "")[:2000], protect=keywords()
+        ).text, data.get("language_code")
 
 
 def validate_audio_duration(blob):
@@ -234,7 +237,7 @@ async def message(id: str, body: Message, db=DB, u=AUTH):
     lang = chat.draft.get("lang") or language(p.text)
     await emit(db, chat, "message", {"text": p.text})
     await emit(db, chat, "node.completed", {"node": "privacy", "language": lang})
-    if m := re.search(r"CR-[0-9A-F]{16}", body.text, re.I):
+    if not body.smart and (m := re.search(r"CR-[0-9A-F]{16}", body.text, re.I)):
         c = await owned(db, u, m[0].upper())
         await emit(db, chat, "status", view(c), c.trace)
         if re.search("dispute|तक्रार|विवाद", p.text, re.I):
@@ -242,7 +245,7 @@ async def message(id: str, body: Message, db=DB, u=AUTH):
                 db, chat, "message.delta", {"text": "Confirm dispute on the case card."}
             )
         return view(c)
-    if p.text.lower() in ("policy", "धोरण", "नीति"):
+    if not body.smart and p.text.lower() in ("policy", "धोरण", "नीति"):
         await emit(
             db,
             chat,
@@ -255,7 +258,7 @@ async def message(id: str, body: Message, db=DB, u=AUTH):
             },
         )
         return cat
-    if question_zone := detect_region_question(p.text, zones):
+    if not body.smart and (question_zone := detect_region_question(p.text, zones)):
         # Grounded regional status: exact same helper as GET /regions/{zone};
         # no LLM involvement and no invented ETAs or news.
         detail = await region_detail(db, question_zone, lang, viewer_id=u.id)
@@ -281,7 +284,19 @@ async def message(id: str, body: Message, db=DB, u=AUTH):
         409,
         "start a new chat",
     )
+    require(
+        not await db.scalar(select(Support.id).where(Support.chat == id)),
+        409,
+        "Already joined",
+    )
     data = chat.draft.copy()
+    if body.smart:
+        data = {
+            "risk": data.get("risk", False),
+            "zone": body.area if body.area in zones else data.get("zone", ""),
+            "affected": 1,
+            "urgency": "normal",
+        }
     text = p.text
     code = suggest(text, codes) or data.get("category")
     if not code:
@@ -316,13 +331,13 @@ async def message(id: str, body: Message, db=DB, u=AUTH):
                 ml_top3=result.get("top3", []),
             )
             code = result["category"]
-        if not code and os.getenv("LOCAL_LLM"):
+        if not body.smart and not code and os.getenv("LOCAL_LLM"):
             try:
                 code = await provider(text, codes)
                 model = "local-llm"
             except Exception:
                 pass
-        elif not code and os.getenv("SARVAM_API_KEY"):
+        elif not body.smart and not code and os.getenv("SARVAM_API_KEY"):
             try:
                 label_map = {i["code"]: i["label"] for i in cat["items"]}
                 code = await sarvam_classify(text, label_map)
@@ -331,7 +346,12 @@ async def message(id: str, body: Message, db=DB, u=AUTH):
                     ml_meta["fallback_provider"] = model
             except Exception:
                 pass
-        elif not code and os.getenv("CMD_API_KEY") and os.getenv("ORCH_LLM_URL"):
+        elif (
+            not body.smart
+            and not code
+            and os.getenv("CMD_API_KEY")
+            and os.getenv("ORCH_LLM_URL")
+        ):
             try:
                 label_map = {i["code"]: i["label"] for i in cat["items"]}
                 code = await commandcode_classify(text, label_map, id)
@@ -345,7 +365,7 @@ async def message(id: str, body: Message, db=DB, u=AUTH):
         (z for z in sorted(zones) if z.casefold() in text.casefold()),
         data.get("zone", ""),
     )
-    if not zone:
+    if not zone or body.smart:
         for z in sorted(zones):
             if any(alias in text for alias in ZONE_ALIASES.get(z, ())):
                 zone = z
@@ -354,6 +374,25 @@ async def message(id: str, body: Message, db=DB, u=AUTH):
         zone = "North"
     if re.search("मध्य", text) and "Central" in zones:
         zone = "Central"
+    if body.smart:
+        # Multiple locations need confirmation, even if one is already selected.
+        found = {
+            z
+            for z in zones
+            if re.search(r"(?<![a-z])" + re.escape(z) + r"(?![a-z])", text, re.I)
+            or any(alias in text for alias in ZONE_ALIASES.get(z, ()))
+        }
+        if "North" in zones and "उत्तर" in text:
+            found.add("North")
+        if "Central" in zones and "मध्य" in text:
+            found.add("Central")
+        zone = (
+            next(iter(found))
+            if len(found) == 1
+            else ""
+            if found
+            else data.get("zone", "")
+        )
     urgency = data.get("urgency", "unknown")
     # First match wins: "urgent … flow" must stay high, and "low" must not
     # match inside "flow"/"slow" nor "कम" inside longer Devanagari words.
@@ -433,7 +472,10 @@ async def history(db=DB, u=AUTH):
         snapshot(c)
         for c in await db.scalars(
             select(Chat)
-            .where(Chat.owner == u.id)
+            .where(
+                Chat.owner == u.id,
+                ~Chat.id.in_(select(Support.chat).where(Support.owner == u.id)),
+            )
             .order_by(Chat.created.desc())
             .limit(100)
         )
@@ -521,7 +563,7 @@ def transcribe(blob):
         raise ValueError
     pcm = np.concatenate(chunks).astype(np.float32, copy=False)
     parts, _ = whisper().transcribe(pcm, beam_size=1, vad_filter=True)
-    return mask("".join(s.text for s in parts)[:2000]).text
+    return mask("".join(s.text for s in parts)[:2000], protect=keywords()).text
 
 
 slot = asyncio.Semaphore(1)

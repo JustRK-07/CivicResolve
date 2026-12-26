@@ -15,7 +15,7 @@ from sqlalchemy.exc import IntegrityError
 
 from .actions import resolution
 from .api import AUTH, DB, authorized
-from .db import Chat, Upload, User
+from .db import Case, Chat, Support, Upload, User
 from .domain import (
     Confirm,
     Draft,
@@ -87,6 +87,12 @@ class Chunk(Input):
 @router.put("/intake/sessions/{id}/evidence")
 async def upload(id: str, body: Chunk, db=DB, u=AUTH):
     chat = await scoped_chat(db, u, id)
+    require(
+        not await db.scalar(select(Case.id).where(Case.chat == id))
+        and not await db.scalar(select(Support.id).where(Support.chat == id)),
+        409,
+        "Evidence must precede submission",
+    )
     # Row lock serializes chunk appends on PostgreSQL; concurrent same-offset
     # chunks then retry with the advanced offset instead of double-appending.
     row = await db.scalar(
