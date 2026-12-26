@@ -1,81 +1,736 @@
-import { vault } from "../app-storage";
-import { Text, ScrollView, TextInput, Button } from "react-native";
-import { useState } from "react";
-import { labels, welcome } from "@civic/design";
-import { useChat } from "@civic/contracts";
-import { randomUUID } from "expo-crypto";
+import {
+  Alert,
+  AppState,
+  FlatList,
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import { useState, useRef, useEffect } from "react";
+import { labels, welcome, Locale, teal } from "@civic/design";
+import { Client, fields, useChat } from "@civic/contracts";
+import { randomUUID, digest, CryptoDigestAlgorithm } from "expo-crypto";
 import {
   useAudioRecorder,
   RecordingPresets,
   AudioModule,
   setAudioModeAsync,
+  useAudioRecorderState,
 } from "expo-audio";
-import { File } from "expo-file-system";
-export default function Home() {
-  const c = useChat(
-      process.env.EXPO_PUBLIC_API_URL ?? "http://10.0.2.2:8741",
-      randomUUID,
-      vault,
-    ),
-    [a, set] = useState("citizen"),
-    [p, password] = useState(""),
-    [recording, record] = useState(false);
-  const rec = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
-  const t = labels.mr;
-  async function mic() {
-    if (recording) {
-      await rec.stop();
-      record(false);
-      if (rec.uri) await c.voice(new File(rec.uri));
-      return;
-    }
-    if (!(await AudioModule.requestRecordingPermissionsAsync()).granted)
-      throw Error(t[27]);
-    await setAudioModeAsync({ allowsRecording: true });
-    await rec.prepareToRecordAsync();
-    rec.record();
-    record(true);
+import { File, Paths } from "expo-file-system";
+import * as Photos from "expo-image-picker";
+import * as Location from "expo-location";
+import Animated, {
+  FadeIn,
+  useReducedMotion,
+  withRepeat,
+  withTiming,
+  useAnimatedStyle,
+  useSharedValue,
+} from "react-native-reanimated";
+import { vault } from "../app-storage";
+const endpoint =
+  process.env.EXPO_PUBLIC_API_URL ?? (__DEV__ ? "http://10.0.2.2:8741" : "");
+const s = StyleSheet.create({
+  page: { flex: 1, backgroundColor: "#f8faf7" },
+  row: { flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" },
+  pad: { padding: 16, gap: 12 },
+  heading: { fontSize: 27, fontWeight: "700", color: "#163738" },
+  body: { fontSize: 16, color: "#163738", lineHeight: 24 },
+  sub: { fontSize: 13, color: "#526765" },
+  button: {
+    paddingHorizontal: 13,
+    paddingVertical: 12,
+    minHeight: 46,
+    justifyContent: "center",
+    backgroundColor: "#e0eeeb",
+    borderRadius: 14,
+  },
+  input: {
+    padding: 13,
+    borderWidth: 1,
+    borderColor: "#c6dad5",
+    backgroundColor: "white",
+    color: "#122f32",
+    borderRadius: 14,
+    fontSize: 16,
+    minHeight: 48,
+  },
+  card: {
+    padding: 16,
+    borderRadius: 20,
+    backgroundColor: "white",
+    borderWidth: 1,
+    borderColor: "#dce8e5",
+    gap: 12,
+  },
+  bubble: { borderRadius: 18, padding: 14, maxWidth: "90%", marginVertical: 6 },
+  orb: {
+    width: 74,
+    height: 74,
+    borderRadius: 37,
+    backgroundColor: teal,
+    borderWidth: 8,
+    borderColor: "#75d9c8",
+    alignSelf: "center",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  sheet: {
+    backgroundColor: "#fbfcfa",
+    maxHeight: "86%",
+    borderTopLeftRadius: 26,
+    borderTopRightRadius: 26,
+    paddingBottom: 24,
+  },
+});
+function Button({
+  title,
+  press,
+  primary = false,
+  disabled = false,
+  label,
+}: {
+  title: string;
+  press: () => void;
+  primary?: boolean;
+  disabled?: boolean;
+  label?: string;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label ?? title}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      style={({ pressed }) => [
+        s.button,
+        primary && { backgroundColor: teal },
+        { opacity: disabled ? 0.45 : pressed ? 0.7 : 1 },
+      ]}
+      onPress={press}
+    >
+      <Text
+        style={{
+          color: primary ? "white" : "#114c46",
+          fontWeight: "600",
+          fontSize: 15,
+        }}
+      >
+        {title}
+      </Text>
+    </Pressable>
+  );
+}
+function Orb({ active }: { active: boolean }) {
+  const reduced = useReducedMotion(),
+    scale = useSharedValue(1);
+  useEffect(() => {
+    scale.value =
+      active && !reduced
+        ? withRepeat(withTiming(1.12, { duration: 680 }), -1, true)
+        : 1;
+  }, [active, reduced]);
+  const style = useAnimatedStyle(() => ({
+    transform: [{ scale: scale.value }],
+  }));
+  return (
+    <Animated.View style={[s.orb, style]}>
+      <View
+        style={{
+          backgroundColor: "#bceee5",
+          width: 24,
+          height: 24,
+          borderRadius: 12,
+        }}
+      />
+    </Animated.View>
+  );
+}
+function Sheet({
+  close,
+  children,
+}: {
+  close: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <Modal visible transparent animationType="none" onRequestClose={close}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        style={{
+          flex: 1,
+          justifyContent: "flex-end",
+          backgroundColor: "#06212677",
+        }}
+      >
+        <Pressable
+          accessibilityLabel="Close"
+          onPress={close}
+          style={{ flex: 1 }}
+        />
+        <View style={s.sheet}>
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={s.pad}
+          >
+            {children}
+            <Button title="×" label="Close" press={close} />
+          </ScrollView>
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+}
+function Editor({
+  c,
+  t,
+  close,
+}: {
+  c: Client;
+  t: string[];
+  close: () => void;
+}) {
+  const h = c.current!,
+    [d, set] = useState(fields(h.draft)),
+    [pick, choose] = useState<"zone" | "category" | "urgency">();
+  const items = c.catalog?.items ?? [];
+  const valid =
+    d.description.trim().length >= 2 &&
+    items.some((i) => i.code === d.category && i.zone === d.zone) &&
+    !!d.affected &&
+    d.urgency !== "unknown";
+  const dirty =
+    JSON.stringify(fields(h.draft)) !== JSON.stringify(d) ||
+    h.pack !== c.catalog?.pack;
+  const categories = new Map(items.map((i) => [i.code, i.label]));
+  const keys =
+    pick === "zone"
+      ? Array.from(new Set(items.map((i) => i.zone)))
+      : pick === "category"
+        ? Array.from(categories.keys())
+        : ["low", "normal", "high"];
+  function locate() {
+    Alert.alert(
+      t[5],
+      "Use the device geocoder to suggest a town? Only the selected town goes to CivicResolve.",
+      [
+        { text: t[15] },
+        {
+          text: t[5],
+          onPress: () =>
+            c.run(async () => {
+              if (!(await Location.requestForegroundPermissionsAsync()).granted)
+                throw Error(t[27]);
+              const location = await Location.getCurrentPositionAsync({
+                accuracy: Location.Accuracy.Low,
+              });
+              const [place] = await Location.reverseGeocodeAsync(
+                location.coords,
+              );
+              const match = items.find((i) =>
+                [place?.city, place?.subregion].includes(i.zone),
+              );
+              if (!match) throw Error(t[5]);
+              set({ ...d, zone: match.zone });
+            }),
+        },
+      ],
+    );
   }
   return (
-    <ScrollView contentContainerStyle={{ padding: 36 }}>
-      <Text>{c.error}</Text>
-      {!c.auth ? (
-        <>
-          <TextInput value={a} onChangeText={set} />
-          <TextInput secureTextEntry onChangeText={password} />
-          <Button onPress={() => c.signin(a, p)} title={t[4]} />
-        </>
+    <Sheet close={close}>
+      <Text style={s.heading}>{t[16]}</Text>
+      {pick ? (
+        keys.map((k) => (
+          <Button
+            key={k}
+            title={pick === "category" ? categories.get(k)! : k}
+            press={() => {
+              set({ ...d, [pick]: k });
+              choose(undefined);
+            }}
+          />
+        ))
       ) : (
         <>
-          {c.history.map((h) => (
-            <Button
-              key={h.chat}
-              onPress={() => c.select(h.chat)}
-              title={h.draft.description || t[0]}
-            />
-          ))}
-          <Text>{welcome.mr}</Text>
-          {c.events
-            .filter((e) => e.chat === c.chat)
-            .map((e) => (
-              <Text key={e.seq}>
-                {e.payload.text || e.payload.ref || e.kind}
-              </Text>
-            ))}
-          {c.current && !c.ticket && (
-            <>
-              <Text>{JSON.stringify(c.current.draft)}</Text>
-              <Button onPress={c.confirm} title={t[3]} />
-            </>
-          )}
-          <TextInput value={c.text} onChangeText={c.type} />
-          <Button onPress={c.send} title={t[1]} />
+          <Text style={s.sub}>
+            {c.isLocal ? t[18] : t[26]} {h.draft.entities?.join(" ")}
+          </Text>
+          <TextInput
+            style={s.input}
+            multiline
+            accessibilityLabel={t[9]}
+            value={d.description}
+            onChangeText={(description) => set({ ...d, description })}
+          />
           <Button
-            onPress={() => c.run(mic)}
-            title={recording ? t[29] : t[19]}
+            title={t[6] + " · " + (categories.get(d.category) || "—")}
+            press={() => choose("category")}
+          />
+          <View style={s.row}>
+            <Button
+              title={t[5] + " · " + (d.zone || "—")}
+              press={() => choose("zone")}
+            />
+            {c.online && <Button title="◎ GPS" press={locate} />}
+          </View>
+          <Button
+            title={t[7] + " · " + d.urgency}
+            press={() => choose("urgency")}
+          />
+          <Text>{t[8]}</Text>
+          <TextInput
+            style={s.input}
+            value={d.affected?.toString() ?? ""}
+            accessibilityLabel={t[8]}
+            keyboardType="number-pad"
+            onChangeText={(n) => set({ ...d, affected: Number(n) || null })}
+          />
+          <Button
+            primary
+            disabled={!valid || c.busy}
+            title={dirty ? t[2] : t[3]}
+            press={() => {
+              close();
+              void (dirty ? c.save(d) : c.confirm());
+            }}
           />
         </>
       )}
-    </ScrollView>
+    </Sheet>
+  );
+}
+export default function Home() {
+  const c = useChat(endpoint, randomUUID, vault);
+  const [a, set] = useState("citizen"),
+    [p, password] = useState(""),
+    [lang, locale] = useState<Locale>("en"),
+    [sheet, show] = useState<"history" | "edit" | "photo" | null>(null),
+    [activity, expand] = useState(false),
+    [recording, record] = useState(false);
+  const rec = useAudioRecorder({
+    ...RecordingPresets.HIGH_QUALITY,
+    isMeteringEnabled: true,
+  });
+  const state = useAudioRecorderState(rec, 150),
+    reduced = useReducedMotion();
+  const t = labels[lang],
+    ticket = c.ticket,
+    events = c.events.filter((e) => e.chat === c.chat);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const list = useRef<FlatList>(null);
+  useEffect(() => {
+    const listener = AppState.addEventListener("change", (mode) => {
+      if (mode === "active") void c.sync();
+    });
+    return () => listener.remove();
+  }, [c.auth]);
+  useEffect(
+    () => () => {
+      if (timer.current) clearTimeout(timer.current);
+    },
+    [],
+  );
+  async function stop(cancel = false) {
+    if (timer.current) clearTimeout(timer.current);
+    record(false);
+    await rec.stop();
+    await setAudioModeAsync({ allowsRecording: false });
+    if (!rec.uri) return;
+    const file = new File(rec.uri);
+    try {
+      if (cancel) return;
+      if (file.size > 6000000) throw Error("6 MB");
+      if (c.online) await c.voice(file);
+      else if (c.secure)
+        c.storeAudio({ base64: await file.base64(), mime: "audio/mp4" });
+      else throw Error(t[27]);
+    } finally {
+      if (file.exists) file.delete();
+    }
+  }
+  function mic() {
+    if (recording) {
+      void c.run(() => stop());
+      return;
+    }
+    Alert.alert(
+      t[19],
+      "60 s · " +
+        (c.online
+          ? "Upload for local transcription"
+          : "Encrypted pending recording"),
+      [
+        { text: t[15] },
+        {
+          text: t[19],
+          onPress: () =>
+            c.run(async () => {
+              if (
+                !(await AudioModule.requestRecordingPermissionsAsync()).granted
+              )
+                throw Error(t[27]);
+              await setAudioModeAsync({ allowsRecording: true });
+              await rec.prepareToRecordAsync();
+              rec.record({ forDuration: 60 });
+              record(true);
+              timer.current = setTimeout(() => void c.run(() => stop()), 58000);
+            }),
+        },
+      ],
+    );
+  }
+  async function photo(camera: boolean) {
+    show(null);
+    if (camera && !(await Photos.requestCameraPermissionsAsync()).granted)
+      throw Error(t[27]);
+    const result = await (
+      camera ? Photos.launchCameraAsync : Photos.launchImageLibraryAsync
+    )({ mediaTypes: ["images"], quality: 0.72 });
+    if (result.canceled) return;
+    const file = new File(result.assets[0].uri);
+    if (file.size > 5000000 || !["image/jpeg", "image/png"].includes(file.type))
+      throw Error("JPEG / PNG · 5 MB");
+    const hash = Array.from(
+      new Uint8Array(
+        await digest(CryptoDigestAlgorithm.SHA256, await file.bytes()),
+      ),
+      (b) => b.toString(16).padStart(2, "0"),
+    ).join("");
+    Alert.alert(t[20], "Private · unverified", [
+      { text: t[15] },
+      {
+        text: t[20],
+        onPress: () =>
+          c.run(async () =>
+            c.upload(await file.base64(), hash, file.type, file.size),
+          ),
+      },
+    ]);
+  }
+  function select(id: string) {
+    c.select(id);
+    c.type("");
+    show(null);
+  }
+  const language = (
+    <Button
+      title={lang === "en" ? "मराठी" : lang === "mr" ? "हिन्दी" : "EN"}
+      press={() => locale(lang === "en" ? "mr" : lang === "mr" ? "hi" : "en")}
+    />
+  );
+  const pending = c.pending.find((x) => x.op.local === c.chat);
+  const error = c.error ? (
+    <Text accessibilityRole="alert" style={{ color: "#982722", padding: 8 }}>
+      {c.error}
+    </Text>
+  ) : null;
+  if (!c.auth)
+    return (
+      <SafeAreaView style={s.page}>
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={[s.pad, { paddingTop: 80 }]}
+        >
+          <Orb active={c.busy} />
+          <Text style={s.heading}>CivicResolve</Text>
+          <Text style={s.body}>{welcome[lang]}</Text>
+          <TextInput
+            style={s.input}
+            accessibilityLabel={t[22]}
+            autoCapitalize="none"
+            value={a}
+            onChangeText={set}
+          />
+          <TextInput
+            style={s.input}
+            accessibilityLabel={t[21]}
+            placeholder={t[21]}
+            secureTextEntry
+            value={p}
+            onChangeText={password}
+          />
+          <Button
+            primary
+            title={t[4]}
+            disabled={c.busy || !endpoint}
+            press={() => {
+              void c.signin(a, p);
+              password("");
+            }}
+          />
+          {language}
+          {error}
+          <Text style={s.sub}>
+            {endpoint ? "Synthetic demo" : "Configure EXPO_PUBLIC_API_URL"}
+          </Text>
+        </ScrollView>
+      </SafeAreaView>
+    );
+  return (
+    <SafeAreaView style={s.page}>
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+      >
+        <View style={[s.row, { padding: 10 }]}>
+          <Button title="☰" label={t[12]} press={() => show("history")} />
+          <Text style={[s.body, { flex: 1, fontWeight: "700" }]}>
+            CivicResolve
+          </Text>
+          {language}
+          <Button title="＋" label={t[0]} press={() => select("")} />
+        </View>
+        <Text style={[s.sub, { paddingHorizontal: 14 }]}>
+          {c.online
+            ? "● Online"
+            : t[28] + " · " + new Date(c.stamp).toLocaleString()}{" "}
+          · {c.secure ? "Encrypted" : "Memory only"}
+        </Text>
+        {error}
+        {c.auth.role !== "citizen" ? (
+          <ScrollView contentContainerStyle={s.pad}>
+            {c.cases.map((r) => (
+              <View key={r.ref} style={s.card}>
+                <Text selectable>
+                  {r.ref} · {r.state}
+                </Text>
+                <Text>{r.description}</Text>
+                <Text>
+                  {r.reason} · {r.zone} · {r.last_action}
+                </Text>
+                {r.duplicate && !r.incident && (
+                  <Button
+                    title="Confirm group"
+                    press={() => c.action(r, "link")}
+                  />
+                )}
+                {["HUMAN_REVIEW", "ASSIGNED", "REOPENED"].includes(r.state) && (
+                  <Button
+                    title="Start review"
+                    press={() => c.action(r, "review")}
+                  />
+                )}
+              </View>
+            ))}
+          </ScrollView>
+        ) : (
+          <>
+            <FlatList
+              ref={list}
+              contentContainerStyle={s.pad}
+              data={events.filter(
+                (e) => !e.kind.startsWith("node") || activity,
+              )}
+              keyExtractor={(e) => String(e.seq)}
+              onContentSizeChange={() =>
+                list.current?.scrollToEnd({ animated: !reduced })
+              }
+              ListHeaderComponent={
+                !c.chat ? (
+                  <View style={[s.pad, { paddingTop: 50 }]}>
+                    <Orb active={c.busy || recording} />
+                    <Text style={[s.heading, { textAlign: "center" }]}>
+                      {welcome[lang]}
+                    </Text>
+                    <Button
+                      title="आमच्या भागात पाणी येत नाही"
+                      press={() => c.type("आमच्या भागात पाणी येत नाही")}
+                    />
+                  </View>
+                ) : null
+              }
+              renderItem={({ item: e }) => (
+                <Animated.View
+                  entering={reduced ? undefined : FadeIn.duration(170)}
+                  style={[
+                    s.bubble,
+                    e.kind === "message"
+                      ? { backgroundColor: "#ddf1eb", alignSelf: "flex-end" }
+                      : { backgroundColor: "white" },
+                  ]}
+                >
+                  <Text selectable style={s.body}>
+                    {e.payload.text ||
+                      e.payload.state ||
+                      [e.payload.node, e.payload.kind ?? e.kind, e.payload.id]
+                        .filter(Boolean)
+                        .join(" · ")}
+                  </Text>
+                </Animated.View>
+              )}
+              ListFooterComponent={
+                <View style={{ gap: 10 }}>
+                  {c.chat && (
+                    <Button
+                      title={t[17] + (activity ? " −" : " +")}
+                      press={() => expand(!activity)}
+                    />
+                  )}
+                  {pending && (
+                    <View style={s.card}>
+                      <Text selectable>
+                        {t[14]} · {pending.status} · {pending.op.local}
+                      </Text>
+                      {pending.status === "conflict" && (
+                        <Button
+                          title={t[16]}
+                          press={() => c.resolveConflict(c.chat)}
+                        />
+                      )}
+                    </View>
+                  )}
+                  {ticket ? (
+                    <View style={s.card}>
+                      <Text selectable style={s.body}>
+                        {ticket.ref}
+                      </Text>
+                      <Text>
+                        {ticket.state} · {ticket.zone}
+                      </Text>
+                      <Text>
+                        Demo SLA · {new Date(ticket.deadline).toLocaleString()}
+                      </Text>
+                      {ticket.state === "RESOLVED" && !pending && (
+                        <>
+                          <Button
+                            title={t[10]}
+                            press={() =>
+                              Alert.alert(t[10], "?", [
+                                { text: t[15] },
+                                {
+                                  text: t[10],
+                                  onPress: () => c.action(ticket, "dispute"),
+                                },
+                              ])
+                            }
+                          />
+                          <Button
+                            title={t[11]}
+                            press={() => c.action(ticket, "confirm-resolution")}
+                          />
+                        </>
+                      )}
+                    </View>
+                  ) : c.current?.version && !pending ? (
+                    <View style={s.card}>
+                      <Text>{c.current.draft.description}</Text>
+                      <Text>{c.current.draft.entities?.join(" ")}</Text>
+                      <Button
+                        primary
+                        title={c.isLocal ? t[18] : t[16]}
+                        press={() => show("edit")}
+                      />
+                    </View>
+                  ) : null}
+                </View>
+              }
+            />
+            {c.audio && (
+              <Button
+                title="Transcribe saved audio"
+                press={() =>
+                  c.run(async () => {
+                    const file = new File(Paths.cache, randomUUID() + ".m4a");
+                    try {
+                      file.write(c.audio!.base64, { encoding: "base64" });
+                      await c.voice(file);
+                    } finally {
+                      if (file.exists) file.delete();
+                    }
+                  })
+                }
+              />
+            )}
+            {recording && (
+              <View style={s.row}>
+                <View
+                  style={{
+                    height: 8,
+                    width: Math.max(
+                      4,
+                      Math.min(140, (state.metering ?? -70) * 2 + 140),
+                    ),
+                    backgroundColor: teal,
+                  }}
+                />
+                <Button title={t[15]} press={() => c.run(() => stop(true))} />
+              </View>
+            )}
+            <View style={{ padding: 10, gap: 6 }}>
+              <TextInput
+                multiline
+                style={[s.input, { maxHeight: 110 }]}
+                value={c.text}
+                onChangeText={c.type}
+                accessibilityLabel={t[9]}
+                placeholder={t[9] + "…"}
+              />
+              <View style={s.row}>
+                <Button
+                  title="＋"
+                  label={t[20]}
+                  disabled={!c.online}
+                  press={() => show("photo")}
+                />
+                <Button
+                  title={recording ? t[29] : t[19]}
+                  disabled={!c.online && !c.secure}
+                  press={mic}
+                />
+                <View style={{ flex: 1 }} />
+                <Button
+                  primary
+                  disabled={!c.text.trim() || c.busy}
+                  title={t[1]}
+                  press={c.send}
+                />
+              </View>
+            </View>
+          </>
+        )}
+        {sheet === "edit" && c.current && (
+          <Editor c={c} t={t} close={() => show(null)} />
+        )}
+        {sheet === "photo" && (
+          <Sheet close={() => show(null)}>
+            <Button title="Camera" press={() => c.run(() => photo(true))} />
+            <Button title="Photos" press={() => c.run(() => photo(false))} />
+          </Sheet>
+        )}
+        {sheet === "history" && (
+          <Sheet close={() => show(null)}>
+            <Text style={s.heading}>{t[12]}</Text>
+            {c.history.map((h) => (
+              <Button
+                key={h.chat}
+                title={
+                  (c.pending.some((x) => x.op.local === h.chat)
+                    ? t[14] + " · "
+                    : "") + (h.draft.description || t[0])
+                }
+                press={() => select(h.chat)}
+              />
+            ))}
+            <Button
+              title={t[13]}
+              press={() => {
+                if (recording) void stop(true);
+                show(null);
+                c.logout();
+              }}
+            />
+          </Sheet>
+        )}
+      </KeyboardAvoidingView>
+    </SafeAreaView>
   );
 }

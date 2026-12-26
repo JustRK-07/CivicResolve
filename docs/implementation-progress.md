@@ -176,3 +176,17 @@ Checks included npm test and git diff --cached --check. Changed files including 
 - package.json
 - scripts/desktop.mjs
 - scripts/live.py
+
+## 09 · Native app
+
+scripts/check.sh passed 22 tests and strict typechecks. Fixed hoisted Babel resolution. CI=1 npx expo export --platform android --platform ios --max-workers 2 exported Hermes bundles (4.1 MB Android, 4 MB iOS). Native development build required. No Android SDK, emulator, signed iOS build or device available. Desktop rebuild disables publish metadata. Next integration and demo.
+
+Checks included npm test and git diff --cached --check. Changed files including this log
+
+- .github/workflows/package.yml
+- apps/desktop/package.json
+- apps/mobile/app-storage.ts
+- apps/mobile/app/_layout.tsx
+- apps/mobile/app/index.tsx
+- apps/mobile/babel.config.cjs
+- scripts/live.py

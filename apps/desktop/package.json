@@ -7,7 +7,7 @@
     "build": "vite build --base=./",
     "start": "npm run build && electron .",
     "typecheck": "tsc --noEmit",
-    "package": "npm run build && electron-builder"
+    "package": "npm run build && electron-builder --publish never"
   },
   "devDependencies": {
     "electron": "^42",
@@ -48,6 +48,7 @@
       "target": [
         "nsis"
       ]
-    }
+    },
+    "publish": null
   }
 }

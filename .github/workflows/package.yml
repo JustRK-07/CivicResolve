@@ -19,3 +19,24 @@ jobs:
             apps/desktop/release/*.exe
             apps/desktop/release/*.deb
             apps/desktop/release/*.AppImage
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 24}
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: 17}
+      - run: npm ci
+      - working-directory: apps/mobile
+        run: npx expo prebuild --platform android --no-install
+      - working-directory: apps/mobile/android
+        env:
+          EXPO_PUBLIC_API_URL: ${{ vars.EXPO_PUBLIC_API_URL }}
+        run: |
+          test -n "$EXPO_PUBLIC_API_URL"
+          ./gradlew assembleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CivicResolve-Android-preview
+          path: apps/mobile/android/app/build/outputs/apk/release/*.apk
