@@ -27,6 +27,12 @@ import {
   mapFrame,
   pinPath,
   statusLabel,
+  localizeError,
+  quickChips,
+  voiceLabel,
+  categoryText,
+  urgencyText,
+  zoneText,
 } from "@civic/design";
 import {
   Image,
@@ -72,6 +78,7 @@ import {
 import { File, Paths } from "expo-file-system";
 import * as Photos from "expo-image-picker";
 import * as Location from "expo-location";
+import * as Speech from "expo-speech";
 import Animated, {
   FadeIn,
   useReducedMotion,
@@ -137,6 +144,27 @@ const s = StyleSheet.create({
     paddingBottom: 24,
   },
 });
+const TTS_LANG: Record<string, string> = {
+  en: "en-IN",
+  mr: "mr-IN",
+  hi: "hi-IN",
+};
+function speakText(text?: string, lang?: string) {
+  if (!text) return;
+  try {
+    Speech.stop();
+    Speech.speak(text, { language: TTS_LANG[lang ?? ""] ?? "en-IN" });
+  } catch {
+    /* speech engine unavailable; text remains visible */
+  }
+}
+function stopSpeaking() {
+  try {
+    Speech.stop();
+  } catch {
+    /* ignore */
+  }
+}
 function Button({
   title,
   press,
@@ -463,10 +491,12 @@ function JoinReport({ c, lang }: { c: Client; lang: Locale }) {
 function Editor({
   c,
   t,
+  lang,
   close,
 }: {
   c: Client;
   t: string[];
+  lang: Locale;
   close: () => void;
 }) {
   const h = c.current!,
@@ -482,7 +512,9 @@ function Editor({
     JSON.stringify(fields(h.draft)) !== JSON.stringify(d) ||
     h.pack !== c.catalog?.pack;
   const [search, filter] = useState("");
-  const categories = new Map(items.map((i) => [i.code, i.label]));
+  const categories = new Map(
+    items.map((i) => [i.code, categoryText(i.code, lang, i.label)]),
+  );
   const keys =
     pick === "zone"
       ? Array.from(new Set(items.map((i) => i.zone)))
@@ -538,7 +570,15 @@ function Editor({
             .map((k) => (
               <Button
                 key={k}
-                title={pick === "category" ? categories.get(k)! : k}
+                title={
+                  pick === "category"
+                    ? categories.get(k)!
+                    : pick === "urgency"
+                      ? urgencyText(k, lang)
+                      : pick === "zone"
+                        ? zoneText(k, lang)
+                        : k
+                }
                 press={() => {
                   set({ ...d, [pick]: k });
                   filter("");
@@ -1414,6 +1454,19 @@ export default function Home() {
     events = c.events.filter((e) => e.chat === c.chat);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const list = useRef<FlatList>(null);
+  const spoken = useRef(0);
+  useEffect(() => {
+    const latest = events
+      .filter((e) => e.kind === "message.delta")
+      .slice(-1)[0];
+    spoken.current = latest?.seq ?? 0;
+  }, [c.chat]);
+  useEffect(() => {
+    const bot = events.filter((e) => e.kind === "message.delta").slice(-1)[0];
+    if (!bot || !c.voiceOut || bot.seq === spoken.current) return;
+    spoken.current = bot.seq;
+    speakText(bot.payload.text, bot.payload.lang ?? lang);
+  }, [events, c.voiceOut]);
   useEffect(() => {
     const listener = AppState.addEventListener("change", (mode) => {
       if (mode === "active") void c.sync();
@@ -1423,6 +1476,7 @@ export default function Home() {
   useEffect(
     () => () => {
       if (timer.current) clearTimeout(timer.current);
+      stopSpeaking();
     },
     [],
   );
@@ -1541,9 +1595,15 @@ export default function Home() {
     />
   );
   const pending = c.pending.find((x) => x.op.local === c.chat);
+  const chips = quickChips(
+    c.current?.draft,
+    c.catalog?.items ?? [],
+    ((c.current?.draft as { lang?: Locale } | undefined)?.lang as Locale) ||
+      lang,
+  );
   const error = c.error ? (
     <Text accessibilityRole="alert" style={{ color: "#982722", padding: 8 }}>
-      {c.auth ? c.error : signInError(lang, c.error)}
+      {c.auth ? localizeError(c.error, lang) : signInError(lang, c.error)}
     </Text>
   ) : null;
   if (!c.auth)
@@ -1652,6 +1712,19 @@ export default function Home() {
           <Text style={[s.body, { flex: 1, fontWeight: "700" }]}>
             CivicResolve
           </Text>
+          <Button
+            title={c.voiceOut ? "🔊" : "🔇"}
+            label={voiceLabel("autoSpeak", lang)}
+            press={() => {
+              if (!c.voiceOut) {
+                const latest = events
+                  .filter((e) => e.kind === "message.delta")
+                  .slice(-1)[0];
+                if (latest) spoken.current = latest.seq;
+              } else stopSpeaking();
+              c.setVoiceOut(!c.voiceOut);
+            }}
+          />
           {language}
           <Button
             title="🗺"
@@ -1873,6 +1946,27 @@ export default function Home() {
                       {tl.escalated}: {e.payload.text}
                     </Text>
                   </View>
+                ) : e.kind === "message.delta" ? (
+                  <Animated.View
+                    entering={reduced ? undefined : FadeIn.duration(170)}
+                    style={[s.bubble, { backgroundColor: "white" }]}
+                  >
+                    <View style={s.row}>
+                      <Text selectable style={[s.body, { flex: 1 }]}>
+                        {e.payload.text}
+                      </Text>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={voiceLabel("speak", lang)}
+                        hitSlop={10}
+                        onPress={() =>
+                          speakText(e.payload.text, e.payload.lang ?? lang)
+                        }
+                      >
+                        <Text style={{ fontSize: 18 }}>🔊</Text>
+                      </Pressable>
+                    </View>
+                  </Animated.View>
                 ) : (
                   <Animated.View
                     entering={reduced ? undefined : FadeIn.duration(170)}
@@ -1970,6 +2064,25 @@ export default function Home() {
                 )}
                 <View style={{ padding: 10, gap: 6 }}>
                   {snow && !reduced && <ComposerSnow />}
+                  {!ticket &&
+                    c.current?.draft?.missing?.length &&
+                    chips.length > 0 && (
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        contentContainerStyle={s.row}
+                        accessibilityLabel={voiceLabel("quickFill", lang)}
+                      >
+                        {chips.map((chip) => (
+                          <Button
+                            key={chip.field + chip.text}
+                            title={chip.label}
+                            disabled={c.busy}
+                            press={() => void c.sendText(chip.text)}
+                          />
+                        ))}
+                      </ScrollView>
+                    )}
                   <TextInput
                     multiline
                     style={[s.input, { maxHeight: 110 }]}
@@ -2005,7 +2118,7 @@ export default function Home() {
           </>
         )}
         {sheet === "edit" && c.current && (
-          <Editor c={c} t={t} close={() => show(null)} />
+          <Editor c={c} t={t} lang={lang} close={() => show(null)} />
         )}
         {sheet === "photo" && (
           <Sheet close={() => show(null)}>

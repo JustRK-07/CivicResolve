@@ -2669,6 +2669,22 @@
             "title": "Area",
             "default": ""
           },
+          "lang": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "en",
+                  "mr",
+                  "hi"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lang"
+          },
           "text": {
             "type": "string",
             "maxLength": 2000,

@@ -1516,3 +1516,48 @@ textarea::placeholder {
     gap: 4px;
   }
 }
+.botBubble {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.botBubble span {
+  flex: 1;
+  min-width: 0;
+}
+.speakBtn {
+  flex-shrink: 0;
+  min-height: 32px;
+  padding: 6px;
+  border-radius: 9px;
+  color: var(--mute);
+}
+.speakBtn svg {
+  width: 16px;
+  height: 16px;
+}
+.quickChips {
+  width: min(740px, 93%);
+  margin: 0 auto 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 100%;
+}
+.quickChips button {
+  border: 1px solid var(--edge);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 13px;
+  padding: 6px 10px;
+  min-height: 32px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.quickChips button:hover {
+  border-color: var(--t);
+}

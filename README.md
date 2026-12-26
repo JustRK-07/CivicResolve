@@ -273,7 +273,7 @@ cd apps/mobile
 npx expo export --platform android --platform ios --max-workers 2
 ~~~
 
-The latest local run passed **81 Python tests** and both TypeScript checks. A clean source checkout without the challenge data passed **80** and skipped the private pack validation. The Electron map and case-thread walkthroughs passed on isolated synthetic data. They create votes, modify example estimates and exercise case actions, so run them only on disposable test stacks. The thread script targets the full Compose database.
+The latest local run passed **102 Python tests** and both TypeScript checks. A clean source checkout without the challenge data skips the private pack validation. The Electron map, case-thread and multilingual-chat (`chat-i18n-e2e.mjs`) walkthroughs passed on isolated synthetic data. They create votes, modify example estimates and exercise case actions, so run them only on disposable test stacks. The thread and chat scripts target the full Compose database.
 
 The [verification report](docs/test-results.md) also covers a live advisory change and a new service code absent from the lexicon.
 

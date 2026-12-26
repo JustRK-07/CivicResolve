@@ -29,6 +29,12 @@ import {
   talukaName,
   threadLabels,
   welcome,
+  localizeError,
+  quickChips,
+  voiceLabel,
+  categoryText,
+  urgencyText,
+  zoneText,
 } from "@civic/design";
 import {
   Client,
@@ -68,6 +74,7 @@ import {
   MessagesSquare,
   Waypoints,
   FileCheck2,
+  Volume2,
 } from "lucide-react";
 import "./style.css";
 declare global {
@@ -76,6 +83,63 @@ declare global {
   }
 }
 const uuid = () => crypto.randomUUID();
+const TTS_LANG: Record<string, string> = {
+  en: "en-IN",
+  mr: "mr-IN",
+  hi: "hi-IN",
+};
+function speakText(text: string | undefined, lang?: string) {
+  if (!text || typeof window === "undefined") return;
+  try {
+    const synth = window.speechSynthesis;
+    if (!synth) return;
+    synth.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = TTS_LANG[lang ?? ""] ?? "en-IN";
+    utterance.rate = 1;
+    synth.speak(utterance);
+  } catch {
+    /* speech engine unavailable; text remains visible */
+  }
+}
+function stopSpeaking() {
+  try {
+    window.speechSynthesis?.cancel();
+  } catch {
+    /* ignore */
+  }
+}
+function QuickChips({ c, lang }: { c: Client; lang: Locale }) {
+  const chipLang =
+    ((c.current?.draft as { lang?: Locale } | undefined)?.lang as Locale) ||
+    lang;
+  const chips = quickChips(c.current?.draft, c.catalog?.items ?? [], chipLang);
+  if (
+    !c.current?.draft?.missing?.length ||
+    !chips.length ||
+    c.ticket ||
+    c.isLocal
+  )
+    return null;
+  return (
+    <div
+      className="quickChips"
+      role="group"
+      aria-label={voiceLabel("quickFill", lang)}
+    >
+      {chips.map((chip) => (
+        <button
+          key={chip.field + chip.text}
+          type="button"
+          disabled={c.busy}
+          onClick={() => void c.sendText(chip.text)}
+        >
+          {chip.label}
+        </button>
+      ))}
+    </div>
+  );
+}
 function Brand() {
   return (
     <strong className="brand">
@@ -312,7 +376,7 @@ function DraftCard({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
                         .toLowerCase()
                         .includes(search.toLowerCase()),
                   )
-                  .map((i) => [i.code, i.label]),
+                  .map((i) => [i.code, categoryText(i.code, lang, i.label)]),
               ),
               ([k, v]) => (
                 <option key={k} value={k}>
@@ -330,7 +394,9 @@ function DraftCard({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
           >
             <option value="">—</option>
             {Array.from(new Set(items.map((i) => i.zone)), (k) => (
-              <option key={k}>{k}</option>
+              <option key={k} value={k}>
+                {zoneText(k, lang)}
+              </option>
             ))}
           </select>
         </label>
@@ -341,7 +407,9 @@ function DraftCard({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
             onChange={(e) => set({ ...d, urgency: e.target.value })}
           >
             {["unknown", "normal", "high", "low"].map((x) => (
-              <option key={x}>{x}</option>
+              <option key={x} value={x}>
+                {urgencyText(x, lang)}
+              </option>
             ))}
           </select>
         </label>
@@ -2261,9 +2329,23 @@ function App() {
     events = c.events.filter((e) => e.chat === c.chat),
     staff = c.auth?.role !== "citizen";
   const end = useRef<HTMLDivElement>(null);
+  const spoken = useRef(0);
   useEffect(() => {
     if (!c.ticket) end.current?.scrollIntoView({ block: "nearest" });
   }, [c.chat, events.length, c.current?.version]);
+  useEffect(() => {
+    const latest = events
+      .filter((e) => e.kind === "message.delta")
+      .slice(-1)[0];
+    spoken.current = latest?.seq ?? 0;
+  }, [c.chat]);
+  useEffect(() => {
+    const bot = events.filter((e) => e.kind === "message.delta").slice(-1)[0];
+    if (!bot || !c.voiceOut || bot.seq === spoken.current) return;
+    spoken.current = bot.seq;
+    speakText(bot.payload.text, bot.payload.lang ?? lang);
+  }, [events, c.voiceOut]);
+  useEffect(() => () => stopSpeaking(), []);
   useEffect(() => {
     document.documentElement.lang = lang;
   }, [lang]);
@@ -2335,6 +2417,23 @@ function App() {
         onClick={() => setWinter(!winter)}
       >
         <Snowflake />
+      </button>
+      <button
+        type="button"
+        aria-label={voiceLabel("autoSpeak", lang)}
+        title={voiceLabel("autoSpeak", lang)}
+        aria-pressed={!!c.voiceOut}
+        onClick={() => {
+          if (!c.voiceOut) {
+            const latest = events
+              .filter((e) => e.kind === "message.delta")
+              .slice(-1)[0];
+            if (latest) spoken.current = latest.seq;
+          } else stopSpeaking();
+          c.setVoiceOut(!c.voiceOut);
+        }}
+      >
+        <Volume2 />
       </button>
       <button type="button" aria-label="Theme" onClick={() => theme(!dark)}>
         {dark ? <Sun /> : <Moon />}
@@ -2492,6 +2591,7 @@ function App() {
                 </label>
                 <button
                   onClick={() => {
+                    stopSpeaking();
                     c.logout();
                     setView("chat");
                     setZone("");
@@ -2554,7 +2654,7 @@ function App() {
               {c.error && (
                 <button role="alert" onClick={() => c.fail("")}>
                   <TriangleAlert />
-                  {c.error}
+                  {localizeError(c.error, lang)}
                   <X />
                 </button>
               )}
@@ -2629,17 +2729,39 @@ function App() {
                           )}
                           <div className={c.ticket ? "pastMessages" : ""}>
                             {events.slice(-200).map((e) =>
-                              e.kind.startsWith("message") ? (
+                              e.kind === "message" ? (
                                 <motion.p
                                   initial={{ opacity: 0, y: 6 }}
                                   animate={{ opacity: 1, y: 0 }}
-                                  className={
-                                    e.kind === "message" ? "mine" : "reply"
-                                  }
+                                  className="mine"
                                   key={e.seq}
                                 >
                                   {e.payload.text}
                                 </motion.p>
+                              ) : e.kind === "message.delta" ? (
+                                <motion.div
+                                  initial={{ opacity: 0, y: 6 }}
+                                  animate={{ opacity: 1, y: 0 }}
+                                  className="reply botBubble"
+                                  data-lang={e.payload.lang ?? ""}
+                                  key={e.seq}
+                                >
+                                  <span>{e.payload.text}</span>
+                                  <button
+                                    type="button"
+                                    className="speakBtn"
+                                    aria-label={voiceLabel("speak", lang)}
+                                    title={voiceLabel("speak", lang)}
+                                    onClick={() =>
+                                      speakText(
+                                        e.payload.text,
+                                        e.payload.lang ?? lang,
+                                      )
+                                    }
+                                  >
+                                    <Volume2 />
+                                  </button>
+                                </motion.div>
                               ) : e.kind === "region_status" ? (
                                 <RegionStatusCard
                                   key={e.seq}
@@ -2710,7 +2832,10 @@ function App() {
                       </button>
                     </footer>
                   ) : (
-                    <Composer c={c} t={t} snow={winter} lang={lang} />
+                    <>
+                      <QuickChips c={c} lang={lang} />
+                      <Composer c={c} t={t} snow={winter} lang={lang} />
+                    </>
                   )}
                 </>
               )}

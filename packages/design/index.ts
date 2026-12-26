@@ -372,3 +372,6 @@ export function statusLabel(state: string, lang: Locale) {
 export * from "./nandedMap";
 export * from "./actions";
 export * from "./journey";
+export * from "./voice";
+export * from "./categories";
+export * from "./chips";

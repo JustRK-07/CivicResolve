@@ -107,6 +107,9 @@ export type Activity = {
     verified_count?: number;
     sender?: string;
     expires?: string;
+    lang?: string;
+    phrased?: boolean;
+    count?: number | null;
   };
 };
 export type Catalog = {
@@ -258,6 +261,7 @@ type Cache = {
   regions?: RegionSummary[];
   region?: RegionDetail | null;
   regionsAt?: number;
+  voiceOut?: boolean;
 };
 const empty = (): Cache => ({
   stamp: 0,
@@ -268,6 +272,7 @@ const empty = (): Cache => ({
   regions: [],
   region: null,
   regionsAt: 0,
+  voiceOut: false,
 });
 export function fields(d: Partial<Draft>): Draft {
   return {
@@ -378,11 +383,13 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
       });
       if (auth && auth !== user.current) throw Error("Session changed");
       if (response.status === 401 && auth) logout(false);
-      if (!response.ok)
-        throw Object.assign(
-          new Error((await response.json()).detail || "Unavailable"),
-          { status: response.status },
-        );
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw Object.assign(new Error(body.detail || "Unavailable"), {
+          status: response.status,
+          code: body.code,
+        });
+      }
       const result: T = await response.json();
       if (auth && auth !== user.current) throw Error("Session changed");
       return result;
@@ -753,7 +760,12 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
       await sync();
     });
   }
-  async function smart(id: string, source: "voice" | "photo", value: string) {
+  async function smart(
+    id: string,
+    source: "voice" | "photo",
+    value: string,
+    lang?: "en" | "mr" | "hi",
+  ) {
     const input = value.trim().slice(0, 2000);
     if (input.length < 2)
       throw Error(
@@ -762,6 +774,7 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     await request("intake/sessions/" + id + "/messages", {
       text: input,
       smart: source,
+      ...(lang ? { lang } : {}),
       version: id === chat ? (current?.version ?? 0) : 0,
     });
     type("");
@@ -780,15 +793,16 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
       const id = await session();
       const data = new FormData();
       data.append("file", file);
+      const heard = await request<{ transcript: string; language?: string }>(
+        "intake/sessions/" + id + "/audio?consent=true",
+        data,
+      );
+      const hint = (heard.language || "").slice(0, 2).toLowerCase();
       await smart(
         id,
         "voice",
-        (
-          await request<{ transcript: string }>(
-            "intake/sessions/" + id + "/audio?consent=true",
-            data,
-          )
-        ).transcript,
+        heard.transcript,
+        hint === "mr" || hint === "hi" || hint === "en" ? hint : undefined,
       );
       update({ audio: undefined });
     });
@@ -949,6 +963,8 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     regionPrompt,
     audio: snapshot.audio,
     storeAudio: (audio?: Cache["audio"]) => update({ audio }),
+    voiceOut: snapshot.voiceOut ?? false,
+    setVoiceOut: (value: boolean) => update({ voiceOut: value }),
     signin: (account: string, password: string, signup = false, repeat = "") =>
       run(async () => {
         if (
