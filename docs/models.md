@@ -15,6 +15,11 @@ All models are SHA-256 verified JSON or pinned local weights with zero pickle de
 
 All classifiers remain advisory behind human draft confirmation and deterministic policy gates. Threshold `0.84` for the deployed `E5-base` artifact is calibrated strictly via Leave-One-Template-Out temperature scaling (`T=0.006713`). Protocol C is a separate diagnostic set of 66 synthetic queries never used in training.
 
+### Reproducible re-verification (26 December 2026)
+
+- **Hyperparameter sweep (LOTO-51, argmax macro-F1):** grid over exemplar aggregation (`max`, `lse` at τ ∈ {0.02, 0.05, 0.1}, `topk` k ∈ {2, 3}) × label weight α ∈ {0.3 … 0.8} via `python -m ml.pipeline sweep --folder Datasets`. The deployed `exemplar-max` α = 0.60 configuration is the grid optimum at `0.8453` (`topk` ties at k = 2–3 because classes carry ≤ 3 templates; `lse` peaks at `0.8293`). No artifact change was required; retraining reproduces the bit-identical artifact `e52eb4b1...` (`artifacts/E5.sha256`).
+- **Protocol C v2 (in-repo, reproducible):** 66 fresh paraphrased queries covering all 25 non-sensitive classes (25 Marathi, 25 Hindi, 8 code-mixed, 8 English) stored at `ml/eval_protocol_c_v2.json` and never used in training or tuning: **macro-F1 `0.9166`** (`en 1.0000`, `hi 0.9467`, `mix 1.0000`, `mr 0.8400`), coverage at threshold `0.84` = `0.697`, precision = `1.0000`. Reproduce with `uv run python -m ml.pipeline evaluate --e5 --queries ml/eval_protocol_c_v2.json`.
+
 ## Semantic retrieval (`pgvector` contextual RAG)
 
 All 673 non-sensitive, non-hidden historical rows are indexed in PostgreSQL `pgvector` using contextual passages (`passage: "{category}: {subcategory} | {masked_description}"`) with `intfloat/multilingual-e5-base` (`398280fb...`) and calibrated cutoff `E5_MIN_SCORE=0.78`:

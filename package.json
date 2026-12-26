@@ -10,7 +10,7 @@
     "test": "uv run pytest -q && npm run typecheck",
     "desktop": "npm start -w desktop",
     "mobile": "npm start -w mobile",
-    "lint": "uv run ruff check && prettier --check apps/desktop/src apps/mobile/app packages",
+    "lint": "uv run ruff format --check && uv run ruff check && prettier --check apps/desktop/src apps/mobile/app packages",
     "format": "uv run ruff format && prettier --write apps/desktop/src apps/mobile/app packages"
   },
   "devDependencies": {

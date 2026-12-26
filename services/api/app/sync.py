@@ -1,14 +1,17 @@
+import asyncio
 import base64
 import hashlib
 import io
+import os
 from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from PIL import Image
 from pydantic import Field
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 
 from .actions import resolution
 from .api import AUTH, DB, authorized
@@ -28,7 +31,7 @@ from .domain import (
     scoped_chat,
     submit,
 )
-from .privacy import seal, unseal
+from .privacy import mask, seal, unseal
 
 router = APIRouter(prefix="/api/v1")
 
@@ -64,8 +67,12 @@ async def push(body: Push, db=DB, u=AUTH):
     chat = Chat(id=id, owner=u.id, pack=body.pack, version=d.version - 1)
     db.add(chat)
     await db.flush()
-    await edit(db, u, chat, d.model_copy(update={"version": d.version - 1}))
-    return await submit(db, u, chat, body, fp)
+    try:
+        await edit(db, u, chat, d.model_copy(update={"version": d.version - 1}))
+        return await submit(db, u, chat, body, fp)
+    except IntegrityError:
+        # Two devices pushed the same local identifier concurrently.
+        raise HTTPException(409, "conflict, retry") from None
 
 
 class Chunk(Input):
@@ -80,8 +87,12 @@ class Chunk(Input):
 @router.put("/intake/sessions/{id}/evidence")
 async def upload(id: str, body: Chunk, db=DB, u=AUTH):
     chat = await scoped_chat(db, u, id)
+    # Row lock serializes chunk appends on PostgreSQL; concurrent same-offset
+    # chunks then retry with the advanced offset instead of double-appending.
     row = await db.scalar(
-        select(Upload).where(Upload.chat == id, Upload.digest == body.digest)
+        select(Upload)
+        .where(Upload.chat == id, Upload.digest == body.digest)
+        .with_for_update()
     )
     scope = id + body.digest
     if not row:
@@ -139,8 +150,85 @@ async def evidence(ref: str, db=DB, u=AUTH):
             id=r.id,
             verified=False,
             jpeg=base64.b64encode(unseal(r.encrypted, c.chat + r.digest)).decode(),
+            ocr=unseal(r.ocr, c.chat + r.digest).decode() if r.ocr else None,
         )
         for r in await db.scalars(
             select(Upload).where(Upload.chat == c.chat, Upload.complete)
         )
     ]
+
+
+ocr_slot = asyncio.Semaphore(2)
+
+
+def downscale_for_ocr(raw: bytes) -> bytes:
+    # The OCR.space free tier accepts files up to 1 MB (per official docs);
+    # keep a safety margin below it.
+    if len(raw) <= 900_000:
+        return raw
+    im = Image.open(io.BytesIO(raw)).convert("RGB")
+    small = raw
+    for limit, quality in ((1600, 82), (1200, 78), (900, 72), (700, 66)):
+        scale = min(1.0, limit / max(im.size))
+        buf = io.BytesIO()
+        im.resize(
+            (max(1, round(im.width * scale)), max(1, round(im.height * scale)))
+        ).save(buf, "JPEG", quality=quality)
+        small = buf.getvalue()
+        if len(small) <= 900_000:
+            return small
+    return small
+
+
+async def ocr_space(blob: bytes):
+    # OCR.space free API per official docs: POST /parse/image, apikey header,
+    # multipart file, Engine 2 with language auto-detect. Latin scripts only;
+    # Devanagari is not among the documented languages.
+    import httpx
+
+    async with httpx.AsyncClient(timeout=20, trust_env=False) as client:
+        r = await client.post(
+            "https://api.ocr.space/parse/image",
+            headers={"apikey": os.environ["OCR_SPACE_KEY"]},
+            files={"file": ("evidence.jpg", blob, "image/jpeg")},
+            data=dict(
+                language="auto",
+                OCREngine="2",
+                scale="true",
+                isTable="true",
+                isOverlayRequired="false",
+            ),
+        )
+        r.raise_for_status()
+        data = r.json()
+        if data.get("IsErroredOnProcessing"):
+            raise RuntimeError(data.get("ErrorMessage") or "OCR rejected")
+        return "\n".join(
+            (res.get("ParsedText") or "").strip()
+            for res in data.get("ParsedResults") or []
+            if res.get("FileParseExitCode") == 1
+        ).strip()[:2000]
+
+
+@router.post("/intake/sessions/{id}/evidence/{upload}/ocr")
+async def ocr(id: str, upload: str, consent: bool = False, db=DB, u=AUTH):
+    chat = await scoped_chat(db, u, id)
+    require(consent, 403, "consent required")
+    require(os.getenv("OCR_SPACE_KEY"), 503, "OCR unavailable")
+    row = await db.scalar(select(Upload).where(Upload.chat == id, Upload.id == upload))
+    require(row and row.owner == u.id, 404)
+    scope = id + row.digest
+    if row.ocr is not None:
+        # Results are cached per upload: the free tier allows 500 calls/day.
+        return dict(id=row.id, text=unseal(row.ocr, scope).decode(), cached=True)
+    raw = unseal(row.encrypted, scope)
+    require(row.complete and raw, 409, "upload incomplete")
+    try:
+        async with ocr_slot:
+            text = await ocr_space(await asyncio.to_thread(downscale_for_ocr, raw))
+    except Exception:
+        require(False, 502, "OCR failed")
+    masked = mask(text).text[:2000]
+    row.ocr = seal(masked.encode(), scope)
+    await emit(db, chat, "ocr", dict(id=row.id, text=masked))
+    return dict(id=row.id, text=masked, cached=False)

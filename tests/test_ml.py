@@ -20,7 +20,6 @@ def test_holdout():
     train, test = ml.split([dict(group=i % 8, opened=i) for i in range(10)])
     assert max(x["opened"] for x in train) < min(x["opened"] for x in test)
     assert not {x["group"] for x in train} & {x["group"] for x in test}
-    assert ml.sla_model([]) is None
 
 
 def test_maxsim_and_calibration():

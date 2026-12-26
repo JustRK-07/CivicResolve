@@ -15,7 +15,15 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useState, useRef, useEffect } from "react";
-import { labels, welcome, Locale, teal } from "@civic/design";
+import {
+  labels,
+  welcome,
+  Locale,
+  teal,
+  nandedTalukas,
+  talukaName,
+} from "@civic/design";
+import type { RegionalAdvisory } from "@civic/contracts";
 import { Client, fields, useChat } from "@civic/contracts";
 import { randomUUID, digest, CryptoDigestAlgorithm } from "expo-crypto";
 import {
@@ -309,12 +317,257 @@ function Editor({
     </Sheet>
   );
 }
+const mapStyles = StyleSheet.create({
+  pins: {
+    position: "relative",
+    width: "100%",
+    height: 230,
+    backgroundColor: "#eef5f2",
+    borderRadius: 18,
+    marginVertical: 8,
+  },
+  pin: {
+    position: "absolute",
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    alignItems: "center",
+    justifyContent: "center",
+    transform: [{ translateX: -13 }, { translateY: -13 }],
+  },
+});
+function sevColor(sev?: string | null) {
+  return sev === "HIGH"
+    ? "#b3261e"
+    : sev === "MEDIUM"
+      ? "#c07a12"
+      : sev === "LOW"
+        ? "#2f8a5f"
+        : "#3b7ea1";
+}
+function etaText(a: RegionalAdvisory, t: string[], lang: Locale) {
+  if (a.status === "RESOLVED" || a.eta_state === "RESOLVED") return t[38];
+  if (a.status === "CANCELLED") return "—";
+  if (a.eta_state === "UNKNOWN" || !a.estimated_completion_at)
+    return `${t[59]} —`;
+  const ms = new Date(a.estimated_completion_at).getTime() - Date.now();
+  const dur = (v: number) => {
+    const totalH = Math.floor(v / 3600000);
+    const d = Math.floor(totalH / 24);
+    const h = totalH % 24;
+    const m = Math.floor((v % 3600000) / 60000);
+    return d ? `${d}d ${h}h` : `${h}h ${m}m`;
+  };
+  if (a.eta_state === "OVERDUE" || ms < 0)
+    return `${t[37]} ${dur(Math.abs(ms))}`;
+  return `${t[36]} · ${dur(ms)}${lang === "en" ? "" : ""}`;
+}
+function MapSheet({
+  c,
+  t,
+  lang,
+  initialZone,
+  close,
+  onAsk,
+  onReport,
+}: {
+  c: Client;
+  t: string[];
+  lang: Locale;
+  initialZone: string;
+  close: () => void;
+  onAsk: (z: string) => void;
+  onReport: (z: string) => void;
+}) {
+  const [zone, setZone] = useState(initialZone);
+  useEffect(() => {
+    void c.loadRegions();
+  }, []);
+  useEffect(() => {
+    if (zone) void c.loadRegion(zone);
+  }, [zone]);
+  const detail = c.region && c.region.zone === zone ? c.region : null;
+  const summary = (z: string) => c.regions.find((r) => r.zone === z);
+  return (
+    <Sheet close={close}>
+      <Text style={s.heading}>{t[52]}</Text>
+      <Text style={s.sub}>
+        {t[58]}
+        {c.region?.offline
+          ? ` · ${t[44]} · ${new Date(c.regionsAt).toLocaleString()}`
+          : ""}
+      </Text>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={s.row}
+      >
+        {nandedTalukas.map((tk) => (
+          <Button
+            key={tk.zone}
+            title={tk.names[lang]}
+            primary={zone === tk.zone}
+            press={() => setZone(tk.zone)}
+          />
+        ))}
+      </ScrollView>
+      <View style={mapStyles.pins}>
+        {nandedTalukas.map((tk) => {
+          const st = summary(tk.zone);
+          const active = st?.active_advisories ?? 0;
+          const left = `${(tk.centroid[0] / 1000) * 100}%` as `${number}%`;
+          const top = `${(tk.centroid[1] / 680) * 100}%` as `${number}%`;
+          return (
+            <Pressable
+              key={tk.zone}
+              accessibilityRole="button"
+              accessibilityLabel={`${tk.names[lang]}: ${active} ${t[45]}`}
+              onPress={() => setZone(tk.zone)}
+              style={[
+                mapStyles.pin,
+                {
+                  left,
+                  top,
+                  backgroundColor: active
+                    ? sevColor(st?.top_severity)
+                    : "#d7e5e1",
+                  borderColor: zone === tk.zone ? "#114c46" : "#9fbfb8",
+                  borderWidth: zone === tk.zone ? 3 : 1,
+                },
+              ]}
+            >
+              <Text
+                style={{
+                  color: active ? "#fff" : "#274c48",
+                  fontSize: 11,
+                  fontWeight: "700",
+                }}
+              >
+                {active || "•"}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+      {zone ? (
+        detail ? (
+          <>
+            <Text style={s.sub}>
+              {t[57]}: {new Date(detail.last_sync).toLocaleTimeString()}
+              {detail.offline ? ` · ${t[44]}` : ""}
+            </Text>
+            <Text style={s.sub}>
+              {t[35]} ({detail.advisories.length})
+            </Text>
+            {detail.advisories.length === 0 && (
+              <Text style={s.sub}>{t[47]}</Text>
+            )}
+            {detail.advisories.map((a) => {
+              const local = a.translations?.[lang] ?? {
+                title: a.title,
+                body: a.body,
+              };
+              return (
+                <View key={a.id} style={s.card}>
+                  <Text style={s.sub}>
+                    {a.severity} · {a.status} · {etaText(a, t, lang)}
+                  </Text>
+                  <Text style={{ fontWeight: "700", fontSize: 16 }}>
+                    {local.title}
+                  </Text>
+                  <Text style={s.body}>{local.body}</Text>
+                  {a.estimated_completion_at && (
+                    <Text style={s.sub}>
+                      {t[59]}:{" "}
+                      {new Date(a.estimated_completion_at).toLocaleString()}
+                    </Text>
+                  )}
+                  {a.verified && (
+                    <Pressable
+                      accessibilityRole="button"
+                      onPress={() =>
+                        Alert.alert(
+                          t[39],
+                          `${a.verified_label}\nUTC ${
+                            a.verified_at
+                              ? new Date(a.verified_at).toISOString()
+                              : ""
+                          }\n${
+                            a.verified_at
+                              ? new Date(a.verified_at).toLocaleString()
+                              : ""
+                          }\naudit ${a.audit_ref} · v${a.version}`,
+                        )
+                      }
+                    >
+                      <Text style={{ color: teal, fontWeight: "600" }}>
+                        {t[39]}: {a.verified_label}
+                      </Text>
+                    </Pressable>
+                  )}
+                  <View style={s.row}>
+                    <Button
+                      title={`${t[40]} (${a.confirm_active_count})`}
+                      press={() => c.voteAdvisory(zone, a.id, "STILL_ACTIVE")}
+                    />
+                    <Button
+                      title={`${t[41]} (${a.confirm_fixed_count})`}
+                      press={() =>
+                        c.voteAdvisory(zone, a.id, "FIXED_CONFIRMED")
+                      }
+                    />
+                  </View>
+                </View>
+              );
+            })}
+            <Text style={s.sub}>{t[48]}</Text>
+            {detail.clusters.length === 0 ? (
+              <Text style={s.sub}>{t[60]}</Text>
+            ) : (
+              detail.clusters.map((cl) => (
+                <View key={cl.category} style={s.card}>
+                  <Text style={{ fontWeight: "700" }}>
+                    {cl.label} · {cl.count}
+                  </Text>
+                  <Text style={s.sub}>
+                    {cl.status_summary} · {t[59]}{" "}
+                    {cl.earliest_demo_sla
+                      ? new Date(cl.earliest_demo_sla).toLocaleString()
+                      : "—"}
+                  </Text>
+                </View>
+              ))
+            )}
+            {c.auth?.role === "citizen" && (
+              <View style={s.row}>
+                <Button
+                  primary
+                  title={`${t[50]} ${talukaName(zone, lang)}`}
+                  press={() => onReport(zone)}
+                />
+                <Button
+                  title={`${t[49]} ${talukaName(zone, lang)}`}
+                  press={() => onAsk(zone)}
+                />
+              </View>
+            )}
+          </>
+        ) : (
+          <Text style={s.sub}>…</Text>
+        )
+      ) : (
+        <Text style={s.sub}>{t[35]}</Text>
+      )}
+    </Sheet>
+  );
+}
 export default function Home() {
   const c = useChat(endpoint, randomUUID, vault);
   const [a, set] = useState("citizen"),
     [p, password] = useState(""),
     [lang, locale] = useState<Locale>("en"),
-    [sheet, show] = useState<"history" | "edit" | "photo" | null>(null),
+    [sheet, show] = useState<"history" | "edit" | "photo" | "map" | null>(null),
+    [mapZone, setMapZone] = useState(""),
     [activity, expand] = useState(false),
     [recording, record] = useState(false);
   const rec = useAudioRecorder({
@@ -411,9 +664,9 @@ export default function Home() {
       {
         text: t[20],
         onPress: () =>
-          c.run(async () =>
-            c.upload(await file.base64(), hash, file.type, file.size),
-          ),
+          c.run(async () => {
+            await c.upload(await file.base64(), hash, file.type, file.size);
+          }),
       },
     ]);
   }
@@ -421,6 +674,14 @@ export default function Home() {
     c.select(id);
     c.type("");
     show(null);
+  }
+  function askZone(z: string) {
+    show(null);
+    void c.regionPrompt(z, "ask");
+  }
+  function reportZone(z: string) {
+    show(null);
+    void c.regionPrompt(z, "report");
   }
   const language = (
     <Button
@@ -488,6 +749,14 @@ export default function Home() {
             CivicResolve
           </Text>
           {language}
+          <Button
+            title="🗺"
+            label={t[52]}
+            press={() => {
+              setMapZone("");
+              show("map");
+            }}
+          />
           <Button title="＋" label={t[0]} press={() => select("")} />
         </View>
         <Text style={[s.sub, { paddingHorizontal: 14 }]}>
@@ -549,25 +818,59 @@ export default function Home() {
                   </View>
                 ) : null
               }
-              renderItem={({ item: e }) => (
-                <Animated.View
-                  entering={reduced ? undefined : FadeIn.duration(170)}
-                  style={[
-                    s.bubble,
-                    e.kind === "message"
-                      ? { backgroundColor: "#ddf1eb", alignSelf: "flex-end" }
-                      : { backgroundColor: "white" },
-                  ]}
-                >
-                  <Text selectable style={s.body}>
-                    {e.payload.text ||
-                      e.payload.state ||
-                      [e.payload.node, e.payload.kind ?? e.kind, e.payload.id]
-                        .filter(Boolean)
-                        .join(" · ")}
-                  </Text>
-                </Animated.View>
-              )}
+              renderItem={({ item: e }) =>
+                e.kind === "region_status" ? (
+                  <View style={s.card}>
+                    <Text style={s.sub}>
+                      {t[35]} · {t[58]}
+                    </Text>
+                    <Text style={{ fontWeight: "700", fontSize: 18 }}>
+                      {talukaName(e.payload.zone ?? "", lang)}
+                    </Text>
+                    <Text style={s.sub}>
+                      {e.payload.advisories?.length ?? 0} {t[45]} ·{" "}
+                      {e.payload.verified_count ?? 0} {t[39]}
+                    </Text>
+                    {e.payload.eta && (
+                      <Text style={s.sub}>
+                        {t[59]}: {new Date(e.payload.eta).toLocaleString()}
+                      </Text>
+                    )}
+                    <View style={s.row}>
+                      <Button
+                        primary
+                        title={`${t[61]} · ${talukaName(e.payload.zone ?? "", lang)}`}
+                        press={() => {
+                          setMapZone(e.payload.zone ?? "");
+                          show("map");
+                        }}
+                      />
+                      <Button
+                        title={t[50]}
+                        press={() => reportZone(e.payload.zone ?? "")}
+                      />
+                    </View>
+                  </View>
+                ) : (
+                  <Animated.View
+                    entering={reduced ? undefined : FadeIn.duration(170)}
+                    style={[
+                      s.bubble,
+                      e.kind === "message"
+                        ? { backgroundColor: "#ddf1eb", alignSelf: "flex-end" }
+                        : { backgroundColor: "white" },
+                    ]}
+                  >
+                    <Text selectable style={s.body}>
+                      {e.payload.text ||
+                        e.payload.state ||
+                        [e.payload.node, e.payload.kind ?? e.kind, e.payload.id]
+                          .filter(Boolean)
+                          .join(" · ")}
+                    </Text>
+                  </Animated.View>
+                )
+              }
               ListFooterComponent={
                 <View style={{ gap: 10 }}>
                   {c.chat && (
@@ -730,6 +1033,17 @@ export default function Home() {
               }}
             />
           </Sheet>
+        )}
+        {sheet === "map" && (
+          <MapSheet
+            c={c}
+            t={t}
+            lang={lang}
+            initialZone={mapZone}
+            close={() => show(null)}
+            onAsk={askZone}
+            onReport={reportZone}
+          />
         )}
       </KeyboardAvoidingView>
     </SafeAreaView>

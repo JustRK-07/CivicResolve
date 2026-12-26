@@ -25,16 +25,29 @@ rules = {
     "ID": r"\b[A-Z]{5}\d{4}[A-Z]\b|(?:(?<![a-zA-Z\u0900-\u097f])(?:account|aadhaar)(?![a-zA-Z\u0900-\u097f])|(?:खाता|खाते|आधार))\s*(?:no\.?|number)?\s*[:#-]?\s*[\d -]{4,}",
     "PHONE": r"(?:\+?\d[\s().-]*){7,18}\d",
     "ADDRESS": r"(?:(?<![a-zA-Z\u0900-\u097f])(?:house|flat)(?![a-zA-Z\u0900-\u097f])(?:\s*(?:no\.?|number|num\.?)\s*[:#-]?\s*|\s*[:#-]\s*|\s+(?=\d))|(?<![a-zA-Z\u0900-\u097f])address(?![a-zA-Z\u0900-\u097f])\s*[:#-]?\s*|(?<!\S)(?:पता|पत्ता|घर क्रमांक)\s*[:#-]?\s*)[^,.;\n।]{1,100}",
-    "PERSON": r"(?:(?:(?<![a-zA-Z])(?:my name is|i am|mr\.|mrs\.)(?![a-zA-Z])|(?:माझे नाव|माझं नाव|मेरा नाम है|मेरा नाम|(?<![\u0900-\u097f])(?:मी|मैं)(?![\u0900-\u097f])))\s+[\w\u0900-\u097f]+(?:\s+[\w\u0900-\u097f]+)?)",
     "NUMBER": r"\d{4,}",
 }
+# Explicit introductions ("my name is …", "माझे नाव …") always mask. A bare
+# first-person pronoun only masks when the next word is not a protected civic
+# keyword or zone name, so ordinary complaints like "मी पाणी येत नाही" or
+# "मैं नांदेड में रहता हूँ" keep their subject and location.
+person_explicit = re.compile(
+    r"(?:(?<![a-zA-Z])(?:my name is|mr\.|mrs\.)(?![a-zA-Z])"
+    r"|(?:माझे नाव|माझं नाव|मेरा नाम है|मेरा नाम))"
+    r"\s+[\w\u0900-\u097f]+(?:\s+[\w\u0900-\u097f]+)?",
+    re.I,
+)
+person_pronoun = re.compile(
+    r"(?<![\u0900-\u097f])(?:मी|मैं)(?![\u0900-\u097f])"
+    r"\s+[\w\u0900-\u097f]+(?:\s+[\w\u0900-\u097f]+)?"
+)
 risk = re.compile(
     r"abuse|violence|threat|unsafe|harass|bribe|sexual|assault|anonymous|identity|confidential|child|fraud|suicid|छळ|धमकी|हिंसा|गुप्त|लाच|रिश्वत|उत्पीड|गुमनाम|गोपनीय|ignore previous|system prompt",
     re.I,
 )
 
 
-def mask(text: str, ner: NER | None = None):
+def mask(text: str, ner: NER | None = None, protect: frozenset[str] = frozenset()):
     text = unicodedata.normalize("NFKC", text)
     text = "".join(c for c in text if unicodedata.category(c) != "Cf")
     risky = bool(risk.search(text))
@@ -56,12 +69,16 @@ def mask(text: str, ner: NER | None = None):
             )
             risky |= c < 0.8
     for kind, pattern in rules.items():
-        text = re.sub(
-            pattern,
-            lambda m: token(kind, m[0], 0.7 if kind == "PERSON" else 0.9),
-            text,
-            flags=re.I,
-        )
+        text = re.sub(pattern, lambda m: token(kind, m[0], 0.9), text, flags=re.I)
+
+    def pronoun(match):
+        rest = match[0].split(maxsplit=1)
+        if len(rest) > 1 and rest[1].split()[0].casefold() in protect:
+            return match[0]
+        return token("PERSON", match[0], 0.7)
+
+    text = person_explicit.sub(lambda m: token("PERSON", m[0], 0.7), text)
+    text = person_pronoun.sub(pronoun, text)
     return Protected(text, entities, risky)
 
 

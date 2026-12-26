@@ -75,7 +75,9 @@ def evaluate(folder):
             continue
         hours, pri = cat_meta[h.category]
         resolved = (
-            datetime.fromisoformat(h.outcome["resolved"]).replace(tzinfo=h.opened.tzinfo)
+            datetime.fromisoformat(h.outcome["resolved"]).replace(
+                tzinfo=h.opened.tzinfo
+            )
             if h.outcome and h.outcome.get("resolved")
             else None
         )

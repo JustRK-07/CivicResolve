@@ -204,10 +204,7 @@ def train(folder=FIX, e5=False, mode="max", label_weight=0.60):
                 np.mean(
                     [
                         oof_truth[i]
-                        in [
-                            all_classes[j]
-                            for j in np.argsort(oof_probs[i])[::-1][:3]
-                        ]
+                        in [all_classes[j] for j in np.argsort(oof_probs[i])[::-1][:3]]
                         for i in range(len(oof_truth))
                     ]
                 )
@@ -240,7 +237,9 @@ def train(folder=FIX, e5=False, mode="max", label_weight=0.60):
                     continue
                 qv = q_all[t_idx[r_obj["text"]]][None, :]
                 tr_logits.append(
-                    _maxsim_scores(qv, all_classes, lbl_vecs, build_ex(rest), label_weight)[0]
+                    _maxsim_scores(
+                        qv, all_classes, lbl_vecs, build_ex(rest), label_weight
+                    )[0]
                 )
                 tr_y.append(all_classes.index(r_obj["label"]))
             a_temp = (
@@ -249,7 +248,8 @@ def train(folder=FIX, e5=False, mode="max", label_weight=0.60):
                 else 0.01
             )
             scores = softmax(
-                _maxsim_scores(te_q, all_classes, lbl_vecs, tr_ex, label_weight) / a_temp,
+                _maxsim_scores(te_q, all_classes, lbl_vecs, tr_ex, label_weight)
+                / a_temp,
                 axis=1,
             )
             pred = np.array([all_classes[int(p.argmax())] for p in scores])
@@ -370,7 +370,9 @@ def predict(text, pack, active, version=None):
         if m["classes"][int(i)] in active
     ]
     return dict(
-        category=code if code in active and float(p[best]) >= meta["threshold"] else None,
+        category=code
+        if code in active and float(p[best]) >= meta["threshold"]
+        else None,
         confidence=float(p[best]),
         top3=top3,
         version=version,
@@ -378,59 +380,151 @@ def predict(text, pack, active, version=None):
     )
 
 
-def sla_model(rows):
-    # Only completed observation windows, features frozen at intake.
-    from sklearn.linear_model import LogisticRegression
-    from sklearn.metrics import average_precision_score, brier_score_loss
+def _loto_folds(rows):
+    from collections import defaultdict
 
-    if len(rows) < 100:
-        return None
-    train, test = split(rows)
-    cutoff = test[0]["opened"]
-    train = [r for r in train if r["observed"] <= cutoff]
+    groups_by_lbl = defaultdict(set)
+    for r in rows:
+        groups_by_lbl[r["label"]].add(r["group"])
+    folds = []
+    for lbl in sorted(groups_by_lbl):
+        for g in sorted(groups_by_lbl[lbl]):
+            te = next(r for r in rows if r["group"] == g)
+            folds.append((lbl, te["text"], [r for r in rows if r["group"] != g]))
+    return folds
 
-    def features(part):
-        x, y = [], []
-        for r in part:
-            end = r["resolved"]
-            if not end and r["observed"] < r["deadline"]:
-                continue
-            y.append(int(not end or end > r["deadline"]))
-            x.append(
-                [
-                    r["opened"].hour,
-                    r["backlog_at_open"],
-                    (r["deadline"] - r["opened"]).total_seconds() / 3600,
-                ]
+
+def sweep(folder=FIX, alphas=(0.3, 0.4, 0.5, 0.6, 0.7, 0.8)):
+    """Leave-One-Template-Out grid over exemplar aggregation and label weight.
+
+    Argmax-based macro-F1 is invariant to temperature scaling, so each grid
+    point needs no refit. `max` reproduces the deployed exemplar-max scoring;
+    `lse` and `topk` are alternatives over per-class exemplar similarities.
+    """
+    import numpy as np
+    from sklearn.metrics import classification_report
+
+    _, rows, label_texts = dataset(folder)
+    if len(rows) < 30:
+        raise ValueError("insufficient history")
+    classes = sorted({r["label"] for r in rows})
+    uniq = sorted({r["text"] for r in rows})
+    t_idx = {t: i for i, t in enumerate(uniq)}
+    q_all = embeddings(uniq)
+    lbl_vecs = embeddings([label_texts[c] for c in classes])
+
+    cached = []
+    for lbl, te_text, rest in _loto_folds(rows):
+        qv = q_all[t_idx[te_text]][None, :]
+        sims = {}
+        for ci, code in enumerate(classes):
+            vecs = [q_all[t_idx[r["text"]]] for r in rest if r["label"] == code]
+            sims[ci] = (qv @ np.array(vecs, dtype=np.float32).T)[0] if vecs else None
+        cached.append((lbl, sims, (qv @ lbl_vecs.T)[0]))
+
+    def score(agg, param, alpha):
+        pred, truth = [], []
+        for lbl, sims, lsim in cached:
+            out = np.empty(len(classes), dtype=np.float32)
+            for ci in range(len(classes)):
+                s = sims[ci]
+                if s is None:
+                    out[ci] = lsim[ci]
+                    continue
+                if agg == "max":
+                    tsim = float(s.max())
+                elif agg == "lse":
+                    m = float(s.max())
+                    tsim = m + param * float(np.log(np.exp((s - m) / param).sum()))
+                else:
+                    tsim = float(np.sort(s)[-int(param) :].mean())
+                out[ci] = (1 - alpha) * tsim + alpha * lsim[ci]
+            pred.append(classes[int(out.argmax())])
+            truth.append(lbl)
+        report = classification_report(truth, pred, output_dict=True, zero_division=0)
+        return round(report["macro avg"]["f1-score"], 4)
+
+    results = []
+    for alpha in alphas:
+        for agg, param in (
+            ("max", 0),
+            ("lse", 0.02),
+            ("lse", 0.05),
+            ("lse", 0.1),
+            ("topk", 2),
+            ("topk", 3),
+        ):
+            results.append(
+                dict(
+                    alpha=alpha,
+                    agg=agg,
+                    param=param,
+                    loto_macro_f1=score(agg, param, alpha),
+                )
             )
-        return x, y
+    results.sort(key=lambda r: -r["loto_macro_f1"])
+    return dict(best=results[0], results=results[:12])
 
-    x, y = features(train)
-    tx, ty = features(test)
-    if len(set(y)) < 2 or len(set(ty)) < 2:
-        return None
-    model = LogisticRegression(max_iter=500).fit(x, y)
-    p = model.predict_proba(tx)[:, 1]
-    return dict(
-        pr_auc=average_precision_score(ty, p),
-        brier=brier_score_loss(ty, p),
-        coef=model.coef_.tolist(),
-        bias=model.intercept_.tolist(),
-    )
+
+def protocol_c(version, queries_path):
+    """Score a held-out multilingual query set against a deployed artifact."""
+    import numpy as np
+    from scipy.special import softmax
+    from sklearn.metrics import classification_report
+
+    data = load(version)
+    m, meta = data["model"], data["meta"]
+    if "exemplars" not in m:
+        raise ValueError("protocol C requires the E5 exemplar artifact")
+    queries = json.loads(Path(queries_path).read_text())
+    x = embeddings([q["text"] for q in queries])
+    lbl_vecs = np.array(m["label_vecs"], dtype=np.float32)
+    ex = {c: np.array(v, dtype=np.float32) for c, v in m["exemplars"].items()}
+    z = _maxsim_scores(x, m["classes"], lbl_vecs, ex, meta.get("label_weight", 0.60))
+    p = softmax(z / float(meta.get("temperature", 0.01)), axis=1)
+    pred = [m["classes"][int(i)] for i in p.argmax(axis=1)]
+    truth = [q["label"] for q in queries]
+
+    def f1(t, pr):
+        return round(
+            classification_report(t, pr, output_dict=True, zero_division=0)[
+                "macro avg"
+            ]["f1-score"],
+            4,
+        )
+
+    out = dict(queries=len(queries), macro_f1=f1(truth, pred))
+    for lang in sorted({q["lang"] for q in queries}):
+        idx = [i for i, q in enumerate(queries) if q["lang"] == lang]
+        out[lang] = f1([truth[i] for i in idx], [pred[i] for i in idx])
+    conf = p.max(axis=1) >= meta["threshold"]
+    out["coverage_at_threshold"] = round(float(conf.mean()), 4)
+    if conf.any():
+        out["precision_at_threshold"] = round(
+            float(np.mean([pred[i] == truth[i] for i in range(len(truth)) if conf[i]])),
+            4,
+        )
+    return out
 
 
 if __name__ == "__main__":
     cli = argparse.ArgumentParser()
-    cli.add_argument("action", choices=["train", "evaluate", "pii"])
+    cli.add_argument("action", choices=["train", "evaluate", "sweep", "pii"])
     cli.add_argument("--folder", type=Path, default=FIX)
     cli.add_argument("--e5", action="store_true")
     cli.add_argument("--label-weight", type=float, default=0.60)
+    cli.add_argument("--queries", type=Path)
     args = cli.parse_args()
     if args.action == "train":
         print(json.dumps(train(args.folder, args.e5, label_weight=args.label_weight)))
     elif args.action == "evaluate":
         v = (ROOT / ("E5.sha256" if args.e5 else "char.sha256")).read_text().strip()
-        print(json.dumps(load(v)["meta"]))
+        if args.queries:
+            print(json.dumps(protocol_c(v, args.queries)))
+        else:
+            print(json.dumps(load(v)["meta"]))
+    elif args.action == "sweep":
+        print(json.dumps(sweep(args.folder)))
     else:
         for kind, examples in {
             "PERSON": ["मी आशा", "मेरा नाम सीता", "my name is Sam"],

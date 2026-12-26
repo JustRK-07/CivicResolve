@@ -132,6 +132,11 @@ async def activate(folder=FIX, seed=False):
                 ("lead", "supervisor", "D002", "Nanded"),
                 ("safety", "reviewer", "D017", "Nanded"),
                 ("routing", "officer", "D020", "Nanded"),
+                # Department supervisors used by the regional advisory demo.
+                ("roads", "supervisor", "D001", "Nanded"),
+                ("sanitation", "supervisor", "D003", "Nanded"),
+                ("lights", "supervisor", "D005", "Nanded"),
+                ("transport", "supervisor", "D012", "Nanded"),
             ]:
                 if not await db.get(User, name):
                     db.add(

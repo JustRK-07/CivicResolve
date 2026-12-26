@@ -407,6 +407,8 @@ async def test_vault(client):
     url = f"officer/{ref}/unmask"
     assert (await client.post(url, json={})).status_code == 403
     await login(client, "reviewer")
+    queue = (await client.get("officer/queue")).json()
+    assert next(c for c in queue if c["ref"] == ref)["unmask"] is True
     assert "9898989898" in (await client.post(url, json={})).text
 
 
@@ -434,3 +436,316 @@ async def test_supervision(client):
     assert a["id"] == b["id"]
     result = await client.get("supervisor/corrections")
     assert "example.invalid" not in result.text and "receipt" in result.text
+
+
+def test_mask_protects_civic_words():
+    from services.api.app.lexicon import keywords
+    from services.api.app.privacy import mask
+
+    hints = frozenset({"पाणी", "नांदेड", "nanded"}) | keywords()
+    assert mask("मी पाणी येत नाही", protect=hints).text == "मी पाणी येत नाही"
+    assert (
+        mask("मैं नांदेड में रहता हूँ पानी नहीं", protect=hints).text
+        == "मैं नांदेड में रहता हूँ पानी नहीं"
+    )
+    # Names are still masked even with hints present.
+    assert "राधा" not in mask("मी राधा पाटील", protect=hints).text
+    assert "Joe" not in mask("my name is Joe", protect=hints).text
+
+
+def test_lexicon_boundaries():
+    from services.api.app.lexicon import suggest
+
+    assert suggest("Municipal Corporation street vendor problem Nanded") != "C025"
+    assert suggest("दिवाळी सणासाठी रस्ता स्वच्छ करा") != "C009"
+    assert suggest("waterlogging near the drain after rain") == "C008"
+    assert suggest("drain water entering my house") == "C008"
+    assert suggest("water supply interruption") == "C004"
+    assert suggest("flood water everywhere") == "C027"
+    assert suggest("harassment by the contractor") == "C017"
+    assert suggest("Complaint routed to wrong department") == "C028"
+
+
+async def test_urgency_first_match(client):
+    id = (await client.post("intake/sessions")).json()["chat"]
+    r = (
+        await client.post(
+            f"intake/sessions/{id}/messages",
+            json=dict(text="Central water flow very slow urgent 3 people", version=0),
+        )
+    ).json()
+    assert r["draft"]["urgency"] == "high"
+    assert r["draft"]["affected"] == 3
+    id2 = (await client.post("intake/sessions")).json()["chat"]
+    r2 = (
+        await client.post(
+            f"intake/sessions/{id2}/messages",
+            json=dict(text="Central water normal 2 people", version=0),
+        )
+    ).json()
+    assert r2["draft"]["urgency"] == "normal"
+
+
+async def test_audio_size_limit(client, monkeypatch):
+    monkeypatch.setenv("WHISPER_PATH", "/nonexistent")
+    id = (await client.post("intake/sessions")).json()["chat"]
+    url = f"intake/sessions/{id}/audio?consent=true"
+    big = b"\x1aE\xdf\xa3" + bytes(6000001)
+    r = await client.post(url, files={"file": ("big.webm", big, "audio/webm")})
+    assert r.status_code == 413
+
+
+async def test_audit_records_only_used_model(client, monkeypatch):
+    from sqlalchemy import select
+
+    from services.api.app import chat as chat_module
+    from services.api.app.db import Audit, sessions
+
+    def fake_predict(text, pack, active, version=None):
+        return dict(
+            category="other",
+            confidence=0.97,
+            top3=[],
+            version="fake-v1",
+            usage="DEMO_ONLY",
+        )
+
+    monkeypatch.setenv("MODEL_VERSION", "fake-v1")
+    monkeypatch.setattr(chat_module, "predict", fake_predict)
+
+    # Lexicon decides -> the unused model must not appear in the audit trail.
+    id = (await client.post("intake/sessions")).json()["chat"]
+    await client.post(
+        f"intake/sessions/{id}/messages",
+        json=dict(text="No water in Central 2 people", version=0),
+    )
+    async with sessions() as db:
+        row = (
+            await db.scalars(
+                select(Audit)
+                .where(Audit.actor == "AI_SYSTEM")
+                .order_by(Audit.created.desc())
+            )
+        ).first()
+    assert "ml_confidence" not in row.decision
+
+    # Lexicon misses -> the model actually ran and is recorded.
+    id2 = (await client.post("intake/sessions")).json()["chat"]
+    await client.post(
+        f"intake/sessions/{id2}/messages",
+        json=dict(text="Something odd happened Central normal 2 people", version=0),
+    )
+    async with sessions() as db:
+        row = (
+            await db.scalars(
+                select(Audit)
+                .where(Audit.actor == "AI_SYSTEM")
+                .order_by(Audit.created.desc())
+            )
+        ).first()
+    assert row.decision["ml_confidence"] == 0.97
+    assert row.decision["model"] == "fake-v1"
+
+
+async def test_ocr_evidence(client, monkeypatch):
+    import base64
+    import hashlib
+    import io
+
+    from PIL import Image
+
+    from services.api.app import sync as sync_module
+
+    stream = io.BytesIO()
+    Image.new("RGB", (4, 4)).save(stream, "PNG")
+    blob = stream.getvalue()
+    path = await draft(client)
+    done = (
+        await client.put(
+            path + "evidence",
+            json=dict(
+                offset=0,
+                data=base64.b64encode(blob).decode(),
+                consent=True,
+                mime="image/png",
+                size=len(blob),
+                digest=hashlib.sha256(blob).hexdigest(),
+            ),
+        )
+    ).json()
+    assert done["complete"]
+    upload_id = done["id"]
+
+    # Provider not configured -> explicit 503.
+    assert (
+        await client.post(f"{path}evidence/{upload_id}/ocr?consent=true")
+    ).status_code == 503
+
+    async def fake_ocr(blob):
+        return "Nanded Water Board Receipt 9876500001"
+
+    monkeypatch.setenv("OCR_SPACE_KEY", "test-key")
+    monkeypatch.setattr(sync_module, "ocr_space", fake_ocr)
+    r = await client.post(f"{path}evidence/{upload_id}/ocr?consent=true")
+    assert r.status_code == 200 and r.json()["cached"] is False
+    text = r.json()["text"]
+    assert "9876500001" not in text and "Water" in text
+
+    # Result is cached per upload; the provider must not be called again.
+    async def boom(blob):
+        raise AssertionError("provider must not be called twice")
+
+    monkeypatch.setattr(sync_module, "ocr_space", boom)
+    r2 = await client.post(f"{path}evidence/{upload_id}/ocr?consent=true")
+    assert r2.json()["cached"] is True and r2.json()["text"] == text
+
+    # Consent is mandatory.
+    assert (await client.post(f"{path}evidence/{upload_id}/ocr")).status_code == 403
+
+    # The officer view carries the masked OCR text alongside the photo.
+    a = (await client.post(path + "confirm", json=intent())).json()
+    await login(client, "officer")
+    ev = (await client.get(f"officer/{a['ref']}/evidence")).json()
+    assert ev[0]["ocr"] == text
+
+
+async def test_link_missing_candidate(client):
+    from sqlalchemy import delete
+
+    from services.api.app.db import Case, Incident, sessions
+
+    a = await create(
+        client, "water", "Central", "water main burst near the old cinema hall"
+    )
+    await drain()
+    b = await create(
+        client, "water", "Central", "water main burst near the old cinema hall"
+    )
+    await drain()
+    case = (await client.get("grievances/" + b["ref"])).json()
+    await login(client, "officer")
+    async with sessions.begin() as db:
+        anchor = await db.get(Case, a["ref"])
+        await db.execute(delete(Incident).where(Incident.id == anchor.incident))
+    r = await client.post("officer/" + b["ref"] + "/link", json=intent(case["version"]))
+    assert r.status_code == 409
+
+
+def test_configure_generates_required_only(tmp_path):
+    import sys
+
+    sys.path.insert(0, "scripts")
+    import configure
+
+    out = tmp_path / ".env"
+    configure.main(out, ".env.example")
+    lines = dict(
+        line.split("=", 1) for line in out.read_text().splitlines() if "=" in line
+    )
+    assert len(lines["DEMO_PASSWORD"]) >= 32
+    assert lines["JWT_KEY"] == lines["JWT_KEY"] and len(lines["JWT_KEY"]) >= 32
+    # Optional external provider keys stay blank.
+    assert lines["SARVAM_API_KEY"] == ""
+    assert lines["OCR_SPACE_KEY"] == ""
+    assert lines["CMD_API_KEY"] == ""
+    assert lines["MODE"] == "development"
+    assert lines["ORCH_LLM_URL"].startswith("https://")
+    assert out.stat().st_mode & 0o777 == 0o600
+
+
+async def test_case_thread_and_callback(client):
+    from sqlalchemy import select
+
+    from services.api.app.db import Action, CaseCallback, sessions
+
+    a = await create(client, "water", "Central", "water outage near the school")
+    ref = a["ref"]
+    op = str(uuid4())
+    msg = (
+        await client.post(
+            f"grievances/{ref}/messages",
+            json=dict(text="Please call 9876543210 about this", operation=op),
+        )
+    ).json()
+    assert "9876543210" not in msg["body"]
+    replay = (
+        await client.post(
+            f"grievances/{ref}/messages",
+            json=dict(text="Please call 9876543210 about this", operation=op),
+        )
+    ).json()
+    assert replay["id"] == msg["id"]
+    assert (
+        await client.post(
+            f"grievances/{ref}/messages",
+            json=dict(text="Different text", operation=op),
+        )
+    ).status_code == 409
+
+    await login(client, "officer")
+    thread = (await client.get(f"officer/{ref}/messages")).json()
+    assert thread["messages"][-1]["body"] == msg["body"]
+    assert (
+        await client.post(
+            f"officer/{ref}/messages",
+            json=dict(text="Inspection scheduled", operation=str(uuid4())),
+        )
+    ).status_code == 200
+    assert (
+        await client.post(
+            f"officer/{ref}/callback-request",
+            json=dict(note="Share a callback number", operation=str(uuid4())),
+        )
+    ).status_code == 200
+
+    await login(client, "citizen")
+    shared = (
+        await client.post(
+            f"grievances/{ref}/callback-consent",
+            json=dict(contact="+91 98765 43210", consent=True, operation=str(uuid4())),
+        )
+    ).json()
+    assert shared["shared"] is True
+
+    await login(client, "officer")
+    contact = (await client.post(f"officer/{ref}/callback-contact", json={})).json()
+    assert contact["contact"] == "+91 98765 43210" and contact["verified_consent"]
+    async with sessions() as db:
+        cb = await db.scalar(select(CaseCallback).where(CaseCallback.ref == ref))
+        assert b"98765" not in cb.encrypted
+        notes = await db.scalars(
+            select(Action).where(Action.ref == ref, Action.kind == "mock_notify")
+        )
+        assert len(list(notes)) >= 2
+
+    await login(client, "citizen")
+    rev = (
+        await client.post(
+            f"grievances/{ref}/callback-revoke", json=dict(operation=str(uuid4()))
+        )
+    ).json()
+    assert rev["shared"] is False
+    await login(client, "officer")
+    assert (
+        await client.post(f"officer/{ref}/callback-contact", json={})
+    ).status_code == 404
+
+    await login(client, "second")
+    assert (await client.get(f"grievances/{ref}/messages")).status_code == 404
+
+
+async def test_restricted_thread_denies_callback(client):
+    a = await create(client, "harassment", "Central", "Threat at the site")
+    ref = a["ref"]
+    await login(client, "reviewer")
+    assert (
+        await client.post(
+            f"officer/{ref}/callback-request",
+            json=dict(note="", operation=str(uuid4())),
+        )
+    ).status_code == 403
+    assert (
+        await client.post(f"officer/{ref}/callback-contact", json={})
+    ).status_code == 403
+    t = (await client.get(f"officer/{ref}/messages")).json()
+    assert t["restricted"] is True and t["callback_allowed"] is False

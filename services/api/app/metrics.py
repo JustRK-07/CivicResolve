@@ -53,6 +53,7 @@ async def models():
         semantic=semantic,
         encoder=os.getenv("E5_VERSION") if semantic else None,
         sarvam_configured=sarvam,
+        ocr=bool(os.getenv("OCR_SPACE_KEY")),
         orchestrator_configured=bool(
             os.getenv("CMD_API_KEY") and os.getenv("ORCH_LLM_URL")
         ),

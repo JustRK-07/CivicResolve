@@ -10,7 +10,7 @@ A multilingual civic grievance chatbot for HackFusion 4.0. Citizens report issue
 |---|---:|---:|
 | Category macro-F1 (exact 80-row holdout) | `0.4762` (`cov@0.90=0.0`) | **`0.8217`** local `E5-base` (`100%` prec @ `42.5%` cov) · `0.8750` Sarvam · **`1.0000`** `deepseek-v4-flash` |
 | Category macro-F1 (LOTO-51 templates) | `0.235` (`Top-3: 0.353`) | **`0.8453`** (`Top-3: 0.9608`) local `E5-base` |
-| Multilingual 66 queries (MR/HI/mix/EN) | `0.183` | **`0.874`** local `E5-base` · `0.9687` Sarvam · **`1.0000`** `deepseek-v4-flash` |
+| Multilingual 66 queries (MR/HI/mix/EN) | `0.183` | **`0.874`** v1 / **`0.9166`** v2 (in-repo) local `E5-base` · `0.9687` Sarvam · **`1.0000`** `deepseek-v4-flash` |
 | Contextual RAG (`pgvector`, 673 rows) | `R@1 0.157 / R@3 0.333` | **LOTO-EN `R@1 0.706 / R@3 0.922`** · **Multi-66 `R@1 0.894 / R@3 0.985`** |
 | Voice STT (MR / HI / EN WebM & M4A) | Unavailable | **Sarvam `saaras:v4` (`409–565 ms`, exact)** + local **`faster-whisper-small` (`int8` CPU)** fallback |
 | Observability | Local events only | **Live Langfuse v2 (`:3090`, 6 spans)** + Prometheus (`:9098`) / Grafana (`:3080`) |
@@ -58,15 +58,21 @@ docker compose --profile langfuse up -d --wait langfuse-db langfuse
 # 3. Train models, build full ML stack (torch+cpu, E5, Whisper), and reindex pgvector
 make pack
 
-# 4. Launch hardened Electron desktop client
+# 4. (Optional, development only) Seed synthetic officer-verified regional advisories for the Area Map
+docker compose -f compose.yaml -f compose.pack.yaml exec -T api python -m services.api.app.advisories --seed-demo
+
+# 5. Launch hardened Electron desktop client
 npm run desktop
 ```
 
-For lightweight starter fixtures without `Datasets/`, run `make up` instead of `make pack`. All development accounts share the generated `DEMO_PASSWORD` in your ignored `.env` (`citizen`, `second`, `water`, `lead`, `safety`, `routing`). Never use real citizen data or real passwords.
+For lightweight starter fixtures without `Datasets/`, run `make up` instead of `make pack`. All development accounts share the generated `DEMO_PASSWORD` in your ignored `.env` (`citizen`, `second`, `water`, `lead`, `safety`, `routing`, plus the regional-demo supervisors `roads`, `lights`, `sanitation`, `transport`). Never use real citizen data or real passwords.
 
-Optional providers (strictly configured via ignored `.env`; never committed):
+The desktop **Area Map** tab (also `Ctrl+M`) shows the 16-taluka schematic Nanded map with officer-verified regional advisories, ETA states (`On track` / `Delayed` / `Verified Done`), k-anonymized active-problem counts (`>= 3` only), feedback buttons, and chat integration ("What is going on in Bhokar?" returns a grounded status card with **Open on map**). All advisory content is synthetic and verified only by signed-in human staff.
+
+Optional providers (configured only by pasting real keys into the ignored `.env`; `make setup` leaves them blank):
 - `SARVAM_API_KEY` + `VOICE_PROVIDER=auto`: enables `saaras:v4` STT (with offline `faster-whisper-small` fallback) and `sarvam-105b-conversations` masked fallback classifier.
 - `CMD_API_KEY` + `ORCH_LLM_URL` + `ORCH_LLM_MODEL=deepseek/deepseek-v4-flash`: enables optional redacted LangGraph officer triage synthesis (strictly skipped on restricted cases) and fallback classification.
+- `OCR_SPACE_KEY`: enables consent-gated evidence photo OCR via the OCR.space free API (Latin-script text only per provider docs; 1 MB free-tier limit handled by in-process downscaling; masked output stored encrypted and shown in officer evidence view).
 - Local model weights (`models/multilingual-e5-base`, `models/faster-whisper-small`), trained artifacts (`artifacts/`), `Datasets/`, `.env`, installers, and APKs are excluded from Git.
 
 ## Repository Map
@@ -75,12 +81,12 @@ Optional providers (strictly configured via ignored `.env`; never committed):
 |---|---|
 | `apps/desktop` | Hardened Electron, React, Vite, Tailwind, Motion, `safeStorage` SQLite cache |
 | `apps/mobile` | Expo SDK 55 Router, recording, photo evidence, location, SQLCipher, Hermes `query-string` shim |
-| `packages` | Shared `@civic/contracts` sync/state client & `@civic/design` MR/HI/EN locale tokens |
-| `services/api/app` | Auth, PII privacy guard, policy gates, multilingual intake, hybrid STT, contextual `pgvector` RAG, LangGraph orchestrator, outbox commands, replay/SSE |
+| `packages` | Shared `@civic/contracts` sync/state client, `@civic/design` MR/HI/EN locale tokens and the bundled schematic `nandedMap.ts` taluka geometry (offline, no tiles/SDK) |
+| `services/api/app` | Auth, PII privacy guard, policy gates, multilingual intake, hybrid STT, contextual `pgvector` RAG, LangGraph orchestrator, outbox commands, replay/SSE, regional advisories feed (`regions.py`, `advisories.py`) |
 | `services/worker` | Celery outbox pump, dispatch, SLA/vault scanner, pgvector indexing |
 | `ml` | Reproducible SHA-256 JSON classifier (`char` & `E5-base exemplar-max`) and leak-free SLA diagnostic |
 | `infra` | Prometheus and Grafana provisioning |
-| `tests` / `scripts` | 31 regression tests, graph benchmark, load driver, Electron demo automation |
+| `tests` / `scripts` | 50 regression tests, graph benchmark, load driver, Electron demo + Area Map click-through (`map-e2e.mjs`) automation |
 
 ## Remaining External Items
 

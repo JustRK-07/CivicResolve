@@ -1,40 +1,62 @@
-"""Suggestions, never the authority for policy flags."""
+"""Suggestions, never the authority for policy flags.
+
+Patterns use explicit boundaries: ASCII alternatives get a leading word
+boundary (so "ration" no longer matches inside "corporation"), Devanagari
+alternatives get a leading script lookbehind, and stems that false-trigger
+inside longer words ("दिवा" in "दिवाळी", "water" in "waterlogging") get a
+targeted guard. More specific categories are listed before the generic water
+entry so "waterlogging"/"drain water" resolve to drainage, not supply.
+"""
 
 import re
 
 phrases = {
-    "C001": "pothole|खड्ड|गड्ढ",
-    "C002": "sidewalk|footpath|फुटपाथ",
-    "C003": "pipeline|leaking pipe|पाइप|गळती",
-    "C005": "dirty water|quality of water|दूषित|गंदा पानी",
-    "C004": "water|पाणी|पानी|paani|pani",
-    "C006": "waste collection|garbage|कचरा",
-    "C007": "dumping|litter",
-    "C008": "drain|नाली|गटार",
-    "C009": "street ?light|दिवा",
-    "C010": "exposed wire|electric shock",
-    "C011": "health cent",
-    "C012": "sanitation",
-    "C013": "certificate|प्रमाणपत्र",
-    "C014": "land record",
-    "C015": "panchayat|पंचायत",
-    "C016": "public park",
-    "C017": "harass|छळ|उत्पीड",
-    "C018": "child|बाल",
-    "C019": "welfare",
-    "C020": "school|शाळा",
-    "C021": "bus stop|bus shelter",
-    "C022": "agricultur",
-    "C023": "canal|irrigation",
-    "C024": "veterinary",
-    "C025": "ration",
-    "C026": "threat|धमकी",
-    "C027": "flood",
-    "C028": "wrong department|चुकीच्या विभाग|गलत विभाग",
-    "C029": "repeated unresolved",
-    "C030": "confidential medical",
+    "C001": r"\bpothole|खड्ड|गड्ढ",
+    "C002": r"\bsidewalk|\bfootpath|फुटपाथ",
+    "C003": r"\bpipeline|\bleaking pipe\b|\bpipe\b|पाइप|गळती",
+    "C005": r"\bdirty water\b|\bquality of water\b|दूषित|गंदा पानी",
+    "C008": r"\bdrain|नाली|गटार",
+    "C027": r"\bflood",
+    "C004": r"\bwater(?!log)|पाणी|पानी|paani|pani",
+    "C006": r"\bwaste collection|\bgarbage|कचरा",
+    "C007": r"\bdumping|\blitter",
+    "C009": r"\bstreet ?light|दिवा(?![\u0900-\u097f])",
+    "C010": r"\bexposed wire|\belectric shock",
+    "C011": r"\bhealth cent",
+    "C012": r"\bsanitation",
+    "C013": r"\bcertificate|प्रमाणपत्र",
+    "C014": r"\bland record",
+    "C015": r"\bpanchayat|पंचायत",
+    "C016": r"\bpublic park",
+    "C017": r"\bharass|छळ|उत्पीड",
+    "C018": r"\bchild|बाल",
+    "C019": r"\bwelfare",
+    "C020": r"\bschool|शाळा",
+    "C021": r"\bbus stop|\bbus shelter",
+    "C022": r"\bagricultur",
+    "C023": r"\bcanal|\birrigation",
+    "C024": r"\bveterinary",
+    "C025": r"\bration",
+    "C026": r"\bthreat|धमकी",
+    "C028": r"\bwrong department|चुकीच्या विभाग|गलत विभाग",
+    "C029": r"\brepeated unresolved",
+    "C030": r"\bconfidential medical",
 }
 
 
 def suggest(text):
     return next((k for k, v in phrases.items() if re.search(v, text, re.I)), None)
+
+
+def keywords():
+    """Lowercased literal keyword tokens from the table. Callers pass these to
+    privacy.mask(protect=…) so civic nouns and category words survive masking
+    instead of being eaten by the bare-pronoun PERSON rule."""
+    out = set()
+    for value in phrases.values():
+        for alt in value.split("|"):
+            alt = re.sub(r"\\[bB]|\(\?!log\)|\(\?![^)]*\)|\(\?<![^)]*\)", "", alt)
+            alt = alt.strip().casefold()
+            if alt and alt.isprintable():
+                out.add(alt)
+    return frozenset(out)

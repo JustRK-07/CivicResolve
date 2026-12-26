@@ -1,3 +1,4 @@
+import os
 from collections import defaultdict, deque
 from time import monotonic
 
@@ -11,10 +12,20 @@ from .chat import router as chat_router
 from .db import Current, database
 from .metrics import latency, requests
 from .metrics import router as metrics_router
+from .regions import router as regions_router
 from .sync import router as sync_router
+from .thread import router as thread_router
 from .tools import router as tools_router
 
-app = FastAPI(title="CivicResolve")
+# API schema/docs stay enabled in development and disappear outside it.
+development = os.getenv("MODE", "development") == "development"
+
+app = FastAPI(
+    title="CivicResolve",
+    docs_url="/docs" if development else None,
+    redoc_url=None,
+    openapi_url="/openapi.json" if development else None,
+)
 
 
 @app.get("/health/live")
@@ -60,7 +71,7 @@ async def guard(request, call_next):
     while q and q[0] < t - 60:
         q.popleft()
     if len(q) >= (15 if login else 300):
-        return JSONResponse({}, 429)
+        return JSONResponse({}, 429, headers={"Retry-After": "60"})
     q.append(t)
     if request.method in ("PUT", "POST"):
         length = request.headers.get("content-length", "")
@@ -76,3 +87,5 @@ async def guard(request, call_next):
 app.include_router(chat_router)
 app.include_router(tools_router)
 app.include_router(sync_router)
+app.include_router(thread_router)
+app.include_router(regions_router)

@@ -111,7 +111,9 @@ async def retrieve(db, c):
             ((float(s), k) for k, s, hdesc in rows if not mask(hdesc).risky),
             reverse=True,
         )
-        return [k for s, k in ranked[:3] if s >= float(os.getenv("E5_MIN_SCORE", "0.75"))]
+        return [
+            k for s, k in ranked[:3] if s >= float(os.getenv("E5_MIN_SCORE", "0.78"))
+        ]
     # Search all non-sensitive, non-hidden history across the active pack (not a single taluka).
     rows = await db.scalars(
         select(History)

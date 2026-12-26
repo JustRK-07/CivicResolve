@@ -1,5 +1,6 @@
 """Durable, private command handlers. Never accept a tool name over HTTP."""
 
+import logging
 import random
 from datetime import timedelta
 from typing import Literal
@@ -9,6 +10,7 @@ from sqlalchemy import delete, select
 from .db import (
     Action,
     Case,
+    CaseCallback,
     Chat,
     Incident,
     Operation,
@@ -33,6 +35,8 @@ from .domain import (
 from .graph import run_graph
 
 Tool = Literal["triage", "dispatch", "perform", "verify"]
+
+log = logging.getLogger("civic.actions")
 
 
 async def status(db, c, state, actor="AI_SYSTEM"):
@@ -201,6 +205,7 @@ async def deliver(id):
     try:
         await execute(id)
     except Exception:
+        log.exception("outbox delivery failed task=%s", id)
         async with sessions.begin() as db:
             row = await db.get(Outbox, id, with_for_update=True)
             if not row or row.state == "sent":
@@ -212,6 +217,13 @@ async def deliver(id):
             audit(db, case, "AI_SYSTEM", "delivery " + row.state, task=row.kind)
             if row.state == "dead" and case.version == row.version:
                 await status(db, case, "HUMAN_REVIEW")
+            log.warning(
+                "task=%s kind=%s state=%s attempts=%d",
+                id,
+                row.kind,
+                row.state,
+                row.attempts,
+            )
 
 
 async def reserve():
@@ -239,6 +251,7 @@ async def scan(at=None):
 
         await db.execute(update(Chat).where(Chat.vault.in_(expired)).values(vault=None))
         await db.execute(delete(Vault).where(Vault.expires <= at))
+        await db.execute(delete(CaseCallback).where(CaseCallback.expires <= at))
         rows = await db.scalars(
             select(Case)
             .where(

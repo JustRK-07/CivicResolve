@@ -33,6 +33,11 @@ All measurements below were executed directly on this repository and synthetic H
 
 *Calibration note*: Temperature scaling (`T=0.006713` for deployed `E5-base`, nested `holdout_temperature=0.008411` for Protocol A) was fitted strictly on non-test data. Earlier `deepseek/deepseek-v4-flash` runs with `max_tokens=64` hit `0.8077` (A) / `0.4650` (C) purely from reasoning truncation (`0` wrong non-empty predictions); raising `max_tokens` to `512` resolved all truncations.
 
+### Reproducible re-verification: sweep and Protocol C v2 (26 Dec 2026)
+
+- **LOTO-51 sweep** (`python -m ml.pipeline sweep --folder Datasets`, argmax macro-F1 is temperature-invariant): aggregation ∈ {`max`, `lse` τ=0.02/0.05/0.1, `topk` k=2/3} × α ∈ {0.3 … 0.8}. Best: deployed `max`, α = 0.60 → **`0.8453`**; `topk` ties at `0.8453` (≤ 3 templates/class); best `lse` = `0.8293`. Retraining with the deployed config reproduces artifact `e52eb4b1...` **bit-identically**.
+- **Protocol C v2** (`ml/eval_protocol_c_v2.json`, 66 fresh paraphrases across all 25 non-sensitive classes; 25 MR / 25 HI / 8 mix / 8 EN; never used in training or tuning): macro-F1 **`0.9166`** — `en 1.0000`, `hi 0.9467`, `mix 1.0000`, `mr 0.8400`; coverage at threshold `0.84` = `0.697`; precision at threshold = `1.0000`. Reproduce: `uv run python -m ml.pipeline evaluate --e5 --queries ml/eval_protocol_c_v2.json`. (The earlier "Multi-66" column above is the original diagnostic set v1, retained for comparison.)
+
 ## 3. Semantic Retrieval Benchmark (`pgvector` Contextual RAG)
 
 Evaluated over all `51` unique non-sensitive templates across the active pack (previously `retrieval.py` mistakenly filtered to a single taluka UUID of ~1–2 rows):
@@ -93,4 +98,4 @@ See [performance.md](performance.md) for full LangGraph branch-overlap (`14.56 m
 | PII masking over-masking | `1/800` template wiped (`C006` → `[ADDRESS_1].`) | **`0/800`** wiped; `30/30` edge-case checks pass |
 | Android APK | Prebuild only | **`app-release.apk` (`74 MB`, v2 signed, SQLCipher + Hermes `arm64-v8a`/`x86_64`)** |
 | Langfuse tracing | Unconfigured | **Live `langfuse:2` (`:3090`), 6/6 spans verified** |
-| Automated tests | `29` pytest + typechecks | **`31` pytest + lint + Prettier + both strict typechecks** |
+| Automated tests | `29` pytest + typechecks | **`50` pytest + lint + Prettier + both strict typechecks** |

@@ -12,6 +12,7 @@ export type Draft = {
   zone: string;
   urgency: string;
   affected: number | null;
+  consent?: boolean;
   missing?: string[];
   entities?: string[];
 };
@@ -40,6 +41,7 @@ export type Ticket = {
   evidence?: string[];
   last_action?: string;
   priority?: number;
+  unmask?: boolean;
 };
 export type Activity = {
   seq: number;
@@ -55,6 +57,10 @@ export type Activity = {
     decision?: string;
     id?: string;
     evidence?: string[];
+    advisories?: RegionalAdvisory[];
+    clusters?: RegionCluster[];
+    eta?: string | null;
+    verified_count?: number;
   };
 };
 export type Catalog = {
@@ -67,7 +73,91 @@ export type Catalog = {
     department: string;
   }[];
 };
-type Session = { account: string; role: string; token: string };
+type Session = {
+  account: string;
+  role: string;
+  dept?: string | null;
+  zone?: string | null;
+  token: string;
+};
+export type RegionSummary = {
+  zone: string;
+  active_advisories: number;
+  verified_advisories: number;
+  overdue_advisories: number;
+  suppressed_aggregate_count: number;
+  top_severity: string | null;
+  next_eta: string | null;
+  last_updated: string | null;
+  categories?: string[];
+  data_origin: "SYNTHETIC_DEMO";
+};
+export type RegionalAdvisory = {
+  id: string;
+  zone: string;
+  department: string;
+  category: string | null;
+  title: string;
+  body: string;
+  translations?: Record<string, { title: string; body: string }>;
+  severity: string;
+  status: string;
+  estimated_completion_at: string | null;
+  eta_state: "ON_TRACK" | "OVERDUE" | "RESOLVED" | "UNKNOWN";
+  verified: boolean;
+  verified_by_role: string | null;
+  verified_by_dept: string | null;
+  verified_label: string | null;
+  verified_at: string | null;
+  audit_ref: string | null;
+  confirm_fixed_count: number;
+  confirm_active_count: number;
+  my_vote: string | null;
+  version: number;
+  updated: string | null;
+};
+export type RegionCluster = {
+  category: string;
+  label: string;
+  count: number;
+  status_summary: string;
+  earliest_demo_sla?: string | null;
+  latest_demo_sla?: string | null;
+  suppressed_below_k?: boolean;
+};
+export type RegionDetail = {
+  zone: string;
+  advisories: RegionalAdvisory[];
+  clusters: RegionCluster[];
+  last_sync: string;
+  next_eta?: string | null;
+  verified_count?: number;
+  suppressed_below_k?: boolean;
+  data_origin?: string;
+  offline?: boolean;
+};
+export type PublishBody = {
+  title_en: string;
+  title_mr: string;
+  title_hi: string;
+  body_en: string;
+  body_mr: string;
+  body_hi: string;
+  severity: string;
+  status: string;
+  category?: string | null;
+  incident_id?: string | null;
+  estimated_completion_at?: string | null;
+  published?: boolean;
+};
+export type VerifyBody = {
+  version: number;
+  status?: string;
+  estimated_completion_at?: string | null;
+  body_en?: string;
+  body_mr?: string;
+  body_hi?: string;
+};
 export type Vault = {
   load: (a: string) => Promise<string | null>;
   write: (a: string, value: string | null) => Promise<void>;
@@ -99,6 +189,9 @@ type Cache = {
   local: Chat[];
   events: Activity[];
   audio?: { base64: string; mime: string };
+  regions?: RegionSummary[];
+  region?: RegionDetail | null;
+  regionsAt?: number;
 };
 const empty = (): Cache => ({
   stamp: 0,
@@ -106,6 +199,9 @@ const empty = (): Cache => ({
   pending: [],
   local: [],
   events: [],
+  regions: [],
+  region: null,
+  regionsAt: 0,
 });
 export function fields(d: Partial<Draft>): Draft {
   return {
@@ -114,6 +210,7 @@ export function fields(d: Partial<Draft>): Draft {
     zone: d.zone ?? "",
     affected: d.affected ?? null,
     urgency: d.urgency ?? "unknown",
+    consent: d.consent ?? false,
   };
 }
 function suggestion(text: string, catalog?: Catalog) {
@@ -240,6 +337,94 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     setRemote(h);
     update({ cases: c, catalog: k, stamp: Date.now() });
   }
+  async function refreshRegions(silent = false) {
+    try {
+      const rows = await request<RegionSummary[]>("regions");
+      if (auth !== user.current) return;
+      update({ regions: rows, regionsAt: Date.now() });
+    } catch (e) {
+      if (silent || cache.current.regions?.length) return;
+      throw e;
+    }
+  }
+  async function fetchRegion(zone: string) {
+    const detail = await request<RegionDetail>(
+      "regions/" + encodeURIComponent(zone),
+    );
+    if (auth !== user.current) return;
+    update({ region: { ...detail, offline: false } });
+  }
+  function loadRegions() {
+    return run(() => refreshRegions());
+  }
+  function loadRegion(zone: string) {
+    return run(async () => {
+      try {
+        await fetchRegion(zone);
+      } catch (e) {
+        const cached = cache.current.region;
+        if (cached && cached.zone === zone) {
+          update({ region: { ...cached, offline: true } });
+          return;
+        }
+        throw e;
+      }
+    });
+  }
+  function voteAdvisory(
+    zone: string,
+    id: string,
+    vote: "STILL_ACTIVE" | "FIXED_CONFIRMED",
+  ) {
+    return run(async () => {
+      await request(
+        "regions/" +
+          encodeURIComponent(zone) +
+          "/advisories/" +
+          id +
+          "/feedback",
+        { vote, operation: uuid() },
+      );
+      await fetchRegion(zone);
+      await refreshRegions(true);
+    });
+  }
+  function publishAdvisory(zone: string, body: PublishBody) {
+    return run(async () => {
+      await request("regions/" + encodeURIComponent(zone) + "/advisories", {
+        ...body,
+        confirm: true,
+        operation: uuid(),
+      });
+      await fetchRegion(zone);
+      await refreshRegions(true);
+    });
+  }
+  function verifyAdvisory(zone: string, id: string, body: VerifyBody) {
+    return run(async () => {
+      await request(
+        "regions/" + encodeURIComponent(zone) + "/advisories/" + id + "/verify",
+        { ...body, confirm: true, operation: uuid() },
+      );
+      await fetchRegion(zone);
+      await refreshRegions(true);
+    });
+  }
+  function regionPrompt(zone: string, mode: "ask" | "report") {
+    return run(async () => {
+      const h = await request<{ chat: string }>("intake/sessions", {});
+      select(h.chat);
+      const text =
+        mode === "ask" ? `What is going on in ${zone}?` : `Problem in ${zone}`;
+      await request("intake/sessions/" + h.chat + "/messages", {
+        text,
+        version: 0,
+      });
+      type("");
+      await refresh();
+      await sync();
+    });
+  }
   async function sync() {
     if (!auth || auth !== user.current || !ready.current || polling.current)
       return;
@@ -250,6 +435,16 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
       if (user.current !== auth) return;
       if (batch.length)
         update({ events: [...cache.current.events, ...batch].slice(-1000) });
+      if (batch.some((e) => e.kind === "region.advisory")) {
+        // Officer published/verified an advisory: refresh any region view.
+        try {
+          await refreshRegions(true);
+          if (cache.current.region?.zone)
+            await fetchRegion(cache.current.region.zone);
+        } catch {
+          /* transient; next poll retries */
+        }
+      }
       connect(true);
       let changed = false;
       for (const item of cache.current.pending) {
@@ -475,17 +670,20 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     if (isLocal) throw Error("Sync this draft before uploading evidence");
     const id = chat || (await session());
     let offset = 0;
+    let done: { id: string; offset: number; complete: boolean } | undefined;
     while (offset < size) {
       const chunk = base64.slice((offset / 3) * 4, (offset / 3) * 4 + 256000);
-      const result = await request<{ offset: number }>(
+      done = await request<{ id: string; offset: number; complete: boolean }>(
         "intake/sessions/" + id + "/evidence",
         { digest, size, offset, mime, data: chunk, consent: true },
         "PUT",
       );
-      if (result.offset <= offset) throw Error("Upload stalled");
-      offset = result.offset;
+      if (done.offset <= offset) throw Error("Upload stalled");
+      offset = done.offset;
     }
+    if (!done) throw Error("Upload empty");
     await sync();
+    return done;
   }
   function resolveConflict(id: string) {
     update({ pending: pending.filter((x) => x.op.local !== id) });
@@ -524,6 +722,15 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     action,
     resolveConflict,
     upload,
+    regions: snapshot.regions ?? [],
+    region: snapshot.region ?? null,
+    regionsAt: snapshot.regionsAt ?? 0,
+    loadRegions,
+    loadRegion,
+    voteAdvisory,
+    publishAdvisory,
+    verifyAdvisory,
+    regionPrompt,
     audio: snapshot.audio,
     storeAudio: (audio?: Cache["audio"]) => update({ audio }),
     signin: (account: string, password: string) =>

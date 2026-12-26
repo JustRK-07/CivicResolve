@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import os
 
 from celery import Celery
@@ -6,6 +7,8 @@ from dotenv import load_dotenv
 
 from services.api.app.actions import deliver, reserve, scan
 from services.api.app.db import engine
+
+log = logging.getLogger("civic.worker")
 
 load_dotenv()
 app = Celery("civic", broker=os.environ["REDIS_URL"])
@@ -41,7 +44,10 @@ def run(coro):
 
 @app.task
 def pump():
-    for id in run(reserve()):
+    ids = run(reserve())
+    if ids:
+        log.info("pump reserved=%d", len(ids))
+    for id in ids:
         send.delay(id)
 
 

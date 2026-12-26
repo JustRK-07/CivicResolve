@@ -6,10 +6,11 @@ from datetime import timedelta
 import jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import HTTPBearer
 from pydantic import Field
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from .db import (
     Action,
@@ -50,6 +51,18 @@ class Login(Input):
     password: str = Field(max_length=200)
 
 
+_decoy_hash = None
+
+
+def decoy():
+    # Unknown accounts still perform one Argon2 verification so login timing
+    # does not reveal which account names exist.
+    global _decoy_hash
+    if _decoy_hash is None:
+        _decoy_hash = PasswordHasher().hash("civicresolve-decoy-password")
+    return _decoy_hash
+
+
 def key():
     secret = os.environ["JWT_KEY"]
     require(len(secret) >= 32, 503)
@@ -60,16 +73,19 @@ def key():
 async def login(body: Login, db=DB):
     user = await db.get(User, body.account)
     try:
-        require(
-            user
-            and await to_thread(PasswordHasher().verify, user.password, body.password),
-            401,
-        )
+        if user:
+            ok = await to_thread(PasswordHasher().verify, user.password, body.password)
+        else:
+            await to_thread(PasswordHasher().verify, decoy(), body.password)
+            ok = False
+        require(ok, 401)
     except VerificationError:
         require(False, 401)
     return dict(
         account=user.id,
         role=user.role,
+        dept=user.dept,
+        zone=user.zone,
         token=jwt.encode(
             dict(sub=user.id, exp=now() + timedelta(hours=1), aud="civic"),
             key(),
@@ -137,7 +153,13 @@ async def draft(id: str, body: Draft, db=DB, u=AUTH):
 @router.post("/intake/sessions/{id}/confirm")
 async def confirm(id: str, body: Confirm, db=DB, u=AUTH):
     await db.get(User, u.id, with_for_update={"key_share": True})
-    return await submit(db, u, await scoped_chat(db, u, id), body)
+    try:
+        return await submit(db, u, await scoped_chat(db, u, id), body)
+    except IntegrityError:
+        # Concurrent double confirmation on SQLite (no row locks) surfaces as a
+        # recoverable conflict instead of a 500. PostgreSQL serializes on the
+        # account lock above and replays the saved receipt.
+        raise HTTPException(409, "conflict, retry") from None
 
 
 @router.get("/grievances")
@@ -182,6 +204,18 @@ async def queue(db=DB, u=AUTH):
     )
     rows = rows.all()
     permitted = [c.id for c, d in rows if can_review(u, c, d)]
+    permitted_chats = [c.chat for c, d in rows if c.id in set(permitted)]
+    vaults = (
+        set(
+            await db.scalars(
+                select(Chat.id).where(
+                    Chat.id.in_(permitted_chats), Chat.vault.is_not(None)
+                )
+            )
+        )
+        if permitted_chats
+        else set()
+    )
     info = {}
     for a in await db.scalars(
         select(Action).where(Action.ref.in_(permitted)).order_by(Action.created)
@@ -209,6 +243,7 @@ async def queue(db=DB, u=AUTH):
             description=c.details["description"],
             confidence=c.details["confidence"],
             incident=c.incident,
+            unmask=c.chat in vaults,
         )
         for c, d in rows
         if can_review(u, c, d)

@@ -1,9 +1,25 @@
-import { statusLabel } from "@civic/design";
 import { createRoot } from "react-dom/client";
 import { useEffect, useRef, useState } from "react";
 import { MotionConfig, motion } from "motion/react";
-import { labels, Locale, welcome } from "@civic/design";
-import { Client, fields, useChat, Vault, Ticket } from "@civic/contracts";
+import {
+  labels,
+  Locale,
+  MAP_VIEWBOX,
+  nandedTalukas,
+  statusLabel,
+  talukaName,
+  welcome,
+} from "@civic/design";
+import {
+  Client,
+  fields,
+  useChat,
+  Vault,
+  Ticket,
+  Activity as ActivityEvent,
+  RegionalAdvisory,
+  RegionSummary,
+} from "@civic/contracts";
 import {
   Activity,
   ArrowUp,
@@ -147,6 +163,16 @@ function DraftCard({ c, t }: { c: Client; t: string[] }) {
           ? "Local · " + h.chat
           : t[26] + " " + (h.draft.entities ?? []).join(" ")}
       </small>
+      {!c.isLocal && (h.draft.entities ?? []).length > 0 && (
+        <label className="row">
+          <input
+            type="checkbox"
+            checked={!!d.consent}
+            onChange={(e) => set({ ...d, consent: e.target.checked })}
+          />
+          {t[31]}
+        </label>
+      )}
       <button
         className="primary"
         disabled={!valid || c.busy}
@@ -274,7 +300,7 @@ function Correction({ c, r }: { c: Client; r: Ticket }) {
     </details>
   );
 }
-function Staff({ c }: { c: Client }) {
+function Staff({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
   const [alerts, show] = useState<{ kind: string; ref: string }[]>([]),
     [groups, group] = useState<
       { category: string; zone: string; incidents: number }[]
@@ -290,6 +316,9 @@ function Staff({ c }: { c: Client }) {
     <div className="scroll">
       <div className="content">
         <h2>Review queue</h2>
+        {["officer", "supervisor"].includes(c.auth?.role ?? "") && (
+          <AreaUpdates c={c} t={t} lang={lang} />
+        )}
         {groups.map((r) => (
           <p key={r.category}>
             {r.zone} · {r.category} · {r.incidents} incidents
@@ -332,6 +361,24 @@ function Staff({ c }: { c: Client }) {
               <Evidence c={c} r={r} />
             </details>
             <Correction c={c} r={r} />
+            {r.unmask && (
+              <button
+                onClick={() =>
+                  c.run(async () => {
+                    const details = await c.request<
+                      Record<string, [string, number]>
+                    >("officer/" + r.ref + "/unmask", {});
+                    alert(
+                      Object.entries(details)
+                        .map(([tag, value]) => tag + ": " + value[0])
+                        .join("\n"),
+                    );
+                  })
+                }
+              >
+                {t[33]}
+              </button>
+            )}
             {r.duplicate && !r.incident && r.state === "HUMAN_REVIEW" && (
               <button onClick={() => c.action(r, "link")}>
                 Confirm group · {r.duplicate.score}
@@ -349,15 +396,18 @@ function Staff({ c }: { c: Client }) {
   );
 }
 function Evidence({ c, r }: { c: Client; r: Ticket }) {
-  const [photos, set] = useState<{ id: string; jpeg: string }[]>();
+  const [photos, set] =
+    useState<{ id: string; jpeg: string; ocr?: string | null }[]>();
   return photos ? (
     photos.length ? (
       photos.map((p) => (
-        <img
-          key={p.id}
-          src={"data:image/jpeg;base64," + p.jpeg}
-          alt="Unverified evidence"
-        />
+        <div key={p.id}>
+          <img
+            src={"data:image/jpeg;base64," + p.jpeg}
+            alt="Unverified evidence"
+          />
+          {p.ocr && <small>{p.ocr}</small>}
+        </div>
       ))
     ) : (
       "No photos"
@@ -380,6 +430,8 @@ function Composer({ c, t }: { c: Client; t: string[] }) {
     [photo, preview] = useState<File>(),
     [url, src] = useState("");
   const cancel = useRef(false);
+  const [uploadId, setUploadId] = useState<string>();
+  useEffect(() => setUploadId(undefined), [c.chat]);
   useEffect(() => {
     if (!photo) return;
     const u = URL.createObjectURL(photo);
@@ -452,7 +504,8 @@ function Composer({ c, t }: { c: Client; t: string[] }) {
       reader.onload = () => resolve(String(reader.result).split(",")[1]);
       reader.readAsDataURL(photo);
     });
-    await c.upload(raw, hash, photo.type, photo.size);
+    const done = await c.upload(raw, hash, photo.type, photo.size);
+    setUploadId(done.id);
     preview(undefined);
   }
   return (
@@ -482,6 +535,27 @@ function Composer({ c, t }: { c: Client; t: string[] }) {
             }
           >
             Transcribe saved recording
+          </button>
+        )}
+        {uploadId && (
+          <button
+            onClick={() =>
+              c.run(async () => {
+                if (!confirm(t[32] + "?")) return;
+                const done = await c.request<{ text: string }>(
+                  "intake/sessions/" +
+                    c.chat +
+                    "/evidence/" +
+                    uploadId +
+                    "/ocr?consent=true",
+                  {},
+                );
+                c.type(done.text);
+                setUploadId(undefined);
+              })
+            }
+          >
+            {t[32]}
           </button>
         )}
         <textarea
@@ -556,6 +630,731 @@ function Composer({ c, t }: { c: Client; t: string[] }) {
     </footer>
   );
 }
+function localAdvisory(a: RegionalAdvisory, lang: Locale) {
+  const tr = a.translations?.[lang];
+  return { title: tr?.title || a.title, body: tr?.body || a.body };
+}
+function duration(ms: number, lang: Locale) {
+  const totalH = Math.floor(ms / 3600000);
+  const d = Math.floor(totalH / 24);
+  const h = totalH % 24;
+  const m = Math.floor((ms % 3600000) / 60000);
+  if (lang === "en") return d ? `${d}d ${h}h` : `${h}h ${m}m`;
+  return d ? `${d}दि ${h}तास` : `${h}तास ${m}मि`;
+}
+function etaStatus(a: RegionalAdvisory, t: string[], lang: Locale) {
+  if (a.status === "RESOLVED" || a.eta_state === "RESOLVED") return t[38];
+  if (a.status === "CANCELLED") return "—";
+  if (a.eta_state === "UNKNOWN" || !a.estimated_completion_at)
+    return `${t[59]} —`;
+  const ms = new Date(a.estimated_completion_at).getTime() - Date.now();
+  if (a.eta_state === "OVERDUE" || ms < 0)
+    return (
+      t[37] + (lang === "en" ? " by " : " ") + duration(Math.abs(ms), lang)
+    );
+  return (
+    t[36] + " · " + (lang === "en" ? "Est. done in " : "") + duration(ms, lang)
+  );
+}
+function AdvisoryCard({
+  c,
+  t,
+  lang,
+  zone,
+  a,
+}: {
+  c: Client;
+  t: string[];
+  lang: Locale;
+  zone: string;
+  a: RegionalAdvisory;
+}) {
+  const [openVerify, setOpen] = useState(false);
+  const local = localAdvisory(a, lang);
+  return (
+    <article className="advisory">
+      <div className="row wrap">
+        <span className={"pill sev-" + a.severity.toLowerCase()}>
+          {a.severity}
+        </span>
+        <span className="pill">{a.status}</span>
+        <span
+          className={
+            "pill " +
+            (a.eta_state === "RESOLVED"
+              ? "ok"
+              : a.eta_state === "OVERDUE"
+                ? "bad"
+                : "")
+          }
+        >
+          {etaStatus(a, t, lang)}
+        </span>
+      </div>
+      <h4>{local.title}</h4>
+      <p>{local.body}</p>
+      {a.estimated_completion_at && (
+        <small>
+          {t[59]}: {new Date(a.estimated_completion_at).toLocaleString()}
+        </small>
+      )}
+      {a.verified && (
+        <div>
+          <button
+            className="verified"
+            aria-expanded={openVerify}
+            onClick={() => setOpen(!openVerify)}
+          >
+            <ShieldCheck /> {t[39]}: {a.verified_label}
+          </button>
+          {openVerify && (
+            <small className="audit">
+              {a.verified_by_role} · {a.verified_by_dept} · UTC{" "}
+              {a.verified_at ? new Date(a.verified_at).toISOString() : ""} ·{" "}
+              {a.verified_at ? new Date(a.verified_at).toLocaleString() : ""} ·
+              audit {a.audit_ref} · v{a.version}
+            </small>
+          )}
+        </div>
+      )}
+      <div className="row wrap">
+        <button
+          aria-pressed={a.my_vote === "STILL_ACTIVE"}
+          onClick={() => c.voteAdvisory(zone, a.id, "STILL_ACTIVE")}
+        >
+          {t[40]} ({a.confirm_active_count})
+        </button>
+        <button
+          aria-pressed={a.my_vote === "FIXED_CONFIRMED"}
+          onClick={() => c.voteAdvisory(zone, a.id, "FIXED_CONFIRMED")}
+        >
+          {t[41]} ({a.confirm_fixed_count})
+        </button>
+      </div>
+    </article>
+  );
+}
+function RegionPanel({
+  c,
+  t,
+  lang,
+  zone,
+  onAsk,
+  onReport,
+  canReport,
+}: {
+  c: Client;
+  t: string[];
+  lang: Locale;
+  zone: string;
+  onAsk: (z: string) => void;
+  onReport: (z: string) => void;
+  canReport: boolean;
+}) {
+  const detail = c.region && c.region.zone === zone ? c.region : null;
+  const name = talukaName(zone, lang);
+  const synced =
+    c.regionsAt ||
+    (detail?.last_sync ? new Date(detail.last_sync).getTime() : 0);
+  return (
+    <aside className="regionPanel scroll" aria-label={t[35]}>
+      <div className="row">
+        <h3>{name}</h3>
+        <span className="pill">{t[58]}</span>
+      </div>
+      <small>
+        {t[57]}: {synced ? new Date(synced).toLocaleString() : "—"}
+        {detail?.offline ? " · " + t[44] : ""}
+      </small>
+      {detail ? (
+        <>
+          <section>
+            <h4>
+              {t[35]} ({detail.advisories.length})
+            </h4>
+            {detail.advisories.length ? (
+              detail.advisories.map((a) => (
+                <AdvisoryCard
+                  key={a.id}
+                  c={c}
+                  t={t}
+                  lang={lang}
+                  zone={zone}
+                  a={a}
+                />
+              ))
+            ) : (
+              <p className="muted">{t[47]}</p>
+            )}
+          </section>
+          <section>
+            <h4>{t[48]}</h4>
+            {detail.clusters.length ? (
+              detail.clusters.map((cl) => (
+                <div key={cl.category} className="cluster">
+                  <div className="row">
+                    <strong>{cl.label}</strong>
+                    <span>{cl.count}</span>
+                  </div>
+                  <small>
+                    {cl.status_summary} · {t[59]}{" "}
+                    {cl.earliest_demo_sla
+                      ? new Date(cl.earliest_demo_sla).toLocaleString()
+                      : "—"}
+                    {cl.latest_demo_sla &&
+                    cl.latest_demo_sla !== cl.earliest_demo_sla
+                      ? " – " + new Date(cl.latest_demo_sla).toLocaleString()
+                      : ""}
+                  </small>
+                </div>
+              ))
+            ) : (
+              <p className="muted">{t[60]}</p>
+            )}
+            {detail.suppressed_below_k && detail.clusters.length > 0 && (
+              <small className="muted">{t[60]}</small>
+            )}
+          </section>
+          {canReport && (
+            <div className="row wrap">
+              <button className="primary" onClick={() => onReport(zone)}>
+                {t[50]} {name}
+              </button>
+              <button onClick={() => onAsk(zone)}>
+                {t[49]} {name}
+              </button>
+            </div>
+          )}
+        </>
+      ) : (
+        <p className="muted">…</p>
+      )}
+    </aside>
+  );
+}
+type MapFilter = "all" | "water" | "roads" | "delayed" | "verified";
+function MapView({
+  c,
+  t,
+  lang,
+  zone,
+  setZone,
+  onAsk,
+  onReport,
+  canReport,
+}: {
+  c: Client;
+  t: string[];
+  lang: Locale;
+  zone: string;
+  setZone: (z: string) => void;
+  onAsk: (z: string) => void;
+  onReport: (z: string) => void;
+  canReport: boolean;
+}) {
+  const [filter, setFilter] = useState<MapFilter>("all");
+  useEffect(() => {
+    void c.loadRegions();
+  }, []);
+  useEffect(() => {
+    if (zone) void c.loadRegion(zone);
+  }, [zone]);
+  const summary = (z: string) =>
+    c.regions.find((r: RegionSummary) => r.zone === z);
+  const shown = (s?: RegionSummary) => {
+    if (!s || filter === "all") return true;
+    if (filter === "delayed") return s.overdue_advisories > 0;
+    if (filter === "verified") return s.verified_advisories > 0;
+    const codes =
+      filter === "water" ? ["C003", "C004", "C005"] : ["C001", "C002"];
+    return (s.categories ?? []).some((code) => codes.includes(code));
+  };
+  const filters: [MapFilter, string][] = [
+    ["all", t[54]],
+    ["water", t[55]],
+    ["roads", t[56]],
+    ["delayed", t[37]],
+    ["verified", t[53]],
+  ];
+  return (
+    <div className="scroll flow">
+      <div className="mapWrap">
+        <div className="row wrap filters" role="group" aria-label={t[52]}>
+          {filters.map(([key, label]) => (
+            <button
+              key={key}
+              className={filter === key ? "primary" : ""}
+              aria-pressed={filter === key}
+              onClick={() => setFilter(key)}
+            >
+              {label}
+            </button>
+          ))}
+          <select
+            aria-label={t[52]}
+            value={zone}
+            onChange={(e) => setZone(e.target.value)}
+          >
+            <option value="">{t[52]}</option>
+            {nandedTalukas.map((tk) => (
+              <option key={tk.zone} value={tk.zone}>
+                {tk.names[lang]}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="mapGrid">
+          <div className="mapBox">
+            <svg
+              viewBox={MAP_VIEWBOX}
+              className="talukaMap"
+              role="img"
+              aria-label={t[52]}
+            >
+              {nandedTalukas.map((tk) => {
+                const s = summary(tk.zone);
+                const dim = !shown(s);
+                const name = tk.names[lang];
+                const active = s?.active_advisories ?? 0;
+                const verified = (s?.verified_advisories ?? 0) > 0;
+                return (
+                  <g
+                    key={tk.zone}
+                    className={
+                      "taluka" +
+                      (dim ? " dim" : "") +
+                      (zone === tk.zone ? " selected" : "")
+                    }
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`${name}: ${active} ${t[35]}, ${s?.verified_advisories ?? 0} ${t[39]}`}
+                    onClick={() => setZone(tk.zone)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setZone(tk.zone);
+                      }
+                    }}
+                  >
+                    <path d={tk.path} />
+                    {verified && (
+                      <circle
+                        className="ring"
+                        cx={tk.centroid[0]}
+                        cy={tk.centroid[1] - 22}
+                        r={18}
+                      />
+                    )}
+                    {active > 0 && (
+                      <circle
+                        className={
+                          "pin sev-" +
+                          (s?.top_severity ?? "info").toLowerCase() +
+                          ((s?.overdue_advisories ?? 0) > 0 ? " overdue" : "")
+                        }
+                        cx={tk.centroid[0]}
+                        cy={tk.centroid[1] - 22}
+                        r={13}
+                      />
+                    )}
+                    {active > 0 && (
+                      <text
+                        className="badge"
+                        x={tk.centroid[0]}
+                        y={tk.centroid[1] - 17}
+                        textAnchor="middle"
+                      >
+                        {active}
+                      </text>
+                    )}
+                    <text
+                      className="taluka-label"
+                      x={tk.centroid[0]}
+                      y={tk.centroid[1] + 22}
+                      textAnchor="middle"
+                    >
+                      {name}
+                    </text>
+                  </g>
+                );
+              })}
+            </svg>
+            <small className="muted">
+              {t[58]} · {t[52]}
+            </small>
+          </div>
+          {zone ? (
+            <RegionPanel
+              c={c}
+              t={t}
+              lang={lang}
+              zone={zone}
+              onAsk={onAsk}
+              onReport={onReport}
+              canReport={canReport}
+            />
+          ) : (
+            <aside className="regionPanel">
+              <h3>{t[52]}</h3>
+              <p className="muted">{t[35]}</p>
+              <p className="muted">{t[44]}</p>
+            </aside>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+function RegionStatusCard({
+  t,
+  lang,
+  payload,
+  onMap,
+  onReport,
+}: {
+  t: string[];
+  lang: Locale;
+  payload: ActivityEvent["payload"];
+  onMap: (z: string) => void;
+  onReport: (z: string) => void;
+}) {
+  const zone = payload.zone ?? "";
+  if (!zone) return null;
+  const advs = payload.advisories ?? [];
+  return (
+    <article className="regionCard">
+      <small>
+        <Waypoints /> {t[35]} · {t[58]}
+      </small>
+      <h4>{talukaName(zone, lang)}</h4>
+      <p>
+        {t[35]}: {advs.length} · {t[39]}: {payload.verified_count ?? 0}
+      </p>
+      {payload.eta && (
+        <small>
+          {t[59]}: {new Date(payload.eta).toLocaleString()}
+        </small>
+      )}
+      {advs.slice(0, 2).map((a: RegionalAdvisory) => (
+        <small key={a.id}>
+          {localAdvisory(a, lang).title} · {a.status} · {etaStatus(a, t, lang)}
+        </small>
+      ))}
+      <div className="row wrap">
+        <button className="primary" onClick={() => onMap(zone)}>
+          {t[61]} · {talukaName(zone, lang)}
+        </button>
+        <button onClick={() => onReport(zone)}>{t[50]}</button>
+      </div>
+    </article>
+  );
+}
+function AreaUpdates({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
+  const [zone, setZone] = useState(c.auth?.zone ?? "");
+  const [titleEn, setTitleEn] = useState("");
+  const [titleMr, setTitleMr] = useState("");
+  const [titleHi, setTitleHi] = useState("");
+  const [bodyEn, setBodyEn] = useState("");
+  const [bodyMr, setBodyMr] = useState("");
+  const [bodyHi, setBodyHi] = useState("");
+  const [severity, setSeverity] = useState("INFO");
+  const [status, setStatus] = useState("SCHEDULED");
+  const [category, setCategory] = useState("");
+  const [incidentId, setIncidentId] = useState("");
+  const [etaAt, setEtaAt] = useState("");
+  const [confirmPublish, setConfirmPublish] = useState(false);
+  const [selId, setSelId] = useState("");
+  const [vStatus, setVStatus] = useState("");
+  const [vEta, setVEta] = useState("");
+  const [vNoteEn, setVNoteEn] = useState("");
+  const [vNoteMr, setVNoteMr] = useState("");
+  const [vNoteHi, setVNoteHi] = useState("");
+  const [vConfirm, setVConfirm] = useState(false);
+  useEffect(() => {
+    void c.loadRegions();
+  }, []);
+  useEffect(() => {
+    if (zone) void c.loadRegion(zone);
+  }, [zone]);
+  const zones = c.regions.length
+    ? c.regions.map((r: RegionSummary) => r.zone)
+    : zone
+      ? [zone]
+      : [];
+  const items = (c.catalog?.items ?? []).filter(
+    (i) => i.zone === zone && i.department === c.auth?.dept,
+  );
+  const detail = c.region && c.region.zone === zone ? c.region : null;
+  const selected = detail?.advisories.find((a) => a.id === selId);
+  function publish() {
+    if (!zone || !confirmPublish || !titleEn.trim() || !bodyEn.trim()) return;
+    void c.publishAdvisory(zone, {
+      title_en: titleEn,
+      title_mr: titleMr,
+      title_hi: titleHi,
+      body_en: bodyEn,
+      body_mr: bodyMr,
+      body_hi: bodyHi,
+      severity,
+      status,
+      category: category || null,
+      incident_id: incidentId.trim() || null,
+      estimated_completion_at: etaAt ? new Date(etaAt).toISOString() : null,
+      published: true,
+    });
+    setConfirmPublish(false);
+    setTitleEn("");
+    setTitleMr("");
+    setTitleHi("");
+    setBodyEn("");
+    setBodyMr("");
+    setBodyHi("");
+    setCategory("");
+    setIncidentId("");
+    setEtaAt("");
+  }
+  function verifySelected() {
+    if (!selected || !vConfirm) return;
+    const body: {
+      version: number;
+      status?: string;
+      estimated_completion_at?: string;
+      body_en?: string;
+      body_mr?: string;
+      body_hi?: string;
+    } = { version: selected.version };
+    if (vStatus) body.status = vStatus;
+    if (vEta) body.estimated_completion_at = new Date(vEta).toISOString();
+    if (vNoteEn.trim()) body.body_en = vNoteEn;
+    if (vNoteMr.trim()) body.body_mr = vNoteMr;
+    if (vNoteHi.trim()) body.body_hi = vNoteHi;
+    void c.verifyAdvisory(zone, selected.id, body);
+    setVConfirm(false);
+    setVNoteEn("");
+    setVNoteMr("");
+    setVNoteHi("");
+  }
+  return (
+    <details className="areaUpdates" open>
+      <summary>
+        {t[45]} · {t[46]}
+      </summary>
+      <label>
+        {t[5]}
+        <select value={zone} onChange={(e) => setZone(e.target.value)}>
+          {zones.map((z) => (
+            <option key={z} value={z}>
+              {talukaName(z, lang)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          publish();
+        }}
+      >
+        <div className="grid2">
+          <label>
+            {t[67]} EN
+            <input
+              value={titleEn}
+              onChange={(e) => setTitleEn(e.target.value)}
+            />
+          </label>
+          <label>
+            {t[67]} MR
+            <input
+              value={titleMr}
+              onChange={(e) => setTitleMr(e.target.value)}
+            />
+          </label>
+          <label>
+            {t[67]} HI
+            <input
+              value={titleHi}
+              onChange={(e) => setTitleHi(e.target.value)}
+            />
+          </label>
+          <label>
+            {t[66]} EN
+            <textarea
+              value={bodyEn}
+              onChange={(e) => setBodyEn(e.target.value)}
+            />
+          </label>
+          <label>
+            {t[66]} MR
+            <textarea
+              value={bodyMr}
+              onChange={(e) => setBodyMr(e.target.value)}
+            />
+          </label>
+          <label>
+            {t[66]} HI
+            <textarea
+              value={bodyHi}
+              onChange={(e) => setBodyHi(e.target.value)}
+            />
+          </label>
+          <label>
+            {t[62]}
+            <select
+              value={severity}
+              onChange={(e) => setSeverity(e.target.value)}
+            >
+              {["INFO", "LOW", "MEDIUM", "HIGH"].map((x) => (
+                <option key={x}>{x}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            {t[63]}
+            <select value={status} onChange={(e) => setStatus(e.target.value)}>
+              {[
+                "SCHEDULED",
+                "IN_PROGRESS",
+                "DELAYED",
+                "RESOLVED",
+                "CANCELLED",
+              ].map((x) => (
+                <option key={x}>{x}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            {t[6]}
+            <select
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+            >
+              <option value="">—</option>
+              {items.map((i) => (
+                <option key={i.code} value={i.code}>
+                  {i.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            {t[59]}
+            <input
+              type="datetime-local"
+              value={etaAt}
+              onChange={(e) => setEtaAt(e.target.value)}
+            />
+          </label>
+        </div>
+        <label>
+          Incident ID (optional)
+          <input
+            value={incidentId}
+            onChange={(e) => setIncidentId(e.target.value)}
+          />
+        </label>
+        <label className="row">
+          <input
+            type="checkbox"
+            checked={confirmPublish}
+            onChange={(e) => setConfirmPublish(e.target.checked)}
+          />
+          {t[64]}
+        </label>
+        <button
+          className="primary"
+          disabled={!confirmPublish || !titleEn.trim() || !bodyEn.trim()}
+        >
+          {t[45]}
+        </button>
+      </form>
+      {detail && (
+        <div className="verifyBox">
+          <h4>{t[65]}</h4>
+          <label>
+            {t[35]}
+            <select value={selId} onChange={(e) => setSelId(e.target.value)}>
+              <option value="">—</option>
+              {detail.advisories.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {localAdvisory(a, lang).title} · v{a.version}
+                </option>
+              ))}
+            </select>
+          </label>
+          {selected && (
+            <>
+              <div className="grid2">
+                <label>
+                  {t[63]}
+                  <select
+                    value={vStatus}
+                    onChange={(e) => setVStatus(e.target.value)}
+                  >
+                    <option value="">—</option>
+                    {[
+                      "SCHEDULED",
+                      "IN_PROGRESS",
+                      "DELAYED",
+                      "RESOLVED",
+                      "CANCELLED",
+                    ].map((x) => (
+                      <option key={x}>{x}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  {t[59]}
+                  <input
+                    type="datetime-local"
+                    value={vEta}
+                    onChange={(e) => setVEta(e.target.value)}
+                  />
+                </label>
+                <label>
+                  {t[66]} EN
+                  <input
+                    value={vNoteEn}
+                    onChange={(e) => setVNoteEn(e.target.value)}
+                  />
+                </label>
+                <label>
+                  {t[66]} MR
+                  <input
+                    value={vNoteMr}
+                    onChange={(e) => setVNoteMr(e.target.value)}
+                  />
+                </label>
+                <label>
+                  {t[66]} HI
+                  <input
+                    value={vNoteHi}
+                    onChange={(e) => setVNoteHi(e.target.value)}
+                  />
+                </label>
+              </div>
+              <label className="row">
+                <input
+                  type="checkbox"
+                  checked={vConfirm}
+                  onChange={(e) => setVConfirm(e.target.checked)}
+                />
+                {t[65]} · v{selected.version}
+              </label>
+              <button
+                className="primary"
+                disabled={!vConfirm}
+                onClick={verifySelected}
+              >
+                {t[46]}
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </details>
+  );
+}
 function App() {
   const c = useChat("http://127.0.0.1:8741", uuid, window.vault);
   const [a, set] = useState("citizen"),
@@ -566,7 +1365,9 @@ function App() {
     [panel, inspect] = useState(false),
     [palette, open] = useState(false),
     [q, query] = useState(""),
-    [reduce, reduceMotion] = useState(false);
+    [reduce, reduceMotion] = useState(false),
+    [view, setView] = useState<"chat" | "map">("chat"),
+    [zone, setZone] = useState("");
   const t = labels[lang],
     events = c.events.filter((e) => e.chat === c.chat),
     staff = c.auth?.role !== "citizen";
@@ -590,6 +1391,10 @@ function App() {
       }
       if ((e.ctrlKey || e.metaKey) && e.key === "j")
         document.getElementById("composer")?.focus();
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "m") {
+        e.preventDefault();
+        setView((v) => (v === "map" ? "chat" : "map"));
+      }
     }
     window.addEventListener("keydown", key);
     return () => {
@@ -598,10 +1403,24 @@ function App() {
     };
   }, []);
   function choose(id: string) {
+    setView("chat");
     c.select(id);
     c.type("");
     open(false);
     if (innerWidth < 850) toggle(false);
+  }
+  function askZone(z: string) {
+    setView("chat");
+    choose("");
+    void c.regionPrompt(z, "ask");
+  }
+  function reportZone(z: string) {
+    setView("chat");
+    void c.regionPrompt(z, "report");
+  }
+  function openMap(z: string) {
+    setZone(z);
+    setView("map");
   }
   const settings = (
     <div className="row">
@@ -697,6 +1516,15 @@ function App() {
                       <Plus />
                       {t[0]}
                     </button>
+                    <button
+                      onClick={() => {
+                        setView("map");
+                        open(false);
+                      }}
+                    >
+                      <Waypoints />
+                      {t[52]}
+                    </button>
                     <button onClick={() => open(true)}>
                       <Search />
                       {t[23]}
@@ -740,6 +1568,24 @@ function App() {
                 </button>
                 <small>{c.online ? "● Online" : t[28]}</small>
                 <div className="grow" />
+                <div className="row viewToggle">
+                  <button
+                    className={view === "chat" ? "primary" : ""}
+                    aria-label={t[51]}
+                    aria-pressed={view === "chat"}
+                    onClick={() => setView("chat")}
+                  >
+                    <MessagesSquare />
+                  </button>
+                  <button
+                    className={view === "map" ? "primary" : ""}
+                    aria-label={t[52]}
+                    aria-pressed={view === "map"}
+                    onClick={() => setView("map")}
+                  >
+                    <Waypoints />
+                  </button>
+                </div>
                 {settings}
                 <button
                   aria-label={t[17]}
@@ -766,8 +1612,19 @@ function App() {
                   {t[14]} · {item.status} · {item.op.local.slice(0, 8)}
                 </button>
               ))}
-              {staff ? (
-                <Staff c={c} />
+              {view === "map" ? (
+                <MapView
+                  c={c}
+                  t={t}
+                  lang={lang}
+                  zone={zone}
+                  setZone={setZone}
+                  onAsk={askZone}
+                  onReport={reportZone}
+                  canReport={!staff}
+                />
+              ) : staff ? (
+                <Staff c={c} t={t} lang={lang} />
               ) : (
                 <>
                   <div className="scroll flow">
@@ -817,6 +1674,15 @@ function App() {
                               >
                                 {e.payload.text}
                               </motion.p>
+                            ) : e.kind === "region_status" ? (
+                              <RegionStatusCard
+                                key={e.seq}
+                                t={t}
+                                lang={lang}
+                                payload={e.payload}
+                                onMap={openMap}
+                                onReport={reportZone}
+                              />
                             ) : e.kind === "evidence" ? (
                               <small key={e.seq}>
                                 Photo · {e.payload.id} · unverified
@@ -872,6 +1738,15 @@ function App() {
                     value={q}
                     onChange={(e) => query(e.target.value)}
                   />
+                  <button
+                    onClick={() => {
+                      setView("map");
+                      open(false);
+                    }}
+                  >
+                    <Waypoints />
+                    {t[52]}
+                  </button>
                   {list}
                 </article>
               </div>

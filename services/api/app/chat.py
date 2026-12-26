@@ -5,7 +5,7 @@ import os
 import re
 from functools import lru_cache
 
-from fastapi import APIRouter, UploadFile
+from fastapi import APIRouter, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import Field
 from sqlalchemy import select
@@ -25,8 +25,14 @@ from .domain import (
     snapshot,
     view,
 )
-from .lexicon import suggest
+from .lexicon import keywords, suggest
 from .privacy import mask
+from .regions import (
+    ZONE_ALIASES,
+    detect_region_question,
+    region_detail,
+    regional_summary,
+)
 
 router = APIRouter(prefix="/api/v1")
 
@@ -228,12 +234,18 @@ questions = {
 async def message(id: str, body: Message, db=DB, u=AUTH):
     chat = await scoped_chat(db, u, id)
     require(body.version == chat.version, 409)
-    p = mask(body.text)
+    cat = await catalog(db, u)
+    codes = sorted(set(i["code"] for i in cat["items"]))
+    zones = {i["zone"] for i in cat["items"]}
+    # Zone names and civic keywords must survive masking; otherwise the bare
+    # pronoun PERSON rule eats the complaint subject ("मी पाणी येत नाही").
+    protect = frozenset(
+        {z.casefold() for z in {i["zone"] for i in cat["items"]}} | keywords()
+    )
+    p = mask(body.text, protect=protect)
     lang = chat.draft.get("lang") or language(p.text)
     await emit(db, chat, "message", {"text": p.text})
     await emit(db, chat, "node.completed", {"node": "privacy", "language": lang})
-    cat = await catalog(db, u)
-    codes = sorted(set(i["code"] for i in cat["items"]))
     if m := re.search(r"CR-[0-9A-F]{16}", body.text, re.I):
         c = await owned(db, u, m[0].upper())
         await emit(db, chat, "status", view(c), c.trace)
@@ -255,6 +267,27 @@ async def message(id: str, body: Message, db=DB, u=AUTH):
             },
         )
         return cat
+    if question_zone := detect_region_question(p.text, zones):
+        # Grounded regional status: exact same helper as GET /regions/{zone};
+        # no LLM involvement and no invented ETAs or news.
+        detail = await region_detail(db, question_zone, lang, viewer_id=u.id)
+        payload = dict(
+            zone=question_zone,
+            advisories=detail["advisories"],
+            clusters=detail["clusters"],
+            eta=detail["next_eta"],
+            verified_count=detail["verified_count"],
+            last_sync=detail["last_sync"],
+            data_origin="SYNTHETIC_DEMO",
+        )
+        await emit(db, chat, "region_status", payload)
+        await emit(
+            db,
+            chat,
+            "message.delta",
+            dict(text=regional_summary(detail, lang), mode="region"),
+        )
+        return dict(snapshot(chat), region=payload)
     require(
         not await db.scalar(select(Case.id).where(Case.chat == id)),
         409,
@@ -266,40 +299,59 @@ async def message(id: str, body: Message, db=DB, u=AUTH):
     model = "rules-v1"
     ml_meta = {}
     risk = p.risky or data.get("risk", False)
-    if not risk and (os.getenv("MODEL_VERSION") or not code):
-        try:
-            result = await asyncio.wait_for(
-                asyncio.to_thread(predict, text, cat["pack"], codes), 10
-            )
-            if result:
-                code = code or result["category"]
-                model = result["version"]
-                ml_meta = dict(
-                    ml_confidence=round(result["confidence"], 4),
-                    ml_top3=result.get("top3", []),
+    if not risk and not code:
+        # Advisory classification only. A provider outage or bad credential
+        # must never mark an ordinary complaint risky; the citizen is asked
+        # for the category instead.
+        result = None
+        if os.getenv("MODEL_VERSION"):
+            try:
+                result = await asyncio.wait_for(
+                    asyncio.to_thread(predict, text, cat["pack"], codes), 10
                 )
-            if not code and os.getenv("LOCAL_LLM"):
+            except Exception:
+                result = None
+        if result:
+            model = result["version"]
+            ml_meta = dict(
+                ml_confidence=round(result["confidence"], 4),
+                ml_top3=result.get("top3", []),
+            )
+            code = result["category"]
+        if not code and os.getenv("LOCAL_LLM"):
+            try:
                 code = await provider(text, codes)
                 model = "local-llm"
-            elif not code and os.getenv("SARVAM_API_KEY"):
+            except Exception:
+                pass
+        elif not code and os.getenv("SARVAM_API_KEY"):
+            try:
                 label_map = {i["code"]: i["label"] for i in cat["items"]}
                 code = await sarvam_classify(text, label_map)
                 if code:
                     model = os.getenv("SARVAM_CHAT_MODEL", "sarvam-105b-conversations")
                     ml_meta["fallback_provider"] = model
-            elif not code and os.getenv("CMD_API_KEY") and os.getenv("ORCH_LLM_URL"):
+            except Exception:
+                pass
+        elif not code and os.getenv("CMD_API_KEY") and os.getenv("ORCH_LLM_URL"):
+            try:
                 label_map = {i["code"]: i["label"] for i in cat["items"]}
                 code = await commandcode_classify(text, label_map, id)
                 if code:
                     model = os.getenv("ORCH_LLM_MODEL", "deepseek/deepseek-v4-flash")
                     ml_meta["fallback_provider"] = model
-        except Exception:
-            risk = True
+            except Exception:
+                pass
     zones = {i["zone"] for i in cat["items"]}
     zone = next(
         (z for z in sorted(zones) if z.casefold() in text.casefold()),
         data.get("zone", ""),
     )
+    if not zone:
+        for z in sorted(zones):
+            if any(alias in text for alias in ZONE_ALIASES.get(z, ())):
+                zone = z
+                break
     if "नांदेड" in text and "Nanded" in zones:
         zone = "Nanded"
     if re.search("उत्तर", text) and "North" in zones:
@@ -307,14 +359,19 @@ async def message(id: str, body: Message, db=DB, u=AUTH):
     if re.search("मध्य", text) and "Central" in zones:
         zone = "Central"
     urgency = data.get("urgency", "unknown")
+    # First match wins: "urgent … flow" must stay high, and "low" must not
+    # match inside "flow"/"slow" nor "कम" inside longer Devanagari words.
     for level, pattern in [
-        ("high", "urgent|high|तातडी|तुरंत"),
-        ("normal", "normal|सामान्य"),
-        ("low", "low|कमी|कम"),
+        ("high", r"\b(?:urgent|high|immediate)\b|तातडी|तुरंत"),
+        ("normal", r"\bnormal\b|सामान्य"),
+        ("low", r"\blow\b|कमी|(?<![\u0900-\u097f])कम(?![\u0900-\u097f])"),
     ]:
         if re.search(pattern, text, re.I):
             urgency = level
-    n = re.search(r"\b(\d{1,3})\s*(people|persons|लोक|लोग|families|$)", text)
+            break
+    n = re.search(
+        r"\b(\d{1,3})\s*(?:people|persons|लोक|लोग|famil(?:y|ies))\b", text, re.I
+    )
     affected = int(n[1]) if n and int(n[1]) else data.get("affected")
     d = Draft(
         description=data.get("description") or text,
@@ -390,7 +447,7 @@ async def history(db=DB, u=AUTH):
 async def events(db, owner, after):
     rows = await db.scalars(
         select(Event)
-        .where(Event.owner == owner, Event.seq > after)
+        .where((Event.owner == owner) | (Event.owner.is_(None)), Event.seq > after)
         .order_by(Event.seq)
         .limit(100)
     )
@@ -485,15 +542,21 @@ async def audio(id: str, file: UploadFile, consent: bool = False, db=DB, u=AUTH)
     )
     voice_mode = os.getenv("VOICE_PROVIDER", "auto").lower()
     use_sarvam = bool(os.getenv("SARVAM_API_KEY")) and voice_mode in ("auto", "sarvam")
-    use_local = bool(os.getenv("WHISPER_PATH")) and voice_mode in ("auto", "local", "sarvam")
+    use_local = bool(os.getenv("WHISPER_PATH")) and voice_mode in (
+        "auto",
+        "local",
+        "sarvam",
+    )
     require(
         (use_sarvam or use_local) and not slot.locked(),
         503,
         "voice unavailable, type instead",
     )
+    blob = await file.read(6000001)
+    await file.close()
+    # Size failures must surface as 413, not as a transcription error.
+    require(len(blob) <= 6000000, 413)
     try:
-        blob = await file.read(6000001)
-        require(len(blob) <= 6000000, 413)
         async with slot:
             seconds = await asyncio.to_thread(validate_audio_duration, blob)
             if use_sarvam and seconds <= 30.0:
@@ -517,7 +580,7 @@ async def audio(id: str, file: UploadFile, consent: bool = False, db=DB, u=AUTH)
                     language=None,
                 )
             raise ValueError("no voice backend")
+    except HTTPException:
+        raise
     except Exception:
         require(False, 422, "unable to transcribe")
-    finally:
-        await file.close()

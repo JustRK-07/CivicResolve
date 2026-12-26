@@ -92,7 +92,7 @@ services:
       LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
       LANGFUSE_INIT_USER_EMAIL: ${LANGFUSE_ADMIN_EMAIL:-admin@example.invalid}
       LANGFUSE_INIT_USER_NAME: Demo Admin
-      LANGFUSE_INIT_USER_PASSWORD: ${DEMO_PASSWORD:-}
+      LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_ADMIN_PASSWORD:-}
     deploy:
       resources:
         limits: {memory: 1G}

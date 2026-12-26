@@ -160,8 +160,8 @@ class Audit(Record, Base):
 class Event(Base):
     __tablename__ = "events"
     seq: M[int] = col(primary_key=True, autoincrement=True)
-    owner: M[str] = col(ForeignKey("accounts.id"), index=True)
-    chat: M[str] = col(ForeignKey("sessions.id"))
+    owner: M[str | None] = col(ForeignKey("accounts.id"), index=True)
+    chat: M[str | None] = col(ForeignKey("sessions.id"))
     created: M[datetime] = col(default=now)
     kind: M[str]
     payload: M[dict]
@@ -188,5 +188,58 @@ class Upload(Record, Base):
     size: M[int]
     offset: M[int] = col(default=0)
     encrypted: M[bytes]
+    ocr: M[bytes | None] = col(default=None)
     complete: M[bool] = col(default=False)
     __table_args__ = (UniqueConstraint("chat", "digest"),)
+
+
+class CaseMessage(Record, Base):
+    __tablename__ = "case_messages"
+    ref: M[str] = col(ForeignKey("grievances.id"), index=True)
+    actor: M[str] = col(ForeignKey("accounts.id"))
+    sender: M[str]
+    kind: M[str] = col(default="message")
+    body: M[str]
+    audit_id: M[str | None]
+
+
+class CaseCallback(Record, Base):
+    __tablename__ = "case_callbacks"
+    ref: M[str] = col(ForeignKey("grievances.id"), unique=True)
+    owner: M[str] = col(ForeignKey("accounts.id"))
+    encrypted: M[bytes]
+    expires: M[datetime]
+
+
+class RegionalAdvisory(Record, Base):
+    __tablename__ = "regional_advisories"
+    pack: M[str] = col(ForeignKey("packs.id"), index=True)
+    zone: M[str] = col(index=True)
+    updated: M[datetime] = col(default=now)
+    department: M[str]
+    category: M[str | None]
+    title_en: M[str]
+    title_mr: M[str] = col(default="")
+    title_hi: M[str] = col(default="")
+    body_en: M[str]
+    body_mr: M[str] = col(default="")
+    body_hi: M[str] = col(default="")
+    severity: M[str] = col(default="INFO")
+    status: M[str] = col(default="SCHEDULED")
+    incident_id: M[str | None] = col(ForeignKey("incidents.id"))
+    estimated_completion_at: M[datetime | None] = col(default=None)
+    version: M[int] = col(default=1)
+    published: M[bool] = col(default=True)
+    verified_by: M[str | None] = col(ForeignKey("accounts.id"))
+    verified_at: M[datetime | None] = col(default=None)
+    resolved_at: M[datetime | None] = col(default=None)
+    confirm_count: M[int] = col(default=0)
+    audit_id: M[str | None] = col(default=None)
+
+
+class AdvisoryFeedback(Record, Base):
+    __tablename__ = "advisory_feedback"
+    advisory_id: M[str] = col(ForeignKey("regional_advisories.id"), index=True)
+    owner: M[str] = col(ForeignKey("accounts.id"))
+    vote: M[str]
+    __table_args__ = (UniqueConstraint("advisory_id", "owner"),)

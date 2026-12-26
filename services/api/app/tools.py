@@ -36,6 +36,7 @@ async def link(ref: str, body: Confirm, db=DB, u=AUTH):
         409,
     )
     group = await db.get(Incident, action.payload["candidate"], with_for_update=True)
+    require(group, 409, "candidate missing")
     anchor = await db.get(Case, group.anchor)
     require(
         anchor.pack == c.pack

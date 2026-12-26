@@ -135,6 +135,18 @@ async def emit(db, chat, kind, payload, trace=None):
     )
 
 
+async def broadcast(db, kind, payload, trace=None):
+    # Ownerless event (owner/chat NULL) replayed to every authenticated cursor;
+    # used for region-wide advisory updates that are not tied to one session.
+    if db.bind.dialect.name == "postgresql":
+        from sqlalchemy import text
+
+        await db.execute(text("select pg_advisory_xact_lock(7411, 0)"))
+    db.add(
+        Event(chat=None, owner=None, kind=kind, payload=payload, trace=trace or uid())
+    )
+
+
 def audit(db, c, actor, reason, **fields):
     db.add(
         Audit(

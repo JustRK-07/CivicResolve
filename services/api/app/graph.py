@@ -4,7 +4,6 @@ import os
 from datetime import timedelta
 from typing import TypedDict
 
-from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from sqlalchemy import select
 
@@ -255,7 +254,7 @@ async def export(state):
                 ),
             )
         )
-    async with httpx.AsyncClient(timeout=3) as client:
+    async with httpx.AsyncClient(timeout=3, trust_env=False) as client:
         response = await client.post(
             host + "/api/public/ingestion",
             auth=(pub, sec),
@@ -327,7 +326,10 @@ async def run_graph(ref, version, parallel=True, reader=read, persist=True):
             graph.add_edge(START if parallel or i == 0 else NODES[i - 1], n)
         graph.add_edge(list(NODES) if parallel else NODES[-1], "policy")
     graph.add_edge("policy", END)
-    app = graph.compile(checkpointer=InMemorySaver())
+    # No checkpointer: each run compiles a fresh in-process graph, so persisted
+    # checkpoints could never be resumed. Retry dedup relies on the durable
+    # analysis Action keyed by reference and version.
+    app = graph.compile()
     initial = State(
         ref=ref,
         version=version,
@@ -336,9 +338,7 @@ async def run_graph(ref, version, parallel=True, reader=read, persist=True):
         trace=c.trace,
         restricted=restricted,
     )
-    result = await app.ainvoke(
-        initial, {"configurable": {"thread_id": key}, "max_concurrency": 3}
-    )
+    result = await app.ainvoke(initial, {"max_concurrency": 3})
     if persist:
         syn = await synthesize(result, cat.code, restricted)
         if syn:
