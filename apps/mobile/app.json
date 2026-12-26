@@ -1,1 +1,26 @@
-{"expo":{"name":"CivicResolve","slug":"civicresolve","scheme":"civicresolve","plugins":["expo-router"],"android":{"package":"in.civicresolve.chat"},"ios":{"bundleIdentifier":"in.civicresolve.chat"}}}
+{
+  "expo": {
+    "name": "CivicResolve",
+    "slug": "civicresolve",
+    "scheme": "civicresolve",
+    "plugins": [
+      "expo-router",
+      [
+        "expo-sqlite",
+        {
+          "useSQLCipher": true
+        }
+      ],
+      "expo-secure-store",
+      "expo-audio",
+      "expo-image-picker",
+      "expo-location"
+    ],
+    "android": {
+      "package": "in.civicresolve.chat"
+    },
+    "ios": {
+      "bundleIdentifier": "in.civicresolve.chat"
+    }
+  }
+}

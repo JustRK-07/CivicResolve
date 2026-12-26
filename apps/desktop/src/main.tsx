@@ -1,9 +1,19 @@
+import type { Vault } from "@civic/contracts";
+declare global {
+  interface Window {
+    vault: Vault;
+  }
+}
 import { createRoot } from "react-dom/client";
 import { useState } from "react";
 import { labels, welcome } from "@civic/design";
 import { useChat } from "@civic/contracts";
 function App() {
-  const c = useChat("http://127.0.0.1:8741", () => crypto.randomUUID()),
+  const c = useChat(
+      "http://127.0.0.1:8741",
+      () => crypto.randomUUID(),
+      window.vault,
+    ),
     [a, set] = useState("citizen"),
     [p, password] = useState(""),
     [rec, record] = useState<MediaRecorder>();

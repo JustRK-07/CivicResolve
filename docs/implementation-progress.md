@@ -138,3 +138,24 @@ Checks included npm test and git diff --cached --check. Changed files including 
 - services/api/app/tools.py
 - services/worker/tasks.py
 - tests/test_api.py
+
+## 07 · Offline intent
+
+scripts/check.sh passed 22 tests and npm run typecheck passed after desktop binding. Added encrypted client adapters, retry and conflict state, scoped sync and resumable photos. No device airplane-mode or keychain validation yet. Initial login requires connectivity. Next finish desktop and package it.
+
+Checks included npm test and git diff --cached --check. Changed files including this log
+
+- apps/desktop/main.cjs
+- apps/desktop/preload.cjs
+- apps/desktop/src/main.tsx
+- apps/desktop/vault.cjs
+- apps/mobile/app-storage.ts
+- apps/mobile/app.json
+- apps/mobile/app/index.tsx
+- docs/offline.md
+- packages/contracts/index.ts
+- services/api/app/actions.py
+- services/api/app/domain.py
+- services/api/app/main.py
+- services/api/app/sync.py
+- tests/test_api.py

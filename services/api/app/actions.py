@@ -256,8 +256,8 @@ async def scan(at=None):
                 )
 
 
-async def resolution(db, c, u, body, dispute):
-    fp = fingerprint([c.id, body.version, dispute])
+async def resolution(db, c, u, body, dispute, sync_fp=None):
+    fp = sync_fp or fingerprint([c.id, body.version, dispute])
     if saved := await previous(db, u, body.operation, fp):
         return saved
     require(

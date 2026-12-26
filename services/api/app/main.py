@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from .api import router
 from .chat import router as chat_router
 from .db import Current, database
+from .sync import router as sync_router
 from .tools import router as tools_router
 
 app = FastAPI(title="CivicResolve")
@@ -64,3 +65,4 @@ async def guard(request, call_next):
 
 app.include_router(chat_router)
 app.include_router(tools_router)
+app.include_router(sync_router)

@@ -188,3 +188,62 @@ async def test_deadline(client):
         await scan(deadline + timedelta(hours=h))
     actions = (await client.get("grievances/" + c["ref"])).json()["actions"]
     assert [a["kind"] for a in actions] == ["pre_breach", "breach"]
+
+
+async def test_push(client):
+    from datetime import datetime, timezone
+
+    pack = (await client.get("catalog")).json()["pack"]
+    obj = dict(
+        **intent(),
+        account="citizen",
+        pack=pack,
+        seq=1,
+        created=datetime.now(timezone.utc).isoformat(),
+        kind="submit",
+        local=str(uuid4()),
+        draft=dict(
+            category="water",
+            description="water outage",
+            zone="North",
+            urgency="normal",
+            affected=1,
+            version=1,
+        ),
+    )
+    assert (
+        await client.post("sync/push", json=dict(obj, pack="old"))
+    ).status_code == 409
+    a, b = [(await client.post("sync/push", json=obj)).json() for _ in range(2)]
+    assert a["ref"] == b["ref"]
+    assert (
+        await client.post("sync/push", json=dict(obj, account="second"))
+    ).status_code == 403
+    assert (await client.post("sync/push", json=dict(obj, seq=2))).status_code == 409
+
+
+async def test_upload(client):
+    import base64
+    import hashlib
+    import io
+
+    from PIL import Image
+
+    stream = io.BytesIO()
+    Image.new("RGB", (2, 2)).save(stream, "PNG")
+    blob = stream.getvalue()
+    url = (await draft(client)) + "evidence"
+    for offset, data in [(0, blob[:10]), (0, blob[:10]), (10, blob[10:])]:
+        response = await client.put(
+            url,
+            json=dict(
+                offset=offset,
+                data=base64.b64encode(data).decode(),
+                consent=True,
+                mime="image/png",
+                size=len(blob),
+                digest=hashlib.sha256(blob).hexdigest(),
+            ),
+        )
+        assert response.json()["offset"] == len(data) + offset
+    assert response.json()["complete"]

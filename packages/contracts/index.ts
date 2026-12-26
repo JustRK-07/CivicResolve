@@ -5,7 +5,7 @@ export async function health(base: string) {
     return "Offline";
   }
 }
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 export type Draft = {
   description: string;
   category: string;
@@ -34,6 +34,12 @@ export type Ticket = {
   incident?: string;
   restricted?: boolean;
   confidence?: number;
+  reason?: string;
+  duplicate?: { candidate: string; score: number };
+  sentiment?: string;
+  evidence?: string[];
+  last_action?: string;
+  priority?: number;
 };
 export type Activity = {
   seq: number;
@@ -45,54 +51,172 @@ export type Activity = {
     text?: string;
     node?: string;
     mode?: string;
+    kind?: string;
+    decision?: string;
     id?: string;
     evidence?: string[];
   };
 };
 export type Catalog = {
   pack: string;
-  items: { code: string; zone: string; hours: number; department: string }[];
+  items: {
+    label: string;
+    code: string;
+    zone: string;
+    hours: number;
+    department: string;
+  }[];
 };
 type Session = { account: string; role: string; token: string };
-export function useChat(base: string, uuid: () => string) {
-  const [auth, login] = useState<Session>();
-  const [history, setHistory] = useState<Chat[]>([]),
+export type Vault = {
+  load: (a: string) => Promise<string | null>;
+  write: (a: string, value: string | null) => Promise<void>;
+};
+type Operation = {
+  local: string;
+  account: string;
+  seq: number;
+  created: string;
+  kind: "submit" | "dispute";
+  confirm: true;
+  pack: string;
+  operation: string;
+  version: number;
+  ref?: string;
+  draft?: Draft & { version: number };
+};
+type Pending = {
+  op: Operation;
+  status: "pending" | "syncing" | "failed" | "conflict";
+  attempts: number;
+  retry: number;
+};
+type Cache = {
+  stamp: number;
+  catalog?: Catalog;
+  cases: Ticket[];
+  pending: Pending[];
+  local: Chat[];
+  events: Activity[];
+  audio?: { base64: string; mime: string };
+};
+const empty = (): Cache => ({
+  stamp: 0,
+  cases: [],
+  pending: [],
+  local: [],
+  events: [],
+});
+export function fields(d: Partial<Draft>): Draft {
+  return {
+    description: d.description ?? "",
+    category: d.category ?? "",
+    zone: d.zone ?? "",
+    affected: d.affected ?? null,
+    urgency: d.urgency ?? "unknown",
+  };
+}
+function suggestion(text: string, catalog?: Catalog) {
+  const pack = catalog?.items.some((i) => i.code === "C004");
+  const category = /water|पाणी|पानी|pani/i.test(text)
+    ? pack
+      ? "C004"
+      : "water"
+    : /receipt|पावती|रसीद/i.test(text) && !pack
+      ? "receipt"
+      : "";
+  return fields({
+    description: text,
+    category,
+    zone: catalog?.items.find((i) =>
+      text.toLowerCase().includes(i.zone.toLowerCase()),
+    )?.zone,
+  });
+}
+export function useChat(base: string, uuid: () => string, vault?: Vault) {
+  const [auth, login] = useState<Session>(),
+    [remote, setRemote] = useState<Chat[]>([]),
     [chat, select] = useState(""),
-    [events, log] = useState<Activity[]>([]),
-    [cases, list] = useState<Ticket[]>([]),
-    [catalog, setCatalog] = useState<Catalog>(),
     [error, fail] = useState(""),
     [busy, wait] = useState(false),
     [online, connect] = useState(true),
-    [text, type] = useState("");
-  const current = history.find((h) => h.chat === chat);
-  const ticket = cases.find((t) => t.chat === chat);
+    [text, type] = useState(""),
+    [secure, protect] = useState(false),
+    [snapshot, render] = useState(empty);
+  const cache = useRef(snapshot),
+    user = useRef<Session | undefined>(undefined),
+    writing = useRef(Promise.resolve()),
+    ready = useRef(false),
+    polling = useRef(false);
+  const { pending, local, cases, events, catalog, stamp } = snapshot;
+  const history = [
+    ...local,
+    ...remote.filter((h) => !local.some((l) => l.chat === h.chat)),
+  ];
+  const current = history.find((h) => h.chat === chat),
+    ticket = cases.find((t) => t.chat === chat);
+  const isLocal = local.some((h) => h.chat === chat);
+  function update(diff: Partial<Cache>) {
+    if (!auth || auth !== user.current) return;
+    const value = { ...cache.current, ...diff };
+    render((cache.current = value));
+    if (vault && auth.role === "citizen") {
+      writing.current = writing.current
+        .then(() => vault.write(auth.account, JSON.stringify(value)))
+        .catch(() => {
+          if (user.current === auth) protect(false);
+        });
+    }
+  }
+  function logout(clear = true) {
+    const old = user.current;
+    ready.current = false;
+    user.current = undefined;
+    login(undefined);
+    render((cache.current = empty()));
+    setRemote([]);
+    select("");
+    type("");
+    protect(false);
+    if (old && vault && clear)
+      writing.current = writing.current
+        .then(() => vault.write(old.account, null))
+        .catch(() => {});
+  }
   async function request<T>(
     path: string,
     data?: object,
     method = data ? "POST" : "GET",
   ): Promise<T> {
     const form = data instanceof FormData;
-    const resp = await fetch(base + "/api/v1/" + path, {
-      method,
-      headers: {
-        ...(auth ? { Authorization: "Bearer " + auth.token } : {}),
-        ...(!form ? { "Content-Type": "application/json" } : {}),
-      },
-      body: form ? data : data ? JSON.stringify(data) : undefined,
-    });
-    if (resp.status === 401) logout();
-    if (!resp.ok) throw new Error((await resp.json()).detail || "Unavailable");
-    return resp.json();
-  }
-  function logout() {
-    login(undefined);
-    setHistory([]);
-    list([]);
-    log([]);
-    select("");
-    type("");
-    setCatalog(undefined);
+    const controller = new AbortController(),
+      timer = setTimeout(
+        () => controller.abort(),
+        path.includes("audio") ? 90000 : 12000,
+      );
+    try {
+      const response = await fetch(base + "/api/v1/" + path, {
+        method,
+        signal: controller.signal,
+        headers: {
+          ...(auth ? { Authorization: "Bearer " + auth.token } : {}),
+          ...(!form && data ? { "Content-Type": "application/json" } : {}),
+        },
+        body: form ? data : data ? JSON.stringify(data) : undefined,
+      });
+      if (auth && auth !== user.current) throw Error("Session changed");
+      if (response.status === 401 && auth) logout(false);
+      if (!response.ok)
+        throw Object.assign(
+          new Error((await response.json()).detail || "Unavailable"),
+          { status: response.status },
+        );
+      const result: T = await response.json();
+      if (auth && auth !== user.current) throw Error("Session changed");
+      return result;
+    } finally {
+      clearTimeout(timer);
+    }
   }
   async function run(fn: () => Promise<void>) {
     wait(true);
@@ -112,46 +236,124 @@ export function useChat(base: string, uuid: () => string) {
       request<Ticket[]>(staff ? "officer/queue" : "grievances"),
       request<Catalog>("catalog"),
     ]);
-    setHistory(h);
-    list(c);
-    setCatalog(k);
+    if (auth !== user.current) return;
+    setRemote(h);
+    update({ cases: c, catalog: k, stamp: Date.now() });
+  }
+  async function sync() {
+    if (!auth || auth !== user.current || !ready.current || polling.current)
+      return;
+    polling.current = true;
+    try {
+      const after = cache.current.events.at(-1)?.seq ?? 0;
+      const batch = await request<Activity[]>("events?after=" + after);
+      if (batch.length)
+        update({ events: [...cache.current.events, ...batch].slice(-1000) });
+      connect(true);
+      let changed = false;
+      for (const item of cache.current.pending) {
+        if (
+          item.op.account !== auth.account ||
+          item.status === "conflict" ||
+          item.retry > Date.now() ||
+          user.current !== auth
+        )
+          continue;
+        const patch = (change: Partial<Pending>) =>
+          update({
+            pending: cache.current.pending.map((x) =>
+              x.op.operation === item.op.operation ? { ...x, ...change } : x,
+            ),
+          });
+        patch({ status: "syncing" });
+        try {
+          const done = await request<Ticket>("sync/push", item.op);
+          changed = true;
+          update({
+            pending: cache.current.pending.filter(
+              (x) => x.op.operation !== item.op.operation,
+            ),
+            local: cache.current.local.filter((x) => x.chat !== item.op.local),
+            cases: [
+              done,
+              ...cache.current.cases.filter((c) => c.ref !== done.ref),
+            ],
+          });
+        } catch (e) {
+          const status = e instanceof Error && "status" in e ? e.status : 0;
+          patch({
+            status: [403, 409, 422].includes(Number(status))
+              ? "conflict"
+              : "failed",
+            attempts: item.attempts + 1,
+            retry: Date.now() + Math.min(60000, 2000 * 2 ** item.attempts),
+          });
+        }
+      }
+      if (
+        changed ||
+        batch.length ||
+        Date.now() - cache.current.stamp > 15000 ||
+        !remote.length
+      )
+        await refresh();
+    } catch {
+      if (user.current === auth) connect(false);
+    } finally {
+      polling.current = false;
+    }
   }
   useEffect(() => {
     if (!auth) return;
-    let active = true,
-      after = 0;
-    async function tick() {
-      try {
-        const batch = await request<Activity[]>("events?after=" + after);
-        if (!active) return;
-        if (batch.length || !after) {
-          await refresh();
-          if (!active) return;
+    async function boot(s: Session) {
+      await writing.current;
+      if (vault && s.role === "citizen")
+        try {
+          const raw = await vault.load(s.account);
+          if (user.current !== s) return;
+          const stored: Cache = raw ? JSON.parse(raw) : empty();
+          if (
+            stored.pending.every((p) => p.op.account === s.account) &&
+            Date.now() - stored.stamp < 7 * 86400000
+          )
+            render((cache.current = stored));
+          protect(true);
+        } catch {
+          protect(false);
         }
-        if (batch.length) {
-          after = batch[batch.length - 1].seq;
-          log((old) => [...old, ...batch].slice(-1000));
-        }
-        connect(true);
-      } catch {
-        if (active) connect(false);
+      if (user.current === s) {
+        ready.current = true;
+        await sync();
       }
     }
-    void tick();
-    const timer = setInterval(() => void tick(), 3000);
-    return () => {
-      active = false;
-      clearInterval(timer);
-    };
+    void boot(auth);
+    const timer = setInterval(() => void sync(), 3000);
+    return () => clearInterval(timer);
   }, [auth]);
   async function session() {
-    if (chat && !ticket) return chat;
+    if (chat && !ticket && !isLocal) return chat;
     const h = await request<{ chat: string }>("intake/sessions", {});
     select(h.chat);
     return h.chat;
   }
+  function localDraft(d: Draft) {
+    const id = isLocal ? chat : uuid();
+    const entry = {
+      chat: id,
+      pack: catalog?.pack ?? "",
+      draft: d,
+      version: isLocal ? (current?.version ?? 0) + 1 : 1,
+    };
+    update({ local: [entry, ...local.filter((h) => h.chat !== id)] });
+    select(id);
+  }
   const send = () =>
     run(async () => {
+      if (!online) {
+        localDraft(suggestion(text, catalog));
+        type("");
+        return;
+      }
       const id = await session();
       await request("intake/sessions/" + id + "/messages", {
         text,
@@ -159,33 +361,89 @@ export function useChat(base: string, uuid: () => string) {
       });
       type("");
       await refresh();
+      await sync();
     });
   function save(d: Draft) {
     return run(async () => {
-      const { description, category, zone, urgency, affected } = d;
+      if (isLocal) {
+        localDraft(fields(d));
+        return;
+      }
       await request(
         "intake/sessions/" + chat + "/draft",
-        {
-          description,
-          category,
-          zone,
-          urgency,
-          affected,
-          version: current?.version,
-        },
+        { ...fields(d), version: current?.version },
         "PUT",
       );
       await refresh();
     });
   }
+  function enqueue(kind: Operation["kind"]) {
+    if (
+      !auth ||
+      !catalog ||
+      (!current && !ticket) ||
+      pending.some((x) => x.op.local === chat)
+    )
+      throw Error("Check pending drafts");
+    const version = kind === "submit" ? current!.version : ticket!.version;
+    const op: Operation = {
+      account: auth.account,
+      pack: kind === "submit" ? current!.pack : catalog.pack,
+      created: new Date().toISOString(),
+      local: chat,
+      operation: uuid(),
+      version,
+      seq: Date.now(),
+      confirm: true,
+      kind,
+      ...(kind === "submit"
+        ? { draft: { ...fields(current!.draft), version } }
+        : { ref: ticket!.ref }),
+    };
+    update({
+      pending: [...pending, { op, status: "pending", attempts: 0, retry: 0 }],
+    });
+  }
   function confirm() {
     return run(async () => {
+      if (isLocal) {
+        enqueue("submit");
+        await sync();
+        return;
+      }
+      if (!online) throw Error("Reconnect to confirm this server draft");
+      const key = current?.chat + ":" + current?.version;
+      const op =
+        confirmKey.current?.key === key ? confirmKey.current.id : uuid();
+      confirmKey.current = { key, id: op };
       await request("intake/sessions/" + chat + "/confirm", {
         version: current?.version,
         confirm: true,
-        operation: uuid(),
+        operation: op,
       });
       await refresh();
+      await sync();
+    });
+  }
+  const confirmKey = useRef<{ key: string; id: string } | null>(null);
+  function action(
+    t: Ticket,
+    kind: "review" | "link" | "dispute" | "confirm-resolution",
+  ) {
+    return run(async () => {
+      if (!online && kind === "dispute") {
+        enqueue("dispute");
+        return;
+      }
+      await request(
+        (kind === "link" || kind === "review" ? "officer/" : "grievances/") +
+          t.ref +
+          "/" +
+          kind,
+        { version: t.version, confirm: true, operation: uuid() },
+      );
+      await refresh();
+      await sync();
     });
   }
   function voice(file: Blob) {
@@ -201,7 +459,32 @@ export function useChat(base: string, uuid: () => string) {
           )
         ).transcript,
       );
+      update({ audio: undefined });
     });
+  }
+  async function upload(
+    base64: string,
+    digest: string,
+    mime: string,
+    size: number,
+  ) {
+    const id = await session();
+    let offset = 0;
+    while (offset < size) {
+      const chunk = base64.slice((offset / 3) * 4, (offset / 3) * 4 + 256000);
+      const result = await request<{ offset: number }>(
+        "intake/sessions/" + id + "/evidence",
+        { digest, size, offset, mime, data: chunk, consent: true },
+        "PUT",
+      );
+      if (result.offset <= offset) throw Error("Upload stalled");
+      offset = result.offset;
+    }
+    await sync();
+  }
+  function resolveConflict(id: string) {
+    update({ pending: pending.filter((x) => x.op.local !== id) });
+    select(id);
   }
   return {
     auth,
@@ -228,10 +511,22 @@ export function useChat(base: string, uuid: () => string) {
     refresh,
     logout,
     session,
+    stamp,
+    isLocal,
+    secure,
+    pending,
+    sync,
+    action,
+    resolveConflict,
+    upload,
+    audio: snapshot.audio,
+    storeAudio: (audio?: Cache["audio"]) => update({ audio }),
     signin: (account: string, password: string) =>
-      run(async () =>
-        login(await request<Session>("auth", { account, password })),
-      ),
+      run(async () => {
+        const s = await request<Session>("auth", { account, password });
+        user.current = s;
+        login(s);
+      }),
   };
 }
 export type Client = ReturnType<typeof useChat>;

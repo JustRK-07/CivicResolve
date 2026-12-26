@@ -237,8 +237,8 @@ async def previous(db, u, key, fp):
     return op.receipt if op else None
 
 
-async def submit(db, u, chat, d):
-    fp = fingerprint([chat.id, d.version])
+async def submit(db, u, chat, d, sync_fp=None):
+    fp = sync_fp or fingerprint([chat.id, d.version])
     if receipt := await previous(db, u, d.operation, fp):
         return receipt
     require(

@@ -1,3 +1,4 @@
+import { vault } from "../app-storage";
 import { Text, ScrollView, TextInput, Button } from "react-native";
 import { useState } from "react";
 import { labels, welcome } from "@civic/design";
@@ -14,6 +15,7 @@ export default function Home() {
   const c = useChat(
       process.env.EXPO_PUBLIC_API_URL ?? "http://10.0.2.2:8741",
       randomUUID,
+      vault,
     ),
     [a, set] = useState("citizen"),
     [p, password] = useState(""),
