@@ -49,3 +49,18 @@ Checks included npm test and git diff --cached --check. Changed files including 
 - services/worker/tasks.py
 - tests/test_import.py
 - uv.lock
+
+## 02 · Access and privacy
+
+Added JWT and Argon2 login, scoped APIs, exact confirmation, append-only events, AES-GCM vault and restrictive decisions. bash scripts/check.sh passed 9 tests plus both typechecks. Rules can miss unintroduced names and over-mask Indic phrases. NER is an interface only. Do not use real data. Next train fixture models.
+
+Checks included npm test and git diff --cached --check. Changed files including this log
+
+- pyproject.toml
+- scripts/check.sh
+- services/api/app/api.py
+- services/api/app/domain.py
+- services/api/app/main.py
+- services/api/app/privacy.py
+- tests/conftest.py
+- tests/test_api.py

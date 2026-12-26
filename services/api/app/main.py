@@ -1,6 +1,12 @@
-from fastapi import Depends, FastAPI, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
+from collections import defaultdict, deque
+from time import monotonic
 
+from fastapi import Depends, FastAPI, HTTPException
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from .api import router
 from .db import Current, database
 
 app = FastAPI(title="CivicResolve")
@@ -24,3 +30,31 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT"],
     allow_headers=["Authorization", "Content-Type"],
 )
+
+
+app.include_router(router)
+limits = defaultdict(deque)
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid(request, exc):
+    return JSONResponse({"detail": "invalid input"}, 422)
+
+
+@app.middleware("http")
+async def guard(request, call_next):
+    login = request.url.path.endswith("/auth")
+    q = limits[request.client.host, login]
+    t = monotonic()
+    while q and q[0] < t - 60:
+        q.popleft()
+    if len(q) >= (15 if login else 300):
+        return JSONResponse({}, 429)
+    q.append(t)
+    if request.method in ("PUT", "POST"):
+        length = request.headers.get("content-length", "")
+        if not length.isdigit() or int(length) > 8_000_000:
+            return JSONResponse({}, 413)
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "no-store"
+    return response

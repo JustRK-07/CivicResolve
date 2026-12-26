@@ -1,0 +1,257 @@
+import hashlib
+import json
+from datetime import timedelta
+from typing import Literal
+from uuid import UUID
+
+from fastapi import HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
+
+from .db import (
+    Audit,
+    Case,
+    Category,
+    Chat,
+    Current,
+    Department,
+    Event,
+    Operation,
+    Outbox,
+    Vault,
+    now,
+    uid,
+    utc,
+)
+from .privacy import mask, seal
+
+
+class Input(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class Draft(Input):
+    description: str = Field(min_length=2, max_length=2000)
+    category: str = Field(max_length=64)
+    zone: str = Field(max_length=64)
+    urgency: Literal["low", "normal", "high", "unknown"]
+    affected: int | None = Field(default=None, ge=1, le=1000000)
+    version: int = Field(ge=0)
+    consent: bool = False
+
+
+class Confirm(Input):
+    version: int = Field(gt=0)
+    operation: UUID
+    confirm: Literal[True]
+
+
+def require(ok, code=403, reason="not allowed"):
+    if not ok:
+        raise HTTPException(code, reason)
+
+
+async def current(db):
+    return (
+        await db.get(Current, 1, with_for_update={"read": True}, populate_existing=True)
+    ).pack
+
+
+async def mapping(db, pack, data):
+    row = (
+        await db.execute(
+            select(Category, Department)
+            .join(Department)
+            .where(
+                Department.pack == pack,
+                Department.zone == data["zone"],
+                Category.code == data["category"],
+            )
+        )
+    ).first()
+    require(row, 409, "unmapped category or location")
+    return row
+
+
+def policy(cat, d, verified=False):
+    if cat.hidden or cat.sensitive or d.get("risk", True):
+        return "RESTRICTED"
+    if (
+        d["urgency"] in ("high", "unknown")
+        or not d.get("affected")
+        or cat.code == "other"
+    ):
+        return "MANUAL"
+    if cat.eligible and cat.code == "receipt" and d.get("confidence", 0) >= 0.9:
+        return "RESOLVE" if verified else "MOCK_ONLY"
+    return "ASSIGN"
+
+
+async def scoped_chat(db, u, id):
+    require(u.role == "citizen")
+    c = await db.get(Chat, id, with_for_update=True)
+    require(c and c.owner == u.id, 404)
+    return c
+
+
+async def owned(db, u, ref):
+    c = await db.get(Case, ref, with_for_update=True)
+    require(c and c.owner == u.id and u.role == "citizen", 404)
+    return c
+
+
+def can_review(u, c, dept):
+    return (
+        u.role
+        in (("reviewer",) if c.restricted else ("officer", "supervisor", "reviewer"))
+        and u.dept == dept.code
+        and u.zone == dept.zone
+    )
+
+
+async def emit(db, chat, kind, payload, trace=None):
+    # Serialize sequence allocation through commit to avoid replay gaps.
+    if db.bind.dialect.name == "postgresql":
+        from sqlalchemy import text
+
+        await db.execute(text("select pg_advisory_xact_lock(7411)"))
+    db.add(
+        Event(
+            chat=chat.id,
+            owner=chat.owner,
+            kind=kind,
+            payload=payload,
+            trace=trace or chat.id,
+        )
+    )
+
+
+def audit(db, c, actor, reason, **fields):
+    db.add(
+        Audit(
+            actor=actor,
+            ref=c.id,
+            trace=c.trace,
+            decision=dict(
+                rule=c.pack,
+                state=c.state,
+                version=c.version,
+                reason=reason,
+                model="rules-v1",
+                confidence=c.details.get("confidence"),
+                evidence=[],
+                **fields,
+            ),
+        )
+    )
+
+
+def view(c):
+    return dict(
+        ref=c.id,
+        chat=c.chat,
+        category=c.details["category"],
+        zone=c.details["zone"],
+        state=c.state,
+        version=c.version,
+        deadline=utc(c.deadline).isoformat() if c.deadline else None,
+        episode=c.episode,
+        trace=c.trace,
+    )
+
+
+def snapshot(chat):
+    return dict(chat=chat.id, version=chat.version, pack=chat.pack, draft=chat.draft)
+
+
+async def edit(db, u, chat, d):
+    require(
+        chat.version == d.version
+        and not await db.scalar(select(Case).where(Case.chat == chat.id)),
+        409,
+        "draft changed",
+    )
+    pack = await current(db)
+    data = d.model_dump(exclude={"version", "consent"})
+    cat, _ = await mapping(db, pack, data)
+    protected = mask(d.description)
+    exact = protected.text.lower().strip(" .।") in {
+        "get digital receipt",
+        "digital receipt",
+        "पावती",
+        "रसीद",
+    }
+    data.update(
+        description=protected.text,
+        risk=protected.risky or bool(chat.draft.get("risk")),
+        entities=list(protected.entities),
+        confidence=1.0 if exact and cat.code == "receipt" else 0.0,
+    )
+    if d.consent and protected.entities and not cat.hidden:
+        v = Vault(
+            owner=u.id,
+            encrypted=seal(json.dumps(protected.entities).encode(), chat.id),
+            expires=now() + timedelta(days=7),
+        )
+        db.add(v)
+        await db.flush()
+        chat.vault = v.id
+    else:
+        chat.vault = None
+    chat.version += 1
+    chat.pack = pack
+    chat.draft = data
+    await emit(db, chat, "draft", snapshot(chat))
+    return snapshot(chat)
+
+
+def fingerprint(payload):
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, default=str).encode()
+    ).hexdigest()
+
+
+async def previous(db, u, key, fp):
+    op = await db.scalar(
+        select(Operation).where(Operation.owner == u.id, Operation.key == str(key))
+    )
+    if op:
+        require(op.fingerprint == fp, 409, "operation reused")
+    return op.receipt if op else None
+
+
+async def submit(db, u, chat, d):
+    fp = fingerprint([chat.id, d.version])
+    if receipt := await previous(db, u, d.operation, fp):
+        return receipt
+    require(
+        d.confirm is True
+        and chat.version == d.version
+        and chat.pack == await current(db)
+        and not chat.draft.get("missing")
+        and not await db.scalar(select(Case.id).where(Case.chat == chat.id)),
+        409,
+        "preview again",
+    )
+    cat, _ = await mapping(db, chat.pack, chat.draft)
+    rule = policy(cat, chat.draft)
+    c = Case(
+        id="CR-" + uid().replace("-", "")[:16].upper(),
+        chat=chat.id,
+        owner=u.id,
+        pack=chat.pack,
+        category=cat.id,
+        state="HUMAN_REVIEW" if rule in ("RESTRICTED", "MANUAL") else "SUBMITTED",
+        restricted=rule == "RESTRICTED",
+        details=chat.draft,
+        deadline=now() + timedelta(hours=cat.hours),
+    )
+    db.add(c)
+    await db.flush()
+    receipt = view(c)
+    db.add(Operation(owner=u.id, key=str(d.operation), fingerprint=fp, receipt=receipt))
+    db.add(Outbox(ref=c.id, key=c.id, kind="triage", version=1))
+    audit(db, c, u.id, "confirmed")
+    audit(db, c, "AI_SYSTEM", rule)
+    await emit(db, chat, "confirmation", receipt, c.trace)
+    return receipt
