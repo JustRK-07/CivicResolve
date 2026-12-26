@@ -22,8 +22,9 @@ async function login(name) {
   await pause(1500);
 }
 async function pin(zone, prefix) {
-  await page.locator(`g.taluka[aria-label^="${prefix}"]`).click();
-  await page.locator(`g.taluka[aria-label^="${prefix}"]`).waitFor();
+  const target = page.locator(`g.taluka[aria-label^="${prefix}"]`);
+  await target.locator("path.pin").click();
+  assert.equal(await target.getAttribute("aria-pressed"), "true", zone);
 }
 async function openDrawerAdvisory(text) {
   await page.locator(".regionPanel").getByText(text).waitFor();
@@ -43,7 +44,15 @@ try {
   await page.waitForSelector("svg.talukaMap");
   await page.waitForSelector("g.taluka");
   await pause(1500);
+  assert.equal(await page.locator("path.boundary").count(), 16);
+  assert.equal(await page.locator(".talukaMap image").count(), 1);
   await pin("Nanded", "Nanded");
+  await page.getByRole("button", { name: "District", exact: true }).click();
+  assert.equal(await page.locator(".talukaMap image").count(), 0);
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  assert.ok((await page.locator(".talukaMap").getAttribute("viewBox")).endsWith("500 500"));
+  await page.getByRole("button", { name: "Reset map" }).click();
+  await page.getByRole("button", { name: "Satellite", exact: true }).click();
   await openDrawerAdvisory("Water supply maintenance in Nanded");
   const nandedPanel = await page.locator(".regionPanel").textContent();
   assert.match(nandedPanel, /On track/);
@@ -92,7 +101,7 @@ try {
   await page.getByRole("button", { name: "Verified only", exact: true }).click();
   assert.equal(await dimmed("Ardhapur"), true);
   assert.equal(await dimmed("Bhokar"), false);
-  await page.getByRole("button", { name: "Water", exact: true }).click();
+  await page.getByRole("combobox", { name: "Category", exact: true }).selectOption("C004");
   assert.equal(await dimmed("Nanded"), false);
   assert.equal(await dimmed("Bhokar"), true);
   await page.getByRole("button", { name: "All", exact: true }).click();

@@ -391,3 +391,60 @@ async def test_public_demo_map_without_challenge_data(client, monkeypatch):
     monkeypatch.setenv("MODE", "production")
     with pytest.raises(ValueError):
         await activate_demo()
+
+
+async def test_featured_headline_follows_publication_and_resolution(client):
+    await use_pack()
+    await login(client, "water")
+    title = "Reservoir maintenance " + uuid4().hex[:6]
+    result = await client.post(
+        "regions/Nanded/advisories",
+        json=publish_body(title_en=title, severity="HIGH", category="C004"),
+    )
+    assert result.status_code == 200
+    notice = result.json()
+
+    async def headline():
+        rows = (await client.get("regions")).json()
+        return next(row["headline"] for row in rows if row["zone"] == "Nanded")
+
+    assert (await headline())["en"] == title
+    assert (await headline())["mr"] == publish_body()["title_mr"]
+    done = await client.post(
+        f"regions/Nanded/advisories/{notice['id']}/verify",
+        json=dict(
+            version=notice["version"],
+            status="RESOLVED",
+            confirm=True,
+            operation=str(uuid4()),
+        ),
+    )
+    assert done.status_code == 200
+    assert (await headline() or {}).get("en") != title
+
+
+async def test_unknown_catalogue_service_routes_from_imported_data(client, tmp_path):
+    # None of these codes, area names or labels are in the built-in lexicon.
+    import json
+
+    code = "type" + uuid4().hex[:6]
+    (tmp_path / "department_directory.csv").write_text(
+        "department,zone\nparks,Riverbend\n"
+    )
+    (tmp_path / "grievance_category_master.csv").write_text(
+        f"category,department,zone,sensitive,hidden,eligible,sla_hours\n{code},parks,Riverbend,false,false,false,36\n"
+    )
+    (tmp_path / "mock_grievance_history.csv").write_text(
+        "id,category,zone,opened,description\n"
+    )
+    (tmp_path / "labels.json").write_text(json.dumps({code: "Broken fountain"}))
+    await activate(tmp_path, seed=True)
+    chat = (await client.post("intake/sessions")).json()["chat"]
+    reply = await client.post(
+        f"intake/sessions/{chat}/messages",
+        json=dict(text="Broken fountain in Riverbend", version=0),
+    )
+    assert reply.status_code == 200
+    draft = reply.json()["draft"]
+    assert draft["category"] == code and draft["zone"] == "Riverbend"
+    assert set(draft["missing"]) == {"urgency", "affected"}

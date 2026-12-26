@@ -1,5 +1,20 @@
-import { statusLabel } from "@civic/design";
+import Svg, {
+  Image as MapPhoto,
+  G,
+  Path,
+  Circle,
+  Text as Caption,
+  Line,
+} from "react-native-svg";
 import {
+  homeActions,
+  mapCopy,
+  mapFrame,
+  pinPath,
+  statusLabel,
+} from "@civic/design";
+import {
+  Image,
   Alert,
   AppState,
   FlatList,
@@ -142,6 +157,46 @@ function Button({
         {title}
       </Text>
     </Pressable>
+  );
+}
+function ComposerSnow() {
+  const reduced = useReducedMotion(),
+    offset = useSharedValue(0);
+  useEffect(() => {
+    offset.value = reduced
+      ? 0
+      : withRepeat(withTiming(32, { duration: 4500 }), -1, false);
+  }, [reduced]);
+  const fall = useAnimatedStyle(() => ({
+    transform: [{ translateY: offset.value }],
+  }));
+  return (
+    <View
+      pointerEvents="none"
+      accessible={false}
+      style={{ alignItems: "center", overflow: "hidden", height: 26 }}
+    >
+      {!reduced && (
+        <Animated.View
+          style={[{ position: "absolute", width: "100%", top: -32 }, fall]}
+        >
+          {Array.from({ length: 32 }, (_, i) => (
+            <View
+              key={i}
+              style={{
+                position: "absolute",
+                top: (i % 16) * 2 + Math.floor(i / 16) * 32,
+                left: `${((i % 16) * 37) % 100}%`,
+                width: 4,
+                height: 4,
+                borderRadius: 2,
+                backgroundColor: "#82cbbf",
+              }}
+            />
+          ))}
+        </Animated.View>
+      )}
+    </View>
   );
 }
 function Orb({ active }: { active: boolean }) {
@@ -445,8 +500,27 @@ function CaseThread({
     (quota.hour_remaining <= 0 ||
       quota.day_remaining <= 0 ||
       quota.episode_remaining <= 0);
+  const closed = r.state === "CLOSED";
+  useEffect(() => {
+    if (
+      !open ||
+      !c.online ||
+      (revealed &&
+        (revealed.expires !== thread?.callback_expires ||
+          Date.parse(revealed.expires) <= nowMs))
+    )
+      setRevealed(null);
+  }, [open, c.online, revealed, thread?.callback_expires, nowMs]);
+  useEffect(() => {
+    setRevealed(null);
+    setContact("");
+    setConsent(false);
+    setReply("");
+    setNote("");
+    setThread(null);
+  }, [r.ref]);
   const sendBlocked =
-    !!quota && (cooldownSec > 0 || unansweredBlocked || capBlocked);
+    closed || (!!quota && (cooldownSec > 0 || unansweredBlocked || capBlocked));
   const blockText =
     cooldownSec > 0
       ? `${tl.wait} ${cooldownSec}s…`
@@ -516,9 +590,7 @@ function CaseThread({
                       {tl.auditRecorded} · {m.audit}
                     </Text>
                   )}
-                  {m.kind !== "callback_revoked" && (
-                    <Text style={threadStyles.meta}>{tl.mockNotify}</Text>
-                  )}
+                  <Text style={threadStyles.meta}>{tl.mockNotify}</Text>
                 </View>
               ))}
               <TextInput
@@ -577,6 +649,7 @@ function CaseThread({
               )}
               {role === "citizen" &&
                 thread.callback_allowed &&
+                !closed &&
                 thread.callback_state === "requested" && (
                   <View style={threadStyles.box}>
                     <Text style={{ fontWeight: "700" }}>{tl.shareContact}</Text>
@@ -655,7 +728,7 @@ function CaseThread({
                     />
                   </View>
                 )}
-              {role === "staff" && thread.callback_allowed && (
+              {role === "staff" && !closed && thread.callback_allowed && (
                 <View style={threadStyles.box}>
                   <Text style={{ fontWeight: "700" }}>
                     {tl.requestCallback}
@@ -731,25 +804,6 @@ function CaseThread({
     </View>
   );
 }
-const mapStyles = StyleSheet.create({
-  pins: {
-    position: "relative",
-    width: "100%",
-    height: 230,
-    backgroundColor: "#eef5f2",
-    borderRadius: 18,
-    marginVertical: 8,
-  },
-  pin: {
-    position: "absolute",
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    alignItems: "center",
-    justifyContent: "center",
-    transform: [{ translateX: -13 }, { translateY: -13 }],
-  },
-});
 function sevColor(sev?: string | null) {
   return sev === "HIGH"
     ? "#b3261e"
@@ -794,6 +848,11 @@ function MapSheet({
   onReport: (z: string) => void;
 }) {
   const [zone, setZone] = useState(initialZone);
+  const [satellite, switchLayer] = useState(true);
+  const [zoom, setZoom] = useState(1);
+  const copy = mapCopy[lang];
+  const { viewBox, markers } = mapFrame(zone, zoom);
+  const town = nandedTalukas.find((t) => t.zone === zone);
   useEffect(() => {
     void c.loadRegions();
   }, []);
@@ -825,44 +884,146 @@ function MapSheet({
           />
         ))}
       </ScrollView>
-      <View style={mapStyles.pins}>
-        {nandedTalukas.map((tk) => {
-          const st = summary(tk.zone);
-          const active = st?.active_advisories ?? 0;
-          const left = `${(tk.centroid[0] / 1000) * 100}%` as `${number}%`;
-          const top = `${(tk.centroid[1] / 680) * 100}%` as `${number}%`;
-          return (
-            <Pressable
-              key={tk.zone}
-              accessibilityRole="button"
-              accessibilityLabel={`${tk.names[lang]}: ${active} ${t[45]}`}
-              onPress={() => setZone(tk.zone)}
-              style={[
-                mapStyles.pin,
-                {
-                  left,
-                  top,
-                  backgroundColor: active
-                    ? sevColor(st?.top_severity)
-                    : "#d7e5e1",
-                  borderColor: zone === tk.zone ? "#114c46" : "#9fbfb8",
-                  borderWidth: zone === tk.zone ? 3 : 1,
-                },
-              ]}
-            >
-              <Text
-                style={{
-                  color: active ? "#fff" : "#274c48",
-                  fontSize: 11,
-                  fontWeight: "700",
-                }}
-              >
-                {active || "•"}
-              </Text>
-            </Pressable>
-          );
-        })}
+      <View style={[s.row, { flexWrap: "wrap" }]}>
+        <Button
+          title={copy[0]}
+          primary={satellite}
+          press={() => switchLayer(true)}
+        />
+        <Button
+          title={copy[1]}
+          primary={!satellite}
+          press={() => switchLayer(false)}
+        />
+        <Button
+          title="−"
+          label={copy[4]}
+          disabled={zoom === 1}
+          press={() => setZoom(zoom - 1)}
+        />
+        <Button
+          title="+"
+          label={copy[3]}
+          disabled={zoom === 3}
+          press={() => setZoom(zoom + 1)}
+        />
+        <Button title="⛶" label={copy[5]} press={() => setZoom(1)} />
       </View>
+      <View
+        style={{
+          aspectRatio: 1,
+          width: "100%",
+          borderRadius: 18,
+          overflow: "hidden",
+          backgroundColor: "#e6f3f1",
+        }}
+      >
+        <Svg width="100%" height="100%" viewBox={viewBox}>
+          {satellite && (
+            <MapPhoto
+              href={require("../../../packages/design/nanded.jpg")}
+              width={1000}
+              height={1000}
+            />
+          )}
+          {nandedTalukas.map((tk) => (
+            <Path
+              key={tk.zone}
+              d={tk.path}
+              fill={
+                tk.zone === zone
+                  ? "#ffcb4c66"
+                  : satellite
+                    ? "#062d3010"
+                    : "#a2d3c7"
+              }
+              stroke={tk.zone === zone ? "#ffcd50" : "#ffffffe0"}
+              strokeWidth={tk.zone === zone ? 6 : 3}
+              onPress={() => setZone(tk.zone)}
+            />
+          ))}
+          {markers.map((tk) => {
+            const active = summary(tk.zone)?.active_advisories ?? 0;
+            const chosen = zone === tk.zone;
+            const [x, y] = tk.label;
+            return (
+              <G
+                key={tk.zone}
+                transform={tk.transform}
+                onPress={() => setZone(tk.zone)}
+              >
+                <Line
+                  x1={tk.x}
+                  y1={tk.y - 15}
+                  x2={x}
+                  y2={y - 6}
+                  stroke={satellite ? "white" : "#254640"}
+                  strokeWidth={3}
+                />
+                <G x={tk.x} y={tk.y}>
+                  <Path
+                    d={pinPath}
+                    fill={
+                      chosen
+                        ? "#ad391b"
+                        : active
+                          ? sevColor(summary(tk.zone)?.top_severity)
+                          : "#123e3a"
+                    }
+                    stroke={chosen ? "#ffdd72" : "white"}
+                    strokeWidth={chosen ? 6 : 3}
+                  />
+                  {active ? (
+                    <Caption
+                      fontSize={22}
+                      fontWeight="bold"
+                      fill="white"
+                      y={-24}
+                      textAnchor="middle"
+                    >
+                      {active}
+                    </Caption>
+                  ) : (
+                    <Circle cy={-32} r={7} fill="white" />
+                  )}
+                </G>
+                {[true, false].map((outline) => (
+                  <Caption
+                    key={String(outline)}
+                    x={x}
+                    y={y}
+                    fontSize={26}
+                    fontWeight="bold"
+                    textAnchor="middle"
+                    stroke={
+                      outline
+                        ? chosen
+                          ? "#ffdf82"
+                          : satellite
+                            ? "#153932"
+                            : "white"
+                        : "none"
+                    }
+                    strokeWidth={7}
+                    fill={chosen || !satellite ? "#143d37" : "white"}
+                  >
+                    {tk.names[lang]}
+                  </Caption>
+                ))}
+              </G>
+            );
+          })}
+        </Svg>
+      </View>
+      <Text style={s.body}>
+        {town
+          ? `${town.names[lang]} · ${town.lat.toFixed(3)}° N ${town.lon.toFixed(3)}° E`
+          : copy[6]}
+      </Text>
+      <Text style={s.sub}>
+        {copy[2]} · {satellite ? "NASA Terra MODIS · 2025-01-20 · " : ""}
+        GeoNames · geoBoundaries / LGD
+      </Text>
       {zone ? (
         detail ? (
           <>
@@ -976,6 +1137,7 @@ function MapSheet({
   );
 }
 export default function Home() {
+  const [snow, setSnow] = useState(true);
   const c = useChat(endpoint, randomUUID, vault);
   const [a, set] = useState("citizen"),
     [p, password] = useState(""),
@@ -1092,11 +1254,11 @@ export default function Home() {
   }
   function askZone(z: string) {
     show(null);
-    void c.regionPrompt(z, "ask");
+    void c.regionPrompt(z, "ask", lang);
   }
   function reportZone(z: string) {
     show(null);
-    void c.regionPrompt(z, "report");
+    void c.regionPrompt(z, "report", lang);
   }
   const language = (
     <Button
@@ -1115,11 +1277,18 @@ export default function Home() {
       <SafeAreaView style={s.page}>
         <ScrollView
           keyboardShouldPersistTaps="handled"
-          contentContainerStyle={[s.pad, { paddingTop: 80 }]}
+          contentContainerStyle={[s.pad, { paddingTop: 32 }]}
         >
           <Orb active={c.busy} />
-          <Text style={s.heading}>CivicResolve</Text>
+          <View style={s.row}>
+            <Image
+              source={require("../icon.png")}
+              style={{ height: 36, width: 36 }}
+            />
+            <Text style={s.heading}>CivicResolve</Text>
+          </View>
           <Text style={s.body}>{welcome[lang]}</Text>
+          <Text style={s.sub}>{t[22]}</Text>
           <TextInput
             style={s.input}
             accessibilityLabel={t[22]}
@@ -1144,7 +1313,14 @@ export default function Home() {
               password("");
             }}
           />
-          {language}
+          <View style={s.row}>
+            {language}
+            <Button
+              title={"❄ " + mapCopy[lang][7]}
+              primary={snow}
+              press={() => setSnow(!snow)}
+            />
+          </View>
           {error}
           <Text style={s.sub}>
             {endpoint ? "Synthetic demo" : "Configure EXPO_PUBLIC_API_URL"}
@@ -1222,15 +1398,30 @@ export default function Home() {
               }
               ListHeaderComponent={
                 !c.chat ? (
-                  <View style={[s.pad, { paddingTop: 50 }]}>
+                  <View style={[s.pad, { paddingTop: 18 }]}>
                     <Orb active={c.busy || recording} />
                     <Text style={[s.heading, { textAlign: "center" }]}>
                       {welcome[lang]}
                     </Text>
-                    <Button
-                      title="आमच्या भागात पाणी येत नाही"
-                      press={() => c.type("आमच्या भागात पाणी येत नाही")}
-                    />
+                    {homeActions(
+                      c,
+                      lang,
+                      (z) => {
+                        setMapZone(z);
+                        show("map");
+                      },
+                      select,
+                    ).map((action) => (
+                      <Button
+                        key={action.kind}
+                        title={action.title + " · " + action.detail}
+                        disabled={
+                          c.busy ||
+                          (action.kind === "policy" && !!c.text.trim())
+                        }
+                        press={action.run}
+                      />
+                    ))}
                   </View>
                 ) : null
               }
@@ -1429,6 +1620,7 @@ export default function Home() {
               </View>
             )}
             <View style={{ padding: 10, gap: 6 }}>
+              {snow && !reduced && <ComposerSnow />}
               <TextInput
                 multiline
                 style={[s.input, { maxHeight: 110 }]}

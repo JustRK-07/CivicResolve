@@ -4,6 +4,7 @@ const index = path.join(__dirname, "dist/index.html");
 const origin = require("node:url").pathToFileURL(index).href;
 app.whenReady().then(() => {
   const win = new BrowserWindow({
+    icon: path.join(__dirname, "build/icon.png"),
     width: 1240,
     height: 820,
     minWidth: 420,

@@ -1,25 +1,15 @@
 """Small public development policy. Contains no challenge records or real contacts."""
 
 import asyncio
+import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from .advisories import seed_demo
 from .db import engine
-from .importer import activate
+from .importer import FIX, activate
 from .regions import ZONE_ALIASES
-
-# Minimum routing coverage for the public walkthrough and regression tests.
-ROUTES = {
-    "D001": ("C001", "C002"),
-    "D002": ("C003", "C004", "C005"),
-    "D003": ("C006", "C007", "C008"),
-    "D005": ("C009",),
-    "D012": ("C021",),
-    "D017": ("C017", "C018", "C026", "C030"),
-    "D020": ("C029",),
-}
 
 
 async def activate_demo():
@@ -27,12 +17,15 @@ async def activate_demo():
         raise ValueError("development only")
     departments = ["department,zone"]
     categories = ["category,department,zone,sensitive,hidden,eligible,sla_hours"]
+    services = json.loads((FIX / "nanded-services.json").read_text())
     for zone in sorted(ZONE_ALIASES):
-        for department, codes in ROUTES.items():
+        for department in sorted({row["department"] for row in services.values()}):
             departments.append(f"{department},{zone}")
-            for code in codes:
-                flags = "true,true" if department == "D017" else "false,false"
-                categories.append(f"{code},{department},{zone},{flags},false,24")
+        for code, row in services.items():
+            flags = ",".join(str(row[flag]).lower() for flag in ("sensitive", "hidden"))
+            categories.append(
+                f"{code},{row['department']},{zone},{flags},false,{row['hours']}"
+            )
     with TemporaryDirectory() as temp:
         folder = Path(temp)
         (folder / "department_directory.csv").write_text("\n".join(departments) + "\n")
@@ -41,6 +34,9 @@ async def activate_demo():
         )
         (folder / "mock_grievance_history.csv").write_text(
             "id,category,zone,opened,description\n"
+        )
+        (folder / "labels.json").write_text(
+            json.dumps({code: row["label"] for code, row in services.items()})
         )
         await activate(folder, seed=True)
 

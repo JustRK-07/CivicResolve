@@ -2,6 +2,7 @@
   "expo": {
     "name": "CivicResolve",
     "slug": "civicresolve",
+    "icon": "./icon.png",
     "scheme": "civicresolve",
     "plugins": [
       "expo-router",

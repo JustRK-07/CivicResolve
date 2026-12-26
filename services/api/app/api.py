@@ -40,6 +40,7 @@ from .domain import (
     submit,
     view,
 )
+from .lexicon import aliases
 from .privacy import unseal
 
 router = APIRouter(prefix="/api/v1")
@@ -129,6 +130,7 @@ async def catalog(db=DB, u=AUTH):
                 zone=d.zone,
                 department=d.code,
                 hours=c.hours,
+                aliases=aliases(c.code),
                 label=(c.policy_data or {}).get("subcategory", c.code),
             )
             for c, d in rows

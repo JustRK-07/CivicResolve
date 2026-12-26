@@ -4,7 +4,10 @@ import { MotionConfig, motion } from "motion/react";
 import {
   labels,
   Locale,
-  MAP_VIEWBOX,
+  homeActions,
+  mapFrame,
+  mapCopy,
+  pinPath,
   nandedTalukas,
   statusLabel,
   talukaName,
@@ -29,12 +32,15 @@ import {
   ArrowRight,
   Check,
   Copy,
-  Droplets,
+  MapPinned,
   Globe2,
   ImagePlus,
   LogOut,
   Mic,
   Moon,
+  Snowflake,
+  Minus,
+  Maximize,
   PanelLeft,
   Plus,
   Search,
@@ -57,9 +63,15 @@ const uuid = () => crypto.randomUUID();
 function Brand() {
   return (
     <strong className="brand">
-      <span>
-        <MessagesSquare size={20} />
-      </span>
+      <img
+        width={38}
+        height={38}
+        alt=""
+        src={
+          new URL("../../../packages/design/civicresolve.svg", import.meta.url)
+            .href
+        }
+      />
       CivicResolve
     </strong>
   );
@@ -329,8 +341,27 @@ function CaseThread({
     (quota.hour_remaining <= 0 ||
       quota.day_remaining <= 0 ||
       quota.episode_remaining <= 0);
+  const closed = r.state === "CLOSED";
+  useEffect(() => {
+    if (
+      !open ||
+      !c.online ||
+      (revealed &&
+        (revealed.expires !== thread?.callback_expires ||
+          Date.parse(revealed.expires) <= nowMs))
+    )
+      setRevealed(null);
+  }, [open, c.online, revealed, thread?.callback_expires, nowMs]);
+  useEffect(() => {
+    setRevealed(null);
+    setContact("");
+    setConsent(false);
+    setReply("");
+    setNote("");
+    setThread(null);
+  }, [r.ref]);
   const sendBlocked =
-    !!quota && (cooldownSec > 0 || unansweredBlocked || capBlocked);
+    closed || (!!quota && (cooldownSec > 0 || unansweredBlocked || capBlocked));
   const blockText =
     cooldownSec > 0
       ? `${tl.wait} ${cooldownSec}s…`
@@ -381,9 +412,7 @@ function CaseThread({
                       {tl.auditRecorded} · {m.audit}
                     </small>
                   )}
-                  {m.kind !== "callback_revoked" && (
-                    <small className="mockNote">{tl.mockNotify}</small>
-                  )}
+                  <small className="mockNote">{tl.mockNotify}</small>
                 </div>
               ))}
             </div>
@@ -457,6 +486,7 @@ function CaseThread({
             )}
             {role === "citizen" &&
               thread.callback_allowed &&
+              !closed &&
               thread.callback_state === "requested" && (
                 <div className="callbackBox">
                   <h4>{tl.shareContact}</h4>
@@ -523,7 +553,7 @@ function CaseThread({
                   </button>
                 </div>
               )}
-            {role === "staff" && thread.callback_allowed && (
+            {role === "staff" && !closed && thread.callback_allowed && (
               <div className="callbackBox">
                 <h4>{tl.requestCallback}</h4>
                 <label>
@@ -762,7 +792,7 @@ function Evidence({ c, r }: { c: Client; r: Ticket }) {
     </button>
   );
 }
-function Composer({ c, t }: { c: Client; t: string[] }) {
+function Composer({ c, t, snow }: { c: Client; t: string[]; snow: boolean }) {
   const [rec, set] = useState<MediaRecorder>(),
     [level, meter] = useState(0),
     [photo, preview] = useState<File>(),
@@ -849,6 +879,7 @@ function Composer({ c, t }: { c: Client; t: string[] }) {
   return (
     <footer>
       <div className="composer">
+        {snow && <Snow />}
         {photo && (
           <div className="row">
             <img width="90" src={url} />
@@ -1170,7 +1201,7 @@ function RegionPanel({
     </aside>
   );
 }
-type MapFilter = "all" | "water" | "roads" | "delayed" | "verified";
+type MapFilter = "all" | "delayed" | "verified";
 function MapView({
   c,
   t,
@@ -1190,6 +1221,11 @@ function MapView({
   onReport: (z: string) => void;
   canReport: boolean;
 }) {
+  const [satellite, setSatellite] = useState(true);
+  const [zoom, setZoom] = useState(1);
+  const copy = mapCopy[lang];
+  const { viewBox, markers } = mapFrame(zone, zoom);
+  const town = nandedTalukas.find((t) => t.zone === zone);
   const [filter, setFilter] = useState<MapFilter>("all");
   useEffect(() => {
     void c.loadRegions();
@@ -1199,18 +1235,25 @@ function MapView({
   }, [zone]);
   const summary = (z: string) =>
     c.regions.find((r: RegionSummary) => r.zone === z);
-  const shown = (s?: RegionSummary) => {
-    if (!s || filter === "all") return true;
-    if (filter === "delayed") return s.overdue_advisories > 0;
-    if (filter === "verified") return s.verified_advisories > 0;
-    const codes =
-      filter === "water" ? ["C003", "C004", "C005"] : ["C001", "C002"];
-    return (s.categories ?? []).some((code) => codes.includes(code));
+  const [service, setService] = useState("");
+  const categories = new Set(c.regions.flatMap((row) => row.categories ?? []));
+  const options = new Map(
+    c.catalog?.items
+      .filter((item) => categories.has(item.code))
+      .map((item) => [item.code, item.label]),
+  );
+  const shown = (row?: RegionSummary) => {
+    if (!row) return !service && filter === "all";
+    if (service && !row.categories?.includes(service)) return false;
+    return (
+      filter === "all" ||
+      (filter === "delayed"
+        ? row.overdue_advisories > 0
+        : row.verified_advisories > 0)
+    );
   };
   const filters: [MapFilter, string][] = [
     ["all", t[54]],
-    ["water", t[55]],
-    ["roads", t[56]],
     ["delayed", t[37]],
     ["verified", t[53]],
   ];
@@ -1223,11 +1266,28 @@ function MapView({
               key={key}
               className={filter === key ? "primary" : ""}
               aria-pressed={filter === key}
-              onClick={() => setFilter(key)}
+              onClick={() => {
+                setFilter(key);
+                if (key === "all") setService("");
+              }}
             >
               {label}
             </button>
           ))}
+          {options.size > 0 && (
+            <select
+              aria-label={t[6]}
+              value={service}
+              onChange={(e) => setService(e.target.value)}
+            >
+              <option value="">{t[6]}</option>
+              {Array.from(options, ([code, label]) => (
+                <option key={code} value={code}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          )}
           <select
             aria-label={t[52]}
             value={zone}
@@ -1243,28 +1303,81 @@ function MapView({
         </div>
         <div className="mapGrid">
           <div className="mapBox">
+            <div className="row mapTools">
+              <div className="row layers">
+                {[true, false].map((sat, i) => (
+                  <button
+                    key={i}
+                    aria-pressed={sat === satellite}
+                    onClick={() => setSatellite(sat)}
+                  >
+                    {copy[i]}
+                  </button>
+                ))}
+              </div>
+              <div className="grow" />
+              <button
+                aria-label={copy[4]}
+                disabled={zoom === 1}
+                onClick={() => setZoom(zoom - 1)}
+              >
+                <Minus />
+              </button>
+              <button
+                aria-label={copy[3]}
+                disabled={zoom === 3}
+                onClick={() => setZoom(zoom + 1)}
+              >
+                <Plus />
+              </button>
+              <button aria-label={copy[5]} onClick={() => setZoom(1)}>
+                <Maximize />
+              </button>
+            </div>
             <svg
-              viewBox={MAP_VIEWBOX}
-              className="talukaMap"
-              role="img"
+              viewBox={viewBox}
+              className={"talukaMap" + (satellite ? " satellite" : "")}
+              role="group"
               aria-label={t[52]}
             >
-              {nandedTalukas.map((tk) => {
+              {satellite && (
+                <image
+                  href={
+                    new URL(
+                      "../../../packages/design/nanded.jpg",
+                      import.meta.url,
+                    ).href
+                  }
+                  width="1000"
+                  height="1000"
+                />
+              )}
+              {nandedTalukas.map((tk) => (
+                <path
+                  key={tk.zone}
+                  d={tk.path}
+                  className={"boundary" + (zone === tk.zone ? " chosen" : "")}
+                  onClick={() => setZone(tk.zone)}
+                />
+              ))}
+              {markers.map((tk) => {
                 const s = summary(tk.zone);
-                const dim = !shown(s);
-                const name = tk.names[lang];
                 const active = s?.active_advisories ?? 0;
-                const verified = (s?.verified_advisories ?? 0) > 0;
+                const selected = zone === tk.zone;
+                const [lx, ly] = tk.label;
+                const name = tk.names[lang];
                 return (
                   <g
                     key={tk.zone}
+                    transform={tk.transform}
                     className={
                       "taluka" +
-                      (dim ? " dim" : "") +
-                      (zone === tk.zone ? " selected" : "")
+                      (!shown(s) ? " dim" : "") +
+                      (selected ? " chosen" : "")
                     }
                     role="button"
                     tabIndex={0}
+                    aria-pressed={selected}
                     aria-label={`${name}: ${active} ${t[35]}, ${s?.verified_advisories ?? 0} ${t[39]}`}
                     onClick={() => setZone(tk.zone)}
                     onKeyDown={(e) => {
@@ -1274,41 +1387,44 @@ function MapView({
                       }
                     }}
                   >
-                    <path d={tk.path} />
-                    {verified && (
-                      <circle
-                        className="ring"
-                        cx={tk.centroid[0]}
-                        cy={tk.centroid[1] - 22}
-                        r={18}
-                      />
-                    )}
-                    {active > 0 && (
-                      <circle
+                    <title>
+                      {name} · {tk.lat.toFixed(3)}° N {tk.lon.toFixed(3)}° E
+                    </title>
+                    <line x1={tk.x} y1={tk.y - 12} x2={lx} y2={ly - 5} />
+                    <g transform={`translate(${tk.x} ${tk.y})`}>
+                      <path
                         className={
-                          "pin sev-" +
-                          (s?.top_severity ?? "info").toLowerCase() +
+                          "pin" +
+                          (active
+                            ? " sev-" +
+                              (s?.top_severity ?? "info").toLowerCase()
+                            : "") +
                           ((s?.overdue_advisories ?? 0) > 0 ? " overdue" : "")
                         }
-                        cx={tk.centroid[0]}
-                        cy={tk.centroid[1] - 22}
-                        r={13}
+                        d={pinPath}
                       />
-                    )}
-                    {active > 0 && (
-                      <text
-                        className="badge"
-                        x={tk.centroid[0]}
-                        y={tk.centroid[1] - 17}
-                        textAnchor="middle"
-                      >
-                        {active}
-                      </text>
-                    )}
+                      {active ? (
+                        <text className="badge" y="-25" textAnchor="middle">
+                          {active}
+                        </text>
+                      ) : (
+                        <circle cy="-32" r="7" fill="white" />
+                      )}
+                      {(s?.verified_advisories ?? 0) > 0 && (
+                        <circle
+                          cy="-46"
+                          cx="14"
+                          r="7"
+                          fill="#52eeae"
+                          stroke="#143033"
+                          strokeWidth="2"
+                        />
+                      )}
+                    </g>
                     <text
                       className="taluka-label"
-                      x={tk.centroid[0]}
-                      y={tk.centroid[1] + 22}
+                      x={lx}
+                      y={ly}
                       textAnchor="middle"
                     >
                       {name}
@@ -1317,9 +1433,20 @@ function MapView({
                 );
               })}
             </svg>
-            <small className="muted">
-              {t[58]} · {t[52]}
-            </small>
+            <div className="mapCaption">
+              <strong>
+                {town
+                  ? `${town.names[lang]} · ${town.lat.toFixed(3)}° N ${town.lon.toFixed(3)}° E`
+                  : copy[6]}
+              </strong>
+              <small>
+                {copy[2]} · {t[58]}
+              </small>
+              <small>
+                {satellite ? "NASA Terra MODIS · 2025-01-20 · " : ""}GeoNames ·
+                geoBoundaries / LGD
+              </small>
+            </div>
           </div>
           {zone ? (
             <RegionPanel
@@ -1335,7 +1462,8 @@ function MapView({
             <aside className="regionPanel">
               <h3>{t[52]}</h3>
               <p className="muted">{t[35]}</p>
-              <p className="muted">{t[44]}</p>
+              <p className="muted">{copy[6]}</p>
+              <small>{t[60]}</small>
             </aside>
           )}
         </div>
@@ -1424,9 +1552,9 @@ function AreaUpdates({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
   );
   const detail = c.region && c.region.zone === zone ? c.region : null;
   const selected = detail?.advisories.find((a) => a.id === selId);
-  function publish() {
+  async function publish() {
     if (!zone || !confirmPublish || !titleEn.trim() || !bodyEn.trim()) return;
-    void c.publishAdvisory(zone, {
+    const saved = await c.publishAdvisory(zone, {
       title_en: titleEn,
       title_mr: titleMr,
       title_hi: titleHi,
@@ -1440,6 +1568,7 @@ function AreaUpdates({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
       estimated_completion_at: etaAt ? new Date(etaAt).toISOString() : null,
       published: true,
     });
+    if (!saved) return;
     setConfirmPublish(false);
     setTitleEn("");
     setTitleMr("");
@@ -1451,7 +1580,7 @@ function AreaUpdates({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
     setIncidentId("");
     setEtaAt("");
   }
-  function verifySelected() {
+  async function verifySelected() {
     if (!selected || !vConfirm) return;
     const body: {
       version: number;
@@ -1466,7 +1595,7 @@ function AreaUpdates({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
     if (vNoteEn.trim()) body.body_en = vNoteEn;
     if (vNoteMr.trim()) body.body_mr = vNoteMr;
     if (vNoteHi.trim()) body.body_hi = vNoteHi;
-    void c.verifyAdvisory(zone, selected.id, body);
+    if (!(await c.verifyAdvisory(zone, selected.id, body))) return;
     setVConfirm(false);
     setVNoteEn("");
     setVNoteMr("");
@@ -1601,7 +1730,9 @@ function AreaUpdates({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
         </label>
         <button
           className="primary"
-          disabled={!confirmPublish || !titleEn.trim() || !bodyEn.trim()}
+          disabled={
+            c.busy || !confirmPublish || !titleEn.trim() || !bodyEn.trim()
+          }
         >
           {t[45]}
         </button>
@@ -1681,7 +1812,7 @@ function AreaUpdates({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
               </label>
               <button
                 className="primary"
-                disabled={!vConfirm}
+                disabled={!vConfirm || c.busy}
                 onClick={verifySelected}
               >
                 {t[46]}
@@ -1693,7 +1824,25 @@ function AreaUpdates({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
     </details>
   );
 }
+function Snow() {
+  return (
+    <div className="snow" aria-hidden>
+      {Array.from({ length: 22 }, (_, i) => (
+        <i
+          key={i}
+          style={{
+            left: ((i * 37) % 100) + "%",
+            width: 2 + (i % 4),
+            animationDelay: -i * 1.78 + "s",
+            animationDuration: 3 + (i % 5) + "s",
+          }}
+        />
+      ))}
+    </div>
+  );
+}
 function App() {
+  const [winter, setWinter] = useState(true);
   const c = useChat("http://127.0.0.1:8741", uuid, window.vault);
   const [a, set] = useState("citizen"),
     [p, password] = useState(""),
@@ -1723,7 +1872,10 @@ function App() {
     }
     window.addEventListener("resize", resize);
     function key(e: KeyboardEvent) {
-      if (e.key === "Escape") open(false);
+      if (e.key === "Escape") {
+        open(false);
+        query("");
+      }
       if ((e.ctrlKey || e.metaKey) && e.key === "k") {
         e.preventDefault();
         open(true);
@@ -1743,6 +1895,7 @@ function App() {
   }, []);
   function choose(id: string) {
     setView("chat");
+    query("");
     c.select(id);
     c.type("");
     open(false);
@@ -1751,11 +1904,11 @@ function App() {
   function askZone(z: string) {
     setView("chat");
     choose("");
-    void c.regionPrompt(z, "ask");
+    void c.regionPrompt(z, "ask", lang);
   }
   function reportZone(z: string) {
     setView("chat");
-    void c.regionPrompt(z, "report");
+    void c.regionPrompt(z, "report", lang);
   }
   function openMap(z: string) {
     setZone(z);
@@ -1773,7 +1926,16 @@ function App() {
         <option value="mr">मराठी</option>
         <option value="hi">हिन्दी</option>
       </select>
-      <button aria-label="Theme" onClick={() => theme(!dark)}>
+      <button
+        type="button"
+        title={mapCopy[lang][7]}
+        aria-pressed={winter}
+        className="snowSwitch"
+        onClick={() => setWinter(!winter)}
+      >
+        <Snowflake />
+      </button>
+      <button type="button" aria-label="Theme" onClick={() => theme(!dark)}>
         {dark ? <Sun /> : <Moon />}
       </button>
     </div>
@@ -1858,6 +2020,7 @@ function App() {
                     <button
                       onClick={() => {
                         setView("map");
+                        if (innerWidth <= 850) toggle(false);
                         open(false);
                       }}
                     >
@@ -1873,7 +2036,7 @@ function App() {
                     <div className="grow scroll">{list}</div>
                   </>
                 )}
-                <div className="grow" />
+                {staff && <div className="grow" />}
                 <label className="row">
                   <input
                     type="checkbox"
@@ -1885,6 +2048,9 @@ function App() {
                 <button
                   onClick={() => {
                     c.logout();
+                    setView("chat");
+                    setZone("");
+                    inspect(false);
                     query("");
                     open(false);
                   }}
@@ -1973,30 +2139,32 @@ function App() {
                           <Orb active={c.busy} />
                           <h1>{welcome[lang]}</h1>
                           <div className="suggestions">
-                            {[
-                              [Droplets, "आमच्या भागात पाणी येत नाही"],
-                              [
-                                Waypoints,
-                                "Complaint routed to wrong department",
-                              ],
-                              [FileCheck2, "Policy"],
-                            ].map(([Icon, s]) => {
-                              const Symbol = Icon as typeof FileCheck2;
-                              return (
-                                <button
-                                  key={String(s)}
-                                  onClick={() => {
-                                    c.type(String(s));
-                                    document
-                                      .getElementById("composer")
-                                      ?.focus();
-                                  }}
-                                >
-                                  <Symbol />
-                                  {String(s)}
-                                </button>
-                              );
-                            })}
+                            {homeActions(c, lang, openMap, choose).map(
+                              (action) => {
+                                const Icon = {
+                                  map: MapPinned,
+                                  case: MessagesSquare,
+                                  news: Waypoints,
+                                  policy: FileCheck2,
+                                }[action.kind];
+                                return (
+                                  <button
+                                    key={action.kind}
+                                    data-action={action.kind}
+                                    disabled={
+                                      c.busy ||
+                                      (action.kind === "policy" &&
+                                        !!c.text.trim())
+                                    }
+                                    onClick={action.run}
+                                  >
+                                    <Icon />
+                                    <strong>{action.title}</strong>
+                                    <span>{action.detail}</span>
+                                  </button>
+                                );
+                              },
+                            )}
                           </div>
                         </div>
                       ) : (
@@ -2073,7 +2241,7 @@ function App() {
                       )}
                     </div>
                   </div>
-                  <Composer c={c} t={t} />
+                  <Composer c={c} t={t} snow={winter} />
                 </>
               )}
             </main>

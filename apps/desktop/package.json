@@ -32,6 +32,7 @@
     "electronVersion": "42.11.18",
     "files": [
       "dist/**",
+      "build/icon.png",
       "*.cjs",
       "package.json"
     ],
@@ -41,6 +42,7 @@
         "AppImage",
         "deb"
       ],
+      "icon": "build/icon.png",
       "category": "Utility",
       "executableName": "civicresolve"
     },

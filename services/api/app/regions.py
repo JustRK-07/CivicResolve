@@ -360,6 +360,17 @@ async def region_list(db):
             for a in active
             if a.estimated_completion_at and utc(a.estimated_completion_at) >= at
         ]
+        # A featured notice must come from the current published feed.
+        featured = max(
+            (a for a in active if a.verified_by),
+            key=lambda a: (
+                _eta_state(a, at) == "OVERDUE",
+                SEVERITY_RANK.get(a.severity, -1),
+                utc(a.updated),
+                a.id,
+            ),
+            default=None,
+        )
         updated = [utc(a.updated) for a in advs if a.updated]
         top = max(
             (a.severity for a in active),
@@ -369,6 +380,12 @@ async def region_list(db):
         out.append(
             dict(
                 zone=zone,
+                headline={
+                    lg: getattr(featured, f"title_{lg}") or featured.title_en
+                    for lg in ("en", "mr", "hi")
+                }
+                if featured
+                else None,
                 active_advisories=len(active),
                 verified_advisories=sum(1 for a in advs if a.verified_by),
                 overdue_advisories=sum(

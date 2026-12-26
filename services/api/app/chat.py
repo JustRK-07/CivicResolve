@@ -52,18 +52,6 @@ def language(t):
     return "hi" if re.search(r"[\u0900-\u097f]|pani nahi", t, re.I) else "en"
 
 
-def guess(text):
-    for code, pattern in [
-        ("harassment", "harass|threat|छळ|धमकी"),
-        ("anonymous", "anonymous|गुप्त|गुमनाम"),
-        ("water", "water|पाणी|पानी|paani|pani"),
-        ("receipt", "receipt|पावती|रसीद"),
-        ("other", "other|इतर|अन्य"),
-    ]:
-        if re.search(pattern, text, re.I):
-            return code
-
-
 async def sarvam_classify(text, labels):
     # Optional Indian-language advisory classification on ALREADY-MASKED, non-risky text only.
     import httpx
@@ -295,7 +283,17 @@ async def message(id: str, body: Message, db=DB, u=AUTH):
     )
     data = chat.draft.copy()
     text = p.text
-    code = (suggest(text) if "C001" in codes else guess(text)) or data.get("category")
+    code = suggest(text, codes) or data.get("category")
+    if not code:
+        # New service labels work without a new keyword table or a trained model.
+        matches = {
+            i["code"]
+            for i in cat["items"]
+            if i["label"]
+            and re.search(r"(?<!\w)" + re.escape(i["label"]) + r"(?!\w)", text, re.I)
+        }
+        if len(matches) == 1:
+            code = matches.pop()
     model = "rules-v1"
     ml_meta = {}
     risk = p.risky or data.get("risk", False)
@@ -352,8 +350,6 @@ async def message(id: str, body: Message, db=DB, u=AUTH):
             if any(alias in text for alias in ZONE_ALIASES.get(z, ())):
                 zone = z
                 break
-    if "नांदेड" in text and "Nanded" in zones:
-        zone = "Nanded"
     if re.search("उत्तर", text) and "North" in zones:
         zone = "North"
     if re.search("मध्य", text) and "Central" in zones:

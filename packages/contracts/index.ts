@@ -110,6 +110,7 @@ export type Catalog = {
   pack: string;
   items: {
     label: string;
+    aliases?: string[];
     code: string;
     zone: string;
     hours: number;
@@ -125,6 +126,7 @@ type Session = {
 };
 export type RegionSummary = {
   zone: string;
+  headline?: Partial<Record<"en" | "mr" | "hi", string>>;
   active_advisories: number;
   verified_advisories: number;
   overdue_advisories: number;
@@ -257,14 +259,23 @@ export function fields(d: Partial<Draft>): Draft {
   };
 }
 function suggestion(text: string, catalog?: Catalog) {
-  const pack = catalog?.items.some((i) => i.code === "C004");
-  const category = /water|पाणी|पानी|pani/i.test(text)
-    ? pack
-      ? "C004"
-      : "water"
-    : /receipt|पावती|रसीद/i.test(text) && !pack
-      ? "receipt"
-      : "";
+  // Use only an unambiguous match from the synchronized catalogue.
+  const normalized = text.toLowerCase();
+  const matches = new Set(
+    catalog?.items
+      .filter((item) =>
+        [item.label, item.code, ...(item.aliases ?? [])].some((label) => {
+          if (!label) return false;
+          const term = label.toLowerCase();
+          return (
+            normalized.split(/[^ऀ-ॿa-z0-9]+/).includes(term) ||
+            (term.includes(" ") && normalized.includes(term))
+          );
+        }),
+      )
+      .map((item) => item.code),
+  );
+  const category = matches.size === 1 ? Array.from(matches)[0] : "";
   return fields({
     description: text,
     category,
@@ -390,11 +401,13 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
       throw e;
     }
   }
+  const latestRegion = useRef(0);
   async function fetchRegion(zone: string) {
+    const sequence = ++latestRegion.current;
     const detail = await request<RegionDetail>(
       "regions/" + encodeURIComponent(zone),
     );
-    if (auth !== user.current) return;
+    if (auth !== user.current || sequence !== latestRegion.current) return;
     update({ region: { ...detail, offline: false } });
   }
   function loadRegions() {
@@ -432,33 +445,53 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
       await refreshRegions(true);
     });
   }
-  function publishAdvisory(zone: string, body: PublishBody) {
-    return run(async () => {
+  async function publishAdvisory(zone: string, body: PublishBody) {
+    let saved = false;
+    await run(async () => {
       await request("regions/" + encodeURIComponent(zone) + "/advisories", {
         ...body,
         confirm: true,
         operation: uuid(),
       });
+      saved = true;
       await fetchRegion(zone);
       await refreshRegions(true);
     });
+    return saved;
   }
-  function verifyAdvisory(zone: string, id: string, body: VerifyBody) {
-    return run(async () => {
+  async function verifyAdvisory(zone: string, id: string, body: VerifyBody) {
+    let saved = false;
+    await run(async () => {
       await request(
         "regions/" + encodeURIComponent(zone) + "/advisories/" + id + "/verify",
         { ...body, confirm: true, operation: uuid() },
       );
+      saved = true;
       await fetchRegion(zone);
       await refreshRegions(true);
     });
+    return saved;
   }
-  function regionPrompt(zone: string, mode: "ask" | "report") {
+  function regionPrompt(
+    zone: string,
+    mode: "ask" | "report",
+    lang: "mr" | "hi" | "en" = "en",
+  ) {
     return run(async () => {
       const h = await request<{ chat: string }>("intake/sessions", {});
       select(h.chat);
       const text =
-        mode === "ask" ? `What is going on in ${zone}?` : `Problem in ${zone}`;
+        mode === "ask"
+          ? {
+              en: `What is going on in ${zone}?`,
+              mr: `${zone} मध्ये काय चालू आहे?`,
+              hi: `${zone} में क्या चल रहा है?`,
+            }[lang]
+          : {
+              en: `Problem in ${zone}`,
+              mr: `${zone} मध्ये समस्या आहे`,
+              hi: `${zone} में समस्या है`,
+            }[lang];
       await request("intake/sessions/" + h.chat + "/messages", {
         text,
         version: 0,
@@ -563,7 +596,7 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
         }
       if (user.current === s) {
         ready.current = true;
-        await sync();
+        await Promise.all([sync(), refreshRegions(true)]);
       }
     }
     void boot(auth);
@@ -587,7 +620,7 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     update({ local: [entry, ...local.filter((h) => h.chat !== id)] });
     select(id);
   }
-  const send = () =>
+  const sendText = (text: string) =>
     run(async () => {
       if (!online) {
         if (pending.some((p) => p.op.local === chat))
@@ -792,7 +825,8 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     run,
     current,
     ticket,
-    send,
+    send: () => sendText(text),
+    sendText,
     confirm,
     save,
     voice,

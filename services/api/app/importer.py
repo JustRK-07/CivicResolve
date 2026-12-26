@@ -2,6 +2,7 @@ import argparse
 import asyncio
 import csv
 import hashlib
+import json
 import os
 import re
 from datetime import datetime
@@ -24,6 +25,17 @@ def parse(folder):
 
         return unpack(folder)
     digest = hashlib.sha256()
+
+    labels = {}
+    label_path = folder / "labels.json"
+    if label_path.is_file():
+        data = label_path.read_bytes()
+        digest.update(len(data).to_bytes(8, "big") + data)
+        labels = json.loads(data)
+        if not isinstance(labels, dict) or not all(
+            isinstance(v, str) and 0 < len(v) <= 120 for v in labels.values()
+        ):
+            raise ValueError("invalid category labels")
 
     def rows(name, header):
         file = folder / (name + ".csv")
@@ -73,6 +85,7 @@ def parse(folder):
             id=uid(),
             department=depts[dept, zone],
             code=code,
+            policy_data={"subcategory": labels[code]} if code in labels else None,
             sensitive=s == "true",
             hidden=h == "true",
             eligible=a == "true",
