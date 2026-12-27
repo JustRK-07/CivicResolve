@@ -174,6 +174,9 @@ async def test_before_after_and_timeline(client):
     client.headers.pop("authorization")
     timeline = (await client.get("public/timeline/" + ref)).json()
     assert {
+        "Evidence received for review",
+        "Photo submitted for review",
+        "Reporter disputed completion",
         "Submitted",
         "Assigned",
         "Work order",

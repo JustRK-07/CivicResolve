@@ -190,13 +190,16 @@ def audit(db, c, actor, reason, **fields):
             ref=c.id,
             trace=c.trace,
             decision=dict(
+                episode=c.episode,
                 rule=c.pack,
                 state=c.state,
                 version=c.version,
                 reason=reason,
-                model="rules-v1",
-                confidence=c.details.get("confidence"),
-                evidence=[],
+                model=fields.pop(
+                    "model", "policy-v1" if actor == "AI_SYSTEM" else "human-v1"
+                ),
+                confidence=fields.pop("confidence", None),
+                evidence=fields.pop("evidence", []),
                 **fields,
             ),
         )
@@ -288,6 +291,18 @@ async def edit(db, u, chat, d):
     chat.pack = pack
     data["lang"] = chat.draft.get("lang") or i18n.detect_lang(protected.text)
     chat.draft = data
+    db.add(
+        Audit(
+            actor=u.id,
+            trace=chat.id,
+            decision=dict(
+                reason="draft saved",
+                rule=pack,
+                version=chat.version,
+                outcome="Ready for confirmation",
+            ),
+        )
+    )
     await emit(db, chat, "draft", snapshot(chat))
     return snapshot(chat)
 
@@ -339,7 +354,17 @@ async def submit(db, u, chat, d, sync_fp=None):
     receipt = view(c)
     db.add(Operation(owner=u.id, key=str(d.operation), fingerprint=fp, receipt=receipt))
     db.add(Outbox(ref=c.id, key=c.id, kind="triage", version=1))
-    audit(db, c, u.id, "confirmed")
+    intake = await db.scalar(
+        select(Audit).where(Audit.trace == chat.id).order_by(Audit.seq.desc()).limit(1)
+    )
+    audit(
+        db,
+        c,
+        u.id,
+        "confirmed",
+        intake=chat.id,
+        intake_head=intake.checksum if intake else None,
+    )
     audit(db, c, "AI_SYSTEM", rule)
     await emit(db, chat, "confirmation", receipt, c.trace)
     lang = chat.draft.get("lang", "en")

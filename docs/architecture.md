@@ -236,3 +236,13 @@ For eligible intake prompts, `phrase_reply` offers the provider the default word
 ### Read-aloud and offline intake
 
 Both clients select a voice from the reply language. They persist the auto-speak preference in the encrypted citizen cache. Quick replies use the synchronized catalogue and locale labels. Online taps send the label through normal message processing. Offline taps apply canonical values to the current field of a local draft, preserving its description. A confirmed local draft goes through the pending submission queue. The shared submission transaction emits one localized acknowledgement with the new reference. Replaying the same operation returns the saved receipt without another event.
+
+## Closure, incident review and monitoring
+
+TrustLoop orders original evidence, assignment, staff review, after-photo receipt, the reporter’s decision and any reopening. Uploaded images remain private. A valid image enables review and cannot certify that a repair happened. A dispute starts a new episode on the same reference. A digital receipt follows a separate rule that checks the original order, department, reference and trace.
+
+Civic Pulse compares the service, area, timestamps and text of eligible open reports. The candidate stores text similarity separately from its weighted score. An officer approves the link under row locks after rechecking the anchor, pack, category and review state. Both references survive. Similarity supports a hypothesis, never a root-cause finding. Personal receipt requests skip shared-incident matching.
+
+Civic Proof Circle admits previous supporters of the current photographed completion. The service uses account and case locks, a unique account/case pair, a daily limit of five signals per account and a burst limit of three per case in ten minutes. An active signal opens one staff flag per episode. The reporter retains the decision. Only scoped staff see counts at three or more responses. Public timelines omit signals and reviewer identities. These limits reduce bursts but cannot establish that accounts represent independent people.
+
+The Decision Passport joins the intake and case chains with the intake head captured at submission. Staff can inspect actor roles, time, rule version, outcome, confidence where applicable, evidence, receipts, override and trace. Each record belongs to one trace and references its predecessor. See [monitoring](monitoring.md) for checkpoint signing, the public synthetic run and the two telemetry formats.

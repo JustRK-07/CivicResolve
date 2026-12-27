@@ -43,6 +43,9 @@ async def read(name, c):
         if name == "retrieval":
             return {"evidence": await retrieve(db, c)}
         if name == "duplicate":
+            # Receipt fulfillment is per reference, even for identical requests.
+            if c.details["category"] == "receipt":
+                return {}
             rows = await db.scalars(
                 select(Incident)
                 .where(
@@ -75,7 +78,16 @@ async def read(name, c):
                 score = 0.65 * sim + 0.2 + 0.15 * (1 - age)
                 if sim >= 0.72 and age <= 1 and score >= 0.8 and score > best:
                     best = score
-                    result = dict(candidate=incident.id, score=round(score, 3))
+                    result = dict(
+                        candidate=incident.id,
+                        score=round(score, 3),
+                        similarity=round(sim, 3),
+                        anchor=anchor.id,
+                        anchor_at=utc(anchor.created).isoformat(),
+                        reported_at=utc(c.created).isoformat(),
+                        zone=c.details["zone"],
+                        service=c.details["category"],
+                    )
             return result
         if name == "jurisdiction":
             _, dept = await mapping(db, c.pack, c.details)
@@ -112,7 +124,7 @@ async def synthesize(state, cat_code, restricted):
         category=cat_code,
         department=state.get("jurisdiction", {}).get("value", {}).get("department"),
         evidence=state.get("retrieval", {}).get("value", {}).get("evidence", []),
-        duplicate=state.get("duplicate", {}).get("value") or None,
+        duplicate=bool(state.get("duplicate", {}).get("value")),
         priority=state.get("impact", {}).get("value", {}).get("priority"),
         overdue=state.get("sla", {}).get("value", {}).get("overdue"),
         decision=state.get("decision"),
@@ -174,8 +186,22 @@ async def synthesize(state, cat_code, restricted):
         )
 
 
-async def export(state):
-    host = os.getenv("LANGFUSE_HOST", "").rstrip("/")
+def public_fixture(c):
+    # Only the bundled HackFusion fixture runner may mark observations public.
+    return (
+        os.getenv("MODE") == "development"
+        and os.getenv("LANGFUSE_PUBLIC_DEMO") == "1"
+        and c.owner == "citizen"
+        and c.pack == "df7fe9183b4e070bb0fc5a379c1778372bf46cf27e6ed75ed34862a207544880"
+        and c.details["description"]
+        in {"digital receipt", "Threat reported", "water pipe burst near market square"}
+    )
+
+
+async def export(state, *, public=False):
+    host = (os.getenv("LANGFUSE_BASE_URL") or os.getenv("LANGFUSE_HOST", "")).rstrip(
+        "/"
+    )
     pub = os.getenv("LANGFUSE_PUBLIC_KEY")
     sec = os.getenv("LANGFUSE_SECRET_KEY")
     if not (host and pub and sec):
@@ -192,7 +218,8 @@ async def export(state):
                 id=state["trace"],
                 name="civicresolve-triage",
                 timestamp=ts,
-                tags=["civicresolve", "synthetic-demo"],
+                tags=["civicresolve"] + (["synthetic-demo"] if public else []),
+                **({"public": True} if public else {}),
                 input=dict(
                     ref=state["ref"],
                     version=state["version"],
@@ -201,9 +228,15 @@ async def export(state):
                 output=dict(
                     decision=state["decision"],
                     branches={n: state[n]["ok"] for n in NODES if n in state},
-                    synthesis=state.get("synthesis", {}).get("summary"),
+                    synthesis=state.get("synthesis", {}).get("ok"),
                 ),
-                metadata=dict(pack=state["pack"], run=state["run"]),
+                metadata=dict(
+                    pack=state["pack"],
+                    run=state["run"],
+                    model="triage-graph-v1",
+                    actor="AI_SYSTEM",
+                    confidence="N/A (policy rule)",
+                ),
             ),
         )
     ]
@@ -250,10 +283,36 @@ async def export(state):
                     startTime=syn["start"],
                     endTime=syn["end"],
                     level="DEFAULT" if syn["ok"] else "WARNING",
-                    output=dict(summary=syn["summary"], next_step=syn["next_step"]),
+                    output=dict(ok=syn["ok"]),
                     metadata=dict(model=syn["model"], policy=state["decision"]),
                 ),
             )
+        )
+    gate = events[0]["body"]["output"]
+    events.append(
+        dict(
+            id=uid(),
+            timestamp=ts,
+            type="span-create",
+            body=dict(
+                id=uid(),
+                traceId=state["trace"],
+                name="policy",
+                startTime=ts,
+                endTime=ts,
+                output=gate,
+                metadata=dict(run=state["run"], policy=state["decision"]),
+            ),
+        )
+    )
+    if host.endswith(".langfuse.com") or os.getenv("LANGFUSE_OTLP") == "1":
+        from .telemetry import otlp, send_otlp
+
+        return await send_otlp(
+            host,
+            pub,
+            sec,
+            otlp(events[0]["body"], [e["body"] for e in events[1:]], public=public),
         )
     async with httpx.AsyncClient(timeout=3, trust_env=False) as client:
         response = await client.post(
@@ -356,12 +415,23 @@ async def run_graph(ref, version, parallel=True, reader=read, persist=True):
                 fresh,
                 "AI_SYSTEM",
                 result["decision"],
+                model="triage-graph-v1",
+                outcome=result["decision"],
+                evidence=result.get("retrieval", {})
+                .get("value", {})
+                .get("evidence", []),
+                synthesis_model=syn["model"] if syn and syn["ok"] else None,
+                rationale="Restricted case routed to reviewer"
+                if restricted
+                else "Incomplete checks require review"
+                if not all(result[n]["ok"] for n in NODES)
+                else "All five checks completed. Applied policy " + rule,
                 run=result["run"],
                 branches={n: result[n]["ok"] for n in NODES if n in result},
             )
         await progress("policy", "completed", {"decision": result["decision"]})
         try:
-            await export(result)
+            await export(result, public=public_fixture(c))
         except Exception:
             await progress("telemetry", "failed")
     return result

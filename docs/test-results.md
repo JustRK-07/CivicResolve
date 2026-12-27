@@ -1,4 +1,15 @@
-# Verification report · 26 December 2026
+# Verification report · 27 December 2026
+
+## HackFusion run
+
+[Public evidence](monitoring.md) includes four signed-out Langfuse links and a 145.6-second replay of captured API responses. A fresh synthetic PostgreSQL stack completed a digital receipt and citizen closure, held a protected case for a reviewer, and linked two water reports only after officer approval. The signed checkpoint verified 38 events across eight traces. A second dated checkpoint was created by the user timer.
+
+- The full suite passed 119 tests. Regression coverage includes a restarted worker lease, independent personal receipts, sensitive offline submission, unrelated retrieval, expired duplicate approval, proof feedback eligibility, rate limits, database guards, tampering and signed checkpoint validation.
+- Both strict typechecks, lint, desktop build, Android and iOS Hermes export and the sandboxed Electron chat walkthrough passed. npm audit reported zero vulnerabilities. The secret scan found test constants, migration identifiers and public digests. An exact comparison with configured secrets found no matches in the source or published files.
+- Playwright verified the deployed page and MP4 without authentication. The public dashboard and expanded desktop passport had zero automated axe violations in the tested states. The dashboard had no horizontal overflow at 320, 390 and 1280 pixels. The officer view had no page overflow at 510 and 1280 pixels with a doubled root font size. Keyboard focus and Enter opened the passport. Physical phones and human screen-reader testing remain outstanding.
+- The run used the bundled synthetic history. No new held-out model performance, live dispatch or predictive SLA capability is claimed.
+
+## Earlier checks · 26 December 2026
 
 ## Interface review
 
@@ -60,5 +71,4 @@ The participation release adds eight API paths, bringing the static schema to 50
 ## Remaining items requiring external hardware or accounts
 
 - **Physical Android device / iOS**: `adb devices -l` reported no physical device attached. Production release keystore signing, on-device SQLCipher/camera/audio/offline tests, and iOS Xcode signing require target devices and signing credentials.
-- **Public Langfuse trace URL**: Local self-hosted Langfuse v2 (`http://127.0.0.1:3090`) is live and verified with full 6-span traces; an internet-reachable public judging link requires external hosting or Langfuse Cloud credentials.
 - **Upstream Pillow advisory**: Re-scan and upgrade Pillow once a patched release above `13.0.0` fixing `CVE-2026-137940` is published on PyPI.

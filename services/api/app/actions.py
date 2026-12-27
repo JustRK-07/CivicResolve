@@ -69,7 +69,25 @@ async def record(db, c, kind, payload, actor="AI_SYSTEM", notify=True):
     )
     db.add(a)
     fields = dict(target=payload["target"]) if kind == "officer_eta" else {}
-    audit(db, c, actor, kind, receipt=a.id, **fields)
+    simulated = kind in {
+        "work_order",
+        "mock_ack",
+        "digital_receipt",
+        "demo_routing_entry",
+        "verified_mock_completion",
+        "closure_alert",
+    }
+    audit(
+        db,
+        c,
+        actor,
+        kind,
+        receipt=a.id,
+        simulated=simulated,
+        evidence=[a.id],
+        outcome=kind,
+        **fields,
+    )
     if notify:
         await emit(
             db,

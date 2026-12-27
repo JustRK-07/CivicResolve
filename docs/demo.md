@@ -1,4 +1,8 @@
-# Two-minute local demo
+# HackFusion demonstration
+
+[Open the public monitoring page](https://civicresolve-hackfusion.paddedbarracuda128.chatgpt.site/) for the 2m 26s synthetic API replay, four signed-out traces, receipt IDs, transcript and signed checkpoint. [The verification guide](monitoring.md) explains the three scenarios and how to reproduce them.
+
+## Earlier two-minute local demo
 
 The earlier recording is a local artifact. [Open the current screenshot walkthrough](../README.md#walkthrough) · [Inspect 21 recorded events](trace.html) · [Read the sanitized JSON](demo-trace.json)
 
@@ -28,5 +32,3 @@ For the private flow use a synthetic C017 report in Nanded. The safety queue dis
 The trace page works offline. It contains timestamps, a random correlation ID, node names, statuses, decision and receipt types from the recorded routing case. User text, contact details and secrets are excluded. Generate it from reviewed JSON with python3 scripts/trace.py.
 
 For optional local metrics use the same Compose files and MODEL_VERSION as make pack with --profile monitoring. Grafana listens on loopback 3080 with the generated GRAFANA_PASSWORD. Prometheus listens on 9098. The API exposes /metrics with status counts, latency and outbox depth. Monitoring containers were configured and remain untested.
-
-The worker can export sanitized branch timings to an explicitly configured LANGFUSE_HOST using LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY. It does not export conversations. No host, keys, authorization for publication or public link were supplied. Before judging, an authorized operator must inspect the emitted synthetic trace, enable approved public sharing and verify the link in a signed-out browser. The local file alone does not satisfy that requirement.

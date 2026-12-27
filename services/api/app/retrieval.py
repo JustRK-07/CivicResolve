@@ -132,6 +132,10 @@ async def retrieve(db, c):
         if h.description in seen or mask(h.description).risky:
             continue
         seen.add(h.description)
+        if not set(normalized(desc.text).split()).intersection(
+            normalized(h.description).split()
+        ) and not (suggest(desc.text) and suggest(desc.text) == suggest(h.description)):
+            continue
         score = similarity(desc.text, h.description)
         if suggest(desc.text) == suggest(h.description) == c.details["category"]:
             score = max(0.4, score)

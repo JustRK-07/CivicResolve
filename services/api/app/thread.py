@@ -53,7 +53,14 @@ from .privacy import mask, seal, unseal
 router = APIRouter(prefix="/api/v1")
 
 _POLICY_AUDIT_REASONS = {"RESTRICTED", "MANUAL", "MOCK_ONLY", "ASSIGN", "RESOLVE"}
-_IGNORED_ACTIVITY_REASONS = {"thread_rate_limited", "confirmed", *_POLICY_AUDIT_REASONS}
+_IGNORED_ACTIVITY_REASONS = {
+    "mock_notify",
+    "community signal",
+    "community_review",
+    "thread_rate_limited",
+    "confirmed",
+    *_POLICY_AUDIT_REASONS,
+}
 
 
 class ThreadMessage(Input):
@@ -202,9 +209,26 @@ async def _save_operation(db, u, operation, fp, receipt):
 
 
 def _mock_notify(db, c, target, message_id, kind):
+    receipt = uid()
+    db.add(
+        Audit(
+            actor="AI_SYSTEM",
+            ref=c.id,
+            trace=c.trace,
+            decision=dict(
+                rule=c.pack,
+                reason="mock_notify",
+                simulated=True,
+                receipt=receipt,
+                evidence=[receipt],
+                outcome="Simulated notification recorded",
+                rationale="Local notification only. No external dispatch.",
+            ),
+        )
+    )
     db.add(
         Action(
-            id=uid(),
+            id=receipt,
             ref=c.id,
             kind="mock_notify",
             key=f"{c.id}:notify:{message_id}",

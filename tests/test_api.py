@@ -208,6 +208,9 @@ async def test_deadline(client):
         await scan(deadline + timedelta(hours=h))
     actions = (await client.get("grievances/" + c["ref"])).json()["actions"]
     assert [a["kind"] for a in actions] == ["pre_breach", "breach"]
+    await login(client, "supervisor")
+    alerts = (await client.get("supervisor/sla")).json()
+    assert [a["kind"] for a in alerts if a["ref"] == c["ref"]] == ["breach"]
 
 
 async def test_push(client):

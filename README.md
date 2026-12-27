@@ -11,6 +11,8 @@
 
 **This is a demonstration using synthetic cases.** It has no connection to a municipal dispatch service. Notifications and work orders are simulated. Use fictional details, photos and audio.
 
+[Public monitoring and all four traces](https://civicresolve-hackfusion.paddedbarracuda128.chatgpt.site/) · [Watch the 2m 26s demo](https://civicresolve-hackfusion.paddedbarracuda128.chatgpt.site/demo.mp4) · [Verify the run](docs/monitoring.md)
+
 [Run the demo](#run-the-demo) · [Walkthrough](#walkthrough) · [Privacy](#privacy-and-case-controls) · [Benchmarks](#benchmarks) · [Engineering](#engineering-guide) · [Testing](#testing-and-packaging)
 
 ![Satellite view of Nanded district with 16 labelled town pins and a verified water supply advisory](docs/images/satellite.jpg)

@@ -276,3 +276,7 @@ Rebuilt the citizen chatbot for per-message auto-detected EN/MR/HI replies (neve
 Reproduced six failures covering untrusted model output, restricted categories and neutral references after a language switch. Added strict selection of reviewed wording, checked category restrictions before phrasing and kept the language on informational turns. Proof questions now honor an explicit owned reference. Draft saves, confirmations and replay-safe offline receipts produce localized events.
 
 Quick replies now cover the full applicable catalogue. During disconnection, a tap updates one field without replacing the complaint. The desktop test disconnects mid-conversation and checks the description after the tap. Speech tests capture the requested locale using a simulated engine. Physical mobile playback remains unverified.
+
+## 27 December 2026 · HackFusion evidence
+
+Published [the monitoring page and four synthetic traces](monitoring.md). TrustLoop, Civic Pulse, Decision Passport and participant feedback now appear in the desktop and mobile workflows. Added audit chaining, migration guards, an external Ed25519 checkpoint command, OTLP cloud export and an API replay recorder. Fixed cross-request receipt grouping and stale SLA alerts. [Verification results](test-results.md) distinguish the synthetic demo from live delivery, physical device testing and predictive modeling.

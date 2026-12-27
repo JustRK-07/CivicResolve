@@ -3,11 +3,13 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 from dotenv import load_dotenv
-from sqlalchemy import JSON, DateTime, ForeignKey, UniqueConstraint
+from sqlalchemy import JSON, DateTime, ForeignKey, UniqueConstraint, event
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 from sqlalchemy.orm import Mapped as M
 from sqlalchemy.orm import mapped_column as col
+
+from .ledger import append
 
 load_dotenv()
 url = os.getenv("DATABASE_URL", "sqlite+aiosqlite:///civic.db")
@@ -151,6 +153,11 @@ class Operation(Record, Base):
 
 class Audit(Record, Base):
     __tablename__ = "audit"
+    __mapper_args__ = {"batch": False}
+    __table_args__ = (UniqueConstraint("trace", "seq"),)
+    seq: M[int]
+    previous: M[str]
+    checksum: M[str]
     actor: M[str]
     ref: M[str | None] = col(ForeignKey("grievances.id"))
     trace: M[str]
@@ -261,3 +268,15 @@ class Completion(Record, Base):
     encrypted: M[bytes]
     digest: M[str]
     __table_args__ = (UniqueConstraint("ref", "episode"),)
+
+
+class CircleVote(Record, Base):
+    __tablename__ = "circle_votes"
+    ref: M[str] = col(ForeignKey("grievances.id"))
+    owner: M[str] = col(ForeignKey("accounts.id"), index=True)
+    signal: M[str]
+    episode: M[int]
+    __table_args__ = (UniqueConstraint("ref", "owner"),)
+
+
+event.listen(Audit, "before_insert", append)

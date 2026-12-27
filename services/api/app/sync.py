@@ -15,7 +15,7 @@ from sqlalchemy.exc import IntegrityError
 
 from .actions import resolution
 from .api import AUTH, DB, authorized
-from .db import Case, Chat, Support, Upload, User
+from .db import Audit, Case, Chat, Support, Upload, User
 from .domain import (
     Confirm,
     Draft,
@@ -142,6 +142,19 @@ async def upload(id: str, body: Chunk, db=DB, u=AUTH):
             except Exception:
                 require(False, 422, "invalid image")
             row.complete = True
+            db.add(
+                Audit(
+                    actor=u.id,
+                    trace=id,
+                    decision=dict(
+                        reason="evidence submitted",
+                        rule=chat.pack,
+                        evidence=[row.id],
+                        outcome="Image accepted for review",
+                        rationale="Image format and upload digest checked. Repair remains unverified.",
+                    ),
+                )
+            )
             await emit(db, chat, "evidence", dict(id=row.id, verified=False))
         row.encrypted = seal(raw, scope)
     return dict(id=row.id, offset=row.offset, complete=row.complete)
@@ -236,5 +249,19 @@ async def ocr(id: str, upload: str, consent: bool = False, db=DB, u=AUTH):
         require(False, 502, "OCR failed")
     masked = mask(text).text[:2000]
     row.ocr = seal(masked.encode(), scope)
+    db.add(
+        Audit(
+            actor="AI_SYSTEM",
+            trace=id,
+            decision=dict(
+                reason="ocr",
+                rule=chat.pack,
+                evidence=[row.id],
+                model="ocr.space-engine-2",
+                outcome="Masked text stored",
+                rationale="The uploader consented to recognition on this image.",
+            ),
+        )
+    )
     await emit(db, chat, "ocr", dict(id=row.id, text=masked))
     return dict(id=row.id, text=masked, cached=False)

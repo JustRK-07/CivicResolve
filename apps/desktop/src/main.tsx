@@ -1,5 +1,6 @@
 import {
   useProof,
+  usePassport,
   useQueue,
   useMatch,
   useTracker,
@@ -13,6 +14,8 @@ import { MotionConfig, motion } from "motion/react";
 import {
   labels,
   journey as j,
+  reviewNotes,
+  passportText,
   radarText,
   legend,
   signInError,
@@ -191,7 +194,7 @@ function Timeline({
   return (
     <details open={!!reference} className="tracker">
       <summary>
-        {reference ? j(lang, "timeline") : j(lang, "track")}
+        {reference ? "TrustLoop · " + j(lang, "timeline") : j(lang, "track")}
         {!reference && c.following.length > 0
           ? " · " + j(lang, "following") + " " + c.following.length
           : ""}
@@ -210,16 +213,30 @@ function Timeline({
             onChange={(e) => change(e.target.value.trim().toUpperCase())}
           />
           {c.following.map((f) => (
-            <button type="button" key={f.ref} onClick={() => change(f.ref)}>
-              {j(lang, "following")} · {talukaName(f.zone, lang)} · {f.category}{" "}
-              · {statusLabel(f.state, lang)}
-            </button>
+            <div key={f.ref}>
+              <button type="button" onClick={() => change(f.ref)}>
+                {j(lang, "following")} · {talukaName(f.zone, lang)} ·{" "}
+                {f.category} · {statusLabel(f.state, lang)}
+              </button>
+              {f.can_signal && ref === f.ref && (
+                <>
+                  <p>Civic Proof Circle · {j(lang, "signal")}</p>
+                  <button type="button" onClick={() => c.signal(f, "active")}>
+                    {j(lang, "activeSignal")}
+                  </button>
+                  <button type="button" onClick={() => c.signal(f, "fixed")}>
+                    {j(lang, "fixedSignal")}
+                  </button>
+                </>
+              )}
+            </div>
           ))}
         </>
       )}
       {error && <small role="alert">{error}</small>}
       {steps.length > 0 && (
         <>
+          <p>{j(lang, "trust")}</p>
           <ol>
             {steps.map((step) => (
               <li key={step.audit}>
@@ -999,7 +1016,7 @@ function Staff({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
     <div className="scroll">
       <div className="content">
         <div className="queueTitle">
-          <h2>{j(lang, "queue")}</h2>
+          <h1>{j(lang, "queue")}</h1>
           <small>
             {c.auth?.dept} · {c.auth?.zone}
           </small>
@@ -1041,7 +1058,7 @@ function Staff({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
                 {r.ref} · {r.zone} · {r.category}
               </small>
             </div>
-            <h3>{r.description}</h3>
+            <h2>{r.description}</h2>
             <div className="row wrap facts">
               <b>
                 {r.supporters ?? 1}{" "}
@@ -1115,10 +1132,11 @@ function Staff({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
                 {t[33]}
               </button>
             )}
+            <Passport c={c} r={r} lang={lang} />
             <CaseThread c={c} lang={lang} r={r} role="staff" />
             {r.duplicate && !r.incident && r.state === "HUMAN_REVIEW" && (
               <button onClick={() => c.action(r, "link")}>
-                Confirm group · {r.duplicate.score}
+                {j(lang, "approveGroup")} · {r.duplicate.score}
               </button>
             )}
             {["HUMAN_REVIEW", "ASSIGNED", "REOPENED"].includes(r.state) && (
@@ -2900,3 +2918,21 @@ function App() {
   );
 }
 createRoot(document.getElementById("root")!).render(<App />);
+
+function Passport({ c, r, lang }: { c: Client; r: Ticket; lang: Locale }) {
+  const { rows, toggle } = usePassport(c, r);
+  const notes = reviewNotes(r, lang);
+  return (
+    <div
+      style={{ whiteSpace: "pre-line", overflowWrap: "anywhere", minWidth: 0 }}
+    >
+      {notes && <p>{notes}</p>}
+      <button type="button" aria-expanded={!!rows} onClick={toggle}>
+        Decision Passport {rows ? "−" : "+"}
+      </button>
+      {rows?.map((e) => (
+        <p key={e.id}>{passportText(e, lang)}</p>
+      ))}
+    </div>
+  );
+}

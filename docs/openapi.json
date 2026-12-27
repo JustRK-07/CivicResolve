@@ -750,6 +750,101 @@
         }
       }
     },
+    "/api/v1/following/{ref}/signal": {
+      "post": {
+        "summary": "Signal",
+        "description": "Only prior supporters can flag a completion. No changes to the case state.",
+        "operationId": "signal_api_v1_following__ref__signal_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ref",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ref"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CircleSignal"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/officer/{ref}/passport": {
+      "get": {
+        "summary": "Passport",
+        "operationId": "passport_api_v1_officer__ref__passport_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ref",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ref"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health/models": {
       "get": {
         "summary": "Models",
@@ -2339,6 +2434,30 @@
           "consent"
         ],
         "title": "Chunk"
+      },
+      "CircleSignal": {
+        "properties": {
+          "signal": {
+            "type": "string",
+            "enum": [
+              "active",
+              "fixed"
+            ],
+            "title": "Signal"
+          },
+          "episode": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Episode"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "signal",
+          "episode"
+        ],
+        "title": "CircleSignal"
       },
       "Confirm": {
         "properties": {

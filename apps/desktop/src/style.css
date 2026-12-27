@@ -1201,7 +1201,7 @@ input[hidden] {
   margin-top: 2px;
 }
 .receipt h3,
-.staffCase h3 {
+.staffCase h2 {
   margin: 12px 0 4px;
   line-height: 1.35;
   font-size: 21px;
@@ -1332,7 +1332,7 @@ input[hidden] {
   flex-wrap: wrap;
   margin: 20px 0 14px;
 }
-.queueTitle h2 {
+.queueTitle h1 {
   font-size: 27px;
   margin: 0;
 }

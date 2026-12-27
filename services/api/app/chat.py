@@ -312,6 +312,18 @@ async def message(id: str, body: Message, db=DB, u=AUTH):
     )
     if chat.draft.get("lang") != lang:
         chat.draft = dict(chat.draft, lang=lang)
+    db.add(
+        Audit(
+            actor=u.id,
+            trace=id,
+            decision=dict(
+                reason="intake",
+                rule=cat["pack"],
+                language=lang,
+                outcome=body.smart or "text",
+            ),
+        )
+    )
     await emit(db, chat, "message", {"text": p.text, "lang": lang})
     await emit(db, chat, "node.completed", {"node": "privacy", "language": lang})
     if not body.smart and ref:
@@ -727,7 +739,7 @@ async def message(id: str, body: Message, db=DB, u=AUTH):
         model=model,
         rule=chat.pack,
         reason="draft only",
-        confidence=chat.draft.get("confidence"),
+        confidence=ml_meta.get("ml_confidence"),
         evidence=[],
         **ml_meta,
     )

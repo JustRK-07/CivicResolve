@@ -18,6 +18,7 @@ from .db import (
     Case,
     Category,
     Chat,
+    CircleVote,
     Department,
     Support,
     User,
@@ -278,9 +279,33 @@ async def queue(db=DB, u=AUTH):
             data["estimate"] = a.payload["target"]
         if a.kind == "closure_alert":
             data["closure_alert"] = a.payload["reason"]
+        if a.kind == "community_review":
+            data["community_review"] = a.payload["episode"]
         if a.kind == "possible_duplicate":
             data["duplicate"] = a.payload
         data["last_action"] = a.kind
+    for ref, episode, total, active in await db.execute(
+        select(
+            CircleVote.ref,
+            CircleVote.episode,
+            func.count(),
+            func.count().filter(CircleVote.signal == "active"),
+        )
+        .join(Case, Case.id == CircleVote.ref)
+        .where(CircleVote.ref.in_(permitted), CircleVote.episode == Case.episode)
+        .group_by(CircleVote.ref, CircleVote.episode)
+        .having(func.count() >= 3)
+    ):
+        info.setdefault(ref, {})["circle"] = dict(total=total, active=active)
+    groups = {}
+    for row, _, _ in rows:
+        if row.incident and row.id in info and not row.restricted:
+            groups.setdefault(row.incident, []).append(row.id)
+    for ref, detail in info.items():
+        candidate = detail.get("duplicate")
+        if candidate:
+            related = groups.get(candidate["candidate"], [])
+            detail["duplicate"] = dict(candidate, related=related)
     for ref, count in await db.execute(
         select(Support.ref, func.count())
         .where(Support.ref.in_(permitted))

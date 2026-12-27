@@ -41,7 +41,20 @@ export type Ticket = {
   hidden?: boolean;
   confidence?: number;
   reason?: string;
-  duplicate?: { candidate: string; score: number };
+  episode?: number;
+  circle?: { active: number; total: number };
+  community_review?: number;
+  duplicate?: {
+    candidate: string;
+    score: number;
+    anchor?: string;
+    anchor_at?: string;
+    reported_at?: string;
+    zone?: string;
+    service?: string;
+    similarity?: number;
+    related?: string[];
+  };
   sentiment?: string;
   evidence?: string[];
   last_action?: string;
@@ -243,7 +256,10 @@ type Pending = {
   attempts: number;
   retry: number;
 };
-type Follow = Pick<Ticket, "ref" | "zone" | "state" | "category">;
+type Follow = Pick<Ticket, "ref" | "zone" | "state" | "category"> & {
+  episode: number;
+  can_signal: boolean;
+};
 type Match = {
   ref: string;
   count: number | null;
@@ -936,6 +952,14 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     voice,
     photoReport,
     following: snapshot.following ?? [],
+    signal: (f: Follow, signal: "active" | "fixed") =>
+      run(async () => {
+        await request("following/" + f.ref + "/signal", {
+          signal,
+          episode: f.episode,
+        });
+        await refresh();
+      }),
     join: (match: Match) =>
       run(async () => {
         await request("intake/sessions/" + chat + "/join", {
@@ -1183,5 +1207,46 @@ export function useProof(c: Client, r?: Ticket) {
     loading: !!id && id !== result?.id,
     failed: !!id && result?.id === id && !photos,
     retry: () => retry((n) => n + 1),
+  };
+}
+
+export type PassportEntry = {
+  id: string;
+  actor: string;
+  at: string;
+  reason: string;
+  rationale: string;
+  model: string;
+  confidence: number | null;
+  policy: string | null;
+  outcome: string;
+  receipt: string | null;
+  evidence: string[];
+  override: boolean;
+  simulated: boolean;
+  trace: string;
+  seq: number;
+  checksum: string;
+  previous: string;
+  run?: string;
+  phraser?: string;
+  synthesis_model?: string;
+  branches: Record<string, boolean>;
+};
+export function usePassport(c: Client, r: Ticket) {
+  const [value, set] = useState<{ id: string; rows: PassportEntry[] }>();
+  const id = r.ref + "/" + r.version + "/" + r.last_action;
+  const rows = value?.id === id ? value.rows : undefined;
+  return {
+    rows,
+    toggle: () =>
+      rows
+        ? set(undefined)
+        : c.run(async () => {
+            const rows = await c.request<PassportEntry[]>(
+              "officer/" + r.ref + "/passport",
+            );
+            set({ id, rows });
+          }),
   };
 }

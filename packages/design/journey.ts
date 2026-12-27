@@ -1,8 +1,37 @@
 import type { Locale } from "./index";
-import type { Client } from "../contracts";
+import type { Client, Ticket, PassportEntry } from "../contracts";
 import { radarPalette, rankedRisk } from "../contracts";
 import { talukaName } from "./nandedMap";
 const phrases = {
+  trust: [
+    "A photo supports review. The original reporter confirms or disputes completion.",
+    "फोटो हा तपासणीचा पुरावा आहे. मूळ तक्रारदार काम मान्य करतात किंवा आक्षेप घेतात.",
+    "फ़ोटो समीक्षा का साक्ष्य है। मूल शिकायतकर्ता काम स्वीकार करते हैं या आपत्ति दर्ज करते हैं।",
+  ],
+  signal: [
+    "Optional, once per report. Feedback can request review. Only the reporter can accept completion.",
+    "पर्यायी, एका तक्रारीसाठी एकदाच. अभिप्रायाने तपासणी होऊ शकते. फक्त तक्रारदार काम मान्य करू शकतात.",
+    "वैकल्पिक, प्रति शिकायत एक बार। राय से समीक्षा हो सकती है। केवल शिकायतकर्ता काम स्वीकार कर सकते हैं।",
+  ],
+  activeSignal: ["Still active", "समस्या कायम आहे", "समस्या जारी है"],
+  fixedSignal: ["Appears fixed", "सुटल्याचे दिसते", "ठीक लगती है"],
+  flag: [
+    "Participant requested review",
+    "सहभागीने तपासणी मागितली",
+    "सहभागी ने समीक्षा माँगी",
+  ],
+  hypothesis: [
+    "Possible common cause · unverified",
+    "समान कारणाची शक्यता · अपुष्ट",
+    "साझा कारण संभव · अपुष्ट",
+  ],
+  similarity: ["Text similarity", "मजकूर साम्य", "पाठ समानता"],
+  approveGroup: ["Confirm group", "गट मान्य करा", "समूह की पुष्टि करें"],
+  simulated: ["Simulated", "अनुकरण", "सिमुलेशन"],
+  override: ["Human override", "मानवी बदल", "मानवीय बदलाव"],
+  confidenceLabel: ["Confidence", "विश्वास पातळी", "विश्वास स्तर"],
+  evidenceLabel: ["Evidence", "पुरावा", "साक्ष्य"],
+
   low: ["Low", "कमी", "कम"],
   watch: ["Watch", "लक्ष ठेवा", "नज़र रखें"],
   high: ["Due soon", "मुदत जवळ", "समय कम"],
@@ -113,12 +142,34 @@ const phrases = {
 export const journey = (lang: Locale, key: keyof typeof phrases) =>
   phrases[key][lang === "mr" ? 1 : lang === "hi" ? 2 : 0];
 const progress: Record<string, [string, string]> = {
+  "Evidence received for review": [
+    "तपासणीसाठी पुरावा मिळाला",
+    "समीक्षा के लिए साक्ष्य मिला",
+  ],
   Submitted: ["सादर केले", "दर्ज हुई"],
   Triaged: ["तपासले", "जाँच हुई"],
   Assigned: ["विभागाकडे पाठवले", "विभाग को भेजी"],
   "Manual review": ["अधिकाऱ्यांकडे तपासणीसाठी", "अधिकारी की समीक्षा"],
   "Work started": ["काम सुरू", "कार्य शुरू"],
-  "Work order": ["कार्यादेश", "कार्य आदेश"],
+  "Work order": ["अनुकरणातील कार्यादेश", "सिम्युलेटेड कार्य आदेश"],
+  "Photo submitted for review": [
+    "तपासणीसाठी फोटो सादर केला",
+    "समीक्षा के लिए फ़ोटो जमा हुई",
+  ],
+  "Reporter disputed completion": [
+    "तक्रारदाराने आक्षेप घेतला",
+    "शिकायतकर्ता ने आपत्ति की",
+  ],
+  "Missing proof": ["पुरावा नाही", "साक्ष्य नहीं मिला"],
+  "Simulated receipt verified": [
+    "अनुकरणातील पावती तपासली",
+    "सिम्युलेटेड रसीद की जाँच हुई",
+  ],
+  "Incident link approved": ["घटनेशी जोडण्यास मंजुरी", "घटना से जोड़ने की अनुमति मिली"],
+  "Due within four hours": [
+    "चार तासांत मुदत संपेल",
+    "चार घंटे में समय सीमा समाप्त होगी",
+  ],
   "SLA target": ["सेवेची मुदत", "सेवा की समय सीमा"],
   "Estimated completion": ["काम पूर्ण होण्याचा अंदाज", "पूरा होने का अनुमान"],
   "Awaiting citizen confirmation": [
@@ -136,7 +187,9 @@ const progress: Record<string, [string, string]> = {
 };
 export function milestone(lang: Locale, value: string) {
   return lang === "en"
-    ? value
+    ? value === "Work order"
+      ? "Simulated work order"
+      : value
     : (progress[value]?.[lang === "mr" ? 0 : 1] ?? value);
 }
 export function localDate(lang: Locale, value: string) {
@@ -182,4 +235,81 @@ export function signInError(lang: Locale, message: string) {
 export function referenceError(lang: Locale, value: string, error: string) {
   if (value && !/^CR-[A-F0-9]{16}$/.test(value)) return journey(lang, "format");
   return error ? journey(lang, "private") : "";
+}
+
+export function reviewNotes(r: Ticket, lang: Locale) {
+  const d = r.duplicate;
+  const lines: string[] = [];
+  if (d) {
+    lines.push(
+      "Civic Pulse · " +
+        (d.service ?? r.category) +
+        " · " +
+        talukaName(d.zone ?? r.zone, lang),
+      [
+        ...new Set([d.anchor, ...(d.related ?? []), r.ref].filter(Boolean)),
+      ].join(" · "),
+      [d.anchor_at, d.reported_at]
+        .map((x) => (x ? localDate(lang, x) : ""))
+        .join(" → "),
+      d.similarity === undefined
+        ? ""
+        : journey(lang, "similarity") +
+            " " +
+            Math.round(d.similarity * 100) +
+            "%",
+      journey(lang, "hypothesis"),
+    );
+  }
+  if (r.community_review && r.community_review === r.episode)
+    lines.push("Civic Proof Circle · " + journey(lang, "flag"));
+  if (r.circle)
+    lines.push(
+      journey(lang, "activeSignal") +
+        " · " +
+        r.circle.active +
+        " / " +
+        r.circle.total,
+    );
+  return lines.filter(Boolean).join("\n");
+}
+export function passportText(e: PassportEntry, lang: Locale) {
+  return [
+    "#" +
+      e.seq +
+      " · " +
+      milestone(lang, e.actor) +
+      " · " +
+      localDate(lang, e.at),
+    [
+      e.reason,
+      e.outcome !== e.reason ? e.outcome : null,
+      e.override ? journey(lang, "override") : null,
+      e.simulated ? journey(lang, "simulated") : null,
+    ]
+      .filter(Boolean)
+      .join(" · "),
+    e.rationale,
+    [
+      e.model,
+      e.phraser,
+      e.synthesis_model,
+      journey(lang, "confidenceLabel") + " " + (e.confidence ?? "N/A"),
+    ]
+      .filter(Boolean)
+      .join(" · "),
+    journey(lang, "evidenceLabel") +
+      " · " +
+      ([...new Set([...e.evidence, e.receipt].filter(Boolean))].join(", ") ||
+        "—"),
+    ...Object.entries(e.branches).map(
+      ([name, ok]) => name + (ok ? " ✓" : " ×"),
+    ),
+    "Trace " + e.trace,
+    e.run && "Run " + e.run,
+    e.policy && "Policy " + e.policy,
+    "SHA-256 " + e.checksum,
+  ]
+    .filter(Boolean)
+    .join("\n");
 }

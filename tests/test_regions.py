@@ -377,7 +377,19 @@ def test_alembic_upgrade_downgrade(tmp_path):
     assert {"regional_advisories", "advisory_feedback", "events"} <= tables
     ver = con.execute("select version_num from alembic_version").fetchone()[0]
     assert {"incident_support", "completion_photos"} <= tables
-    assert ver == "c71f9a4bd803"
+    assert ver == "a761bea985d0"
+    con.execute("""insert into audit(id,created,actor,trace,decision,seq,previous,checksum)
+        values('a',CURRENT_TIMESTAMP,'staff','t','{}',1,'start','end')""")
+    for stmt in (
+        "update audit set actor='other'",
+        "delete from audit",
+        "insert or replace into audit select * from audit",
+    ):
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            con.execute(stmt)
+    assert con.execute("select actor from audit").fetchone() == ("staff",)
+    con.close()
+    con = sqlite3.connect(db)
     cols = {r[1]: r for r in con.execute("PRAGMA table_info(events)")}
     assert cols["owner"][3] == 0 and cols["chat"][3] == 0  # nullable after upgrade
     msg_cols = {r[1] for r in con.execute("PRAGMA table_info(case_messages)")}

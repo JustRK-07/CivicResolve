@@ -1,5 +1,6 @@
 import {
   useProof,
+  usePassport,
   useQueue,
   useMatch,
   useTracker,
@@ -17,6 +18,8 @@ import Svg, {
 import {
   homeActions,
   journey as j,
+  reviewNotes,
+  passportText,
   radarText,
   legend,
   signInError,
@@ -316,6 +319,7 @@ function Tracking({ c, r, lang }: { c: Client; r?: Ticket; lang: Locale }) {
   return (
     <View style={{ gap: 10 }}>
       <Text style={[s.body, { fontWeight: "700" }]}>
+        {r ? "TrustLoop · " : ""}
         {j(lang, r ? "timeline" : "track")}
       </Text>
       {!r && (
@@ -331,20 +335,37 @@ function Tracking({ c, r, lang }: { c: Client; r?: Ticket; lang: Locale }) {
             onChangeText={(x) => change(x.trim().toUpperCase())}
           />
           {c.following.map((f) => (
-            <Button
-              key={f.ref}
-              title={[
-                j(lang, "following"),
-                talukaName(f.zone, lang),
-                f.category,
-                statusLabel(f.state, lang),
-              ].join(" · ")}
-              press={() => change(f.ref)}
-            />
+            <View key={f.ref} style={{ gap: 8 }}>
+              <Button
+                title={[
+                  j(lang, "following"),
+                  talukaName(f.zone, lang),
+                  f.category,
+                  statusLabel(f.state, lang),
+                ].join(" · ")}
+                press={() => change(f.ref)}
+              />
+              {f.can_signal && ref === f.ref && (
+                <>
+                  <Text style={s.body}>
+                    Civic Proof Circle · {j(lang, "signal")}
+                  </Text>
+                  <Button
+                    title={j(lang, "activeSignal")}
+                    press={() => c.signal(f, "active")}
+                  />
+                  <Button
+                    title={j(lang, "fixedSignal")}
+                    press={() => c.signal(f, "fixed")}
+                  />
+                </>
+              )}
+            </View>
           ))}
         </>
       )}
       {error && <Text style={s.sub}>{error}</Text>}
+      {steps.length > 0 && <Text style={s.sub}>{j(lang, "trust")}</Text>}
       {steps.map((step) => (
         <View
           key={step.audit}
@@ -1819,9 +1840,10 @@ export default function Home() {
                 <Text>
                   {r.reason} · {r.zone} · {r.last_action}
                 </Text>
-                {r.duplicate && !r.incident && (
+                <Passport c={c} r={r} lang={lang} />
+                {r.duplicate && !r.incident && r.state === "HUMAN_REVIEW" && (
                   <Button
-                    title="Confirm group"
+                    title={j(lang, "approveGroup")}
                     press={() => c.action(r, "link")}
                   />
                 )}
@@ -2172,5 +2194,24 @@ export default function Home() {
         )}
       </KeyboardAvoidingView>
     </SafeAreaView>
+  );
+}
+
+function Passport({ c, r, lang }: { c: Client; r: Ticket; lang: Locale }) {
+  const { rows, toggle } = usePassport(c, r);
+  const notes = reviewNotes(r, lang);
+  return (
+    <View style={{ gap: 10 }}>
+      {!!notes && <Text style={s.body}>{notes}</Text>}
+      <Button
+        title={"Decision Passport " + (rows ? "−" : "+")}
+        press={toggle}
+      />
+      {rows?.map((e) => (
+        <Text selectable key={e.id} style={s.sub}>
+          {passportText(e, lang)}
+        </Text>
+      ))}
+    </View>
   );
 }

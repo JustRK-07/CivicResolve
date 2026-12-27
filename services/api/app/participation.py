@@ -7,6 +7,7 @@ import io
 import json
 import os
 from datetime import datetime, timedelta
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException
 from PIL import Image
@@ -21,6 +22,7 @@ from .api import AUTH, DB, authorized
 from .db import (
     Audit,
     Case,
+    CircleVote,
     Completion,
     Incident,
     Support,
@@ -32,6 +34,7 @@ from .db import (
 )
 from .domain import (
     Confirm,
+    Input,
     audit,
     current,
     emit,
@@ -164,8 +167,27 @@ async def join(id: str, body: Join, db=DB, u=AUTH):
 
 @router.get("/following")
 async def following(db=DB, u=AUTH):
+    voted = set(
+        await db.scalars(select(CircleVote.ref).where(CircleVote.owner == u.id))
+    )
+    eligible = set(
+        await db.scalars(
+            select(Case.id)
+            .join(Support, Support.ref == Case.id)
+            .join(Completion, Completion.ref == Case.id)
+            .where(
+                Support.owner == u.id,
+                Case.state == "RESOLVED",
+                Case.pack == await current(db),
+                Completion.episode == Case.episode,
+                Support.created < Completion.created,
+            )
+        )
+    )
     return [
         dict(
+            episode=c.episode,
+            can_signal=c.id in eligible and c.id not in voted,
             ref=c.id,
             state=c.state,
             zone=c.details["zone"],
@@ -291,7 +313,14 @@ async def proof(ref: str, db=DB, u=AUTH):
 
 
 STAGES = {
+    "evidence submitted": "Evidence received for review",
     "confirmed": "Submitted",
+    "after_photo": "Photo submitted for review",
+    "dispute": "Reporter disputed completion",
+    "missing proof": "Missing proof",
+    "verified_mock_completion": "Simulated receipt verified",
+    "link_approved": "Incident link approved",
+    "pre_breach": "Due within four hours",
     "TRIAGED": "Triaged",
     "HUMAN_REVIEW": "Manual review",
     "ASSIGNED": "Assigned",
@@ -316,8 +345,8 @@ async def timeline(ref: str, db=DB):
     rows = await db.execute(
         select(Audit, User.role)
         .outerjoin(User, User.id == Audit.actor)
-        .where(Audit.ref == ref)
-        .order_by(Audit.created, Audit.id)
+        .where((Audit.ref == ref) | ((Audit.trace == c.chat) & Audit.ref.is_(None)))
+        .order_by(Audit.created, Audit.seq)
     )
     return [
         dict(
@@ -331,3 +360,136 @@ async def timeline(ref: str, db=DB):
         for a, role in rows
         if a.decision.get("reason") in STAGES
     ]
+
+
+class CircleSignal(Input):
+    signal: Literal["active", "fixed"]
+    episode: int = Field(ge=1)
+
+
+@router.post("/following/{ref}/signal")
+async def signal(ref: str, body: CircleSignal, db=DB, u=AUTH):
+    """Only prior supporters can flag a completion. No changes to the case state."""
+    require(u.role == "citizen")
+    await db.get(User, u.id, with_for_update=True)
+    c = await db.get(Case, ref, with_for_update=True)
+    require(
+        c and not c.restricted and c.owner != u.id and c.pack == await current(db), 404
+    )
+    member = await db.scalar(
+        select(Support).where(Support.owner == u.id, Support.ref == ref)
+    )
+    require(member, 404)
+    require(c.state == "RESOLVED" and c.episode == body.episode, 409)
+    completion = await db.scalar(
+        select(Completion).where(Completion.ref == ref, Completion.episode == c.episode)
+    )
+    require(completion and utc(member.created) < utc(completion.created), 409)
+    require(
+        not await db.scalar(
+            select(CircleVote.id).where(CircleVote.owner == u.id, CircleVote.ref == ref)
+        ),
+        409,
+        "Already reviewed",
+    )
+    daily = await db.scalar(
+        select(func.count())
+        .select_from(CircleVote)
+        .where(
+            CircleVote.owner == u.id, CircleVote.created >= now() - timedelta(days=1)
+        )
+    )
+    burst = await db.scalar(
+        select(func.count())
+        .select_from(CircleVote)
+        .where(
+            CircleVote.ref == ref, CircleVote.created >= now() - timedelta(minutes=10)
+        )
+    )
+    require(daily < 5 and burst < 3, 429, "Review limit reached")
+    db.add(CircleVote(owner=u.id, ref=ref, signal=body.signal, episode=c.episode))
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        raise HTTPException(409, "Already reviewed") from exc
+    audit(
+        db,
+        c,
+        "participant",
+        "community signal",
+        outcome="Review requested" if body.signal == "active" else "Feedback recorded",
+    )
+    if body.signal == "active" and not await find(db, c, "community_review"):
+        await record(db, c, "community_review", dict(episode=c.episode), notify=False)
+    return dict(recorded=True)
+
+
+@router.get("/officer/{ref}/passport")
+async def passport(ref: str, db=DB, u=AUTH):
+    from .ledger import verify
+
+    c, _ = await authorized(db, u, ref)
+    entries = list(
+        await db.scalars(
+            select(Audit)
+            .where(Audit.trace.in_([c.chat, c.trace]))
+            .order_by(Audit.trace, Audit.seq)
+        )
+    )
+    intake = [r for r in entries if r.trace == c.chat]
+    case = [r for r in entries if r.trace == c.trace]
+    try:
+        verify(entries)
+    except ValueError as exc:
+        raise HTTPException(409, "Audit integrity check failed") from exc
+    if not case:
+        raise HTTPException(409, "Missing case audit")
+    for entry in case:
+        if "intake_head" in entry.decision:
+            expected = entry.decision["intake_head"]
+            require(
+                expected is None or any(r.checksum == expected for r in intake),
+                409,
+                "Missing intake",
+            )
+    roles = dict(
+        (
+            await db.execute(
+                select(User.id, User.role).where(
+                    User.id.in_({r.actor for r in entries})
+                )
+            )
+        ).all()
+    )
+    result = []
+    for row in intake + case:
+        d = row.decision
+        result.append(
+            dict(
+                id=row.id,
+                at=utc(row.created),
+                actor=roles.get(
+                    row.actor,
+                    row.actor if row.actor in ("AI_SYSTEM", "participant") else "staff",
+                ),
+                trace=row.trace,
+                seq=row.seq,
+                checksum=row.checksum,
+                previous=row.previous,
+                reason=d["reason"],
+                rationale=d.get("rationale", d["reason"]),
+                model=d.get("model", "legacy"),
+                confidence=d.get("confidence"),
+                policy=d.get("rule"),
+                outcome=d.get("outcome", d.get("state", d["reason"])),
+                evidence=d.get("evidence", []),
+                receipt=d.get("receipt"),
+                override=d.get("override", False),
+                simulated=d.get("simulated", False),
+                branches=d.get("branches", {}),
+                run=d.get("run"),
+                phraser=d.get("phraser"),
+                synthesis_model=d.get("synthesis_model"),
+            )
+        )
+    return result

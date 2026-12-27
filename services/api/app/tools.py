@@ -37,12 +37,19 @@ async def link(ref: str, body: Confirm, db=DB, u=AUTH):
     )
     group = await db.get(Incident, action.payload["candidate"], with_for_update=True)
     require(group, 409, "candidate missing")
-    anchor = await db.get(Case, group.anchor)
+    anchor = await db.get(Case, group.anchor, with_for_update=True)
     require(
-        anchor.pack == c.pack
+        anchor
+        and anchor.state not in ("RESOLVED", "CLOSED")
+        and anchor.incident == group.id
+        and group.zone == c.details["zone"]
+        and group.service == c.details["category"]
+        and anchor.pack == c.pack
         and anchor.category == c.category
         and not anchor.restricted
-        and abs((utc(c.created) - utc(anchor.created)).total_seconds()) <= 172800
+        and abs((utc(c.created) - utc(anchor.created)).total_seconds()) <= 172800,
+        409,
+        "Incident candidate expired",
     )
     c.incident = group.id
     await record(db, c, "link_approved", dict(incident=group.id), u.id, False)
@@ -69,15 +76,27 @@ async def incidents(db=DB, u=AUTH):
 @router.get("/supervisor/sla")
 async def alerts(db=DB, u=AUTH):
     require(u.role == "supervisor")
-    refs = [r["ref"] for r in await queue(db, u)]
-    return [
-        dict(ref=a.ref, kind=a.kind, at=utc(a.created), **a.payload)
-        for a in await db.scalars(
-            select(Action).where(
-                Action.ref.in_(refs), Action.kind.in_(["breach", "pre_breach"])
-            )
+    active = {
+        r["ref"]: r["episode"]
+        for r in await queue(db, u)
+        if r["state"] not in ("CLOSED", "RESOLVED")
+    }
+    latest = {}
+    for action in await db.scalars(
+        select(Action).where(
+            Action.ref.in_(active), Action.kind.in_(["breach", "pre_breach"])
         )
-    ]
+    ):
+        if action.key != f"{action.ref}:{active[action.ref]}:{action.kind}":
+            continue
+        if action.kind == "breach" or action.ref not in latest:
+            latest[action.ref] = dict(
+                ref=action.ref,
+                kind=action.kind,
+                at=utc(action.created),
+                **action.payload,
+            )
+    return list(latest.values())
 
 
 class Correction(Confirm):

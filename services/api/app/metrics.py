@@ -37,7 +37,7 @@ async def models():
     version = os.getenv("MODEL_VERSION")
     semantic = bool(os.getenv("E5_VERSION") and os.getenv("E5_PATH"))
     langfuse = bool(
-        os.getenv("LANGFUSE_HOST")
+        (os.getenv("LANGFUSE_BASE_URL") or os.getenv("LANGFUSE_HOST"))
         and os.getenv("LANGFUSE_PUBLIC_KEY")
         and os.getenv("LANGFUSE_SECRET_KEY")
     )
