@@ -56,6 +56,7 @@ import {
   ArrowUp,
   ArrowRight,
   Check,
+  ChevronRight,
   Copy,
   MapPinned,
   Globe2,
@@ -82,7 +83,7 @@ import {
 import "./style.css";
 declare global {
   interface Window {
-    vault: Vault;
+    vault?: Vault;
   }
 }
 const uuid = () => crypto.randomUUID();
@@ -344,6 +345,7 @@ function DraftCard({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
   const [d, set] = useState(fields(h.draft));
   const dirty = JSON.stringify(fields(h.draft)) !== JSON.stringify(d);
   const match = useMatch(c, !dirty);
+  const [editing, edit] = useState(false);
   const [search, filter] = useState("");
   const pending = c.pending.find((p) => p.op.local === h.chat);
   const items = c.catalog?.items ?? [];
@@ -363,92 +365,136 @@ function DraftCard({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
     !!d.affected &&
     d.urgency !== "unknown";
   return (
-    <article>
+    <article
+      className={
+        "draftCard" +
+        (editing || dirty ? " expanded" : "") +
+        (valid ? " ready" : "") +
+        (dirty ? " dirty" : "")
+      }
+    >
       <h3>
         <FileCheck2 />
         {c.isLocal ? t[18] : t[16]}
       </h3>
-      <label>
-        {t[9]}
-        <textarea
-          value={d.description}
-          onChange={(e) => set({ ...d, description: e.target.value })}
-        />
-      </label>
-      <div className="grid2">
-        <label>
-          {t[6]}
-          <input
-            aria-label={j(lang, "service")}
-            placeholder={j(lang, "service")}
-            value={search}
-            onChange={(e) => filter(e.target.value)}
-          />
-          <select
-            aria-label={t[6]}
-            value={d.category}
-            onChange={(e) => set({ ...d, category: e.target.value })}
-          >
-            <option value="">—</option>
-            {Array.from(
-              new Map(
-                items
-                  .filter(
-                    (i) =>
-                      i.code === d.category ||
-                      [i.code, i.label, ...(i.aliases ?? [])]
-                        .join(" ")
-                        .toLowerCase()
-                        .includes(search.toLowerCase()),
-                  )
-                  .map((i) => [i.code, categoryText(i.code, lang, i.label)]),
+      <button
+        className="draftToggle"
+        aria-expanded={editing || dirty}
+        onClick={() => edit(!editing)}
+      >
+        <FileCheck2 />
+        {c.isLocal ? t[18] : t[16]}
+        <ChevronRight />
+      </button>
+      {!editing && !dirty && valid && (
+        <dl className="draftSummary">
+          <div className="draftMessage">
+            <dt>{t[9]}</dt>
+            <dd>{d.description}</dd>
+          </div>
+          {[
+            [
+              t[6],
+              categoryText(
+                d.category,
+                lang,
+                items.find((i) => i.code === d.category)?.label,
               ),
-              ([k, v]) => (
+            ],
+            [t[5], zoneText(d.zone, lang)],
+            [t[7], urgencyText(d.urgency, lang)],
+            [t[8], String(d.affected)],
+          ].map(([label, value]) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      <div className="draftFields">
+        <label>
+          {t[9]}
+          <textarea
+            value={d.description}
+            onChange={(e) => set({ ...d, description: e.target.value })}
+          />
+        </label>
+        <div className="grid2">
+          <label>
+            {t[6]}
+            <input
+              aria-label={j(lang, "service")}
+              placeholder={j(lang, "service")}
+              value={search}
+              onChange={(e) => filter(e.target.value)}
+            />
+            <select
+              aria-label={t[6]}
+              value={d.category}
+              onChange={(e) => set({ ...d, category: e.target.value })}
+            >
+              <option value="">—</option>
+              {Array.from(
+                new Map(
+                  items
+                    .filter(
+                      (i) =>
+                        i.code === d.category ||
+                        [i.code, i.label, ...(i.aliases ?? [])]
+                          .join(" ")
+                          .toLowerCase()
+                          .includes(search.toLowerCase()),
+                    )
+                    .map((i) => [i.code, categoryText(i.code, lang, i.label)]),
+                ),
+                ([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ),
+              )}
+            </select>
+          </label>
+          <label>
+            {t[5]}
+            <select
+              value={d.zone}
+              onChange={(e) => set({ ...d, zone: e.target.value })}
+            >
+              <option value="">—</option>
+              {Array.from(new Set(items.map((i) => i.zone)), (k) => (
                 <option key={k} value={k}>
-                  {v}
+                  {zoneText(k, lang)}
                 </option>
-              ),
-            )}
-          </select>
-        </label>
-        <label>
-          {t[5]}
-          <select
-            value={d.zone}
-            onChange={(e) => set({ ...d, zone: e.target.value })}
-          >
-            <option value="">—</option>
-            {Array.from(new Set(items.map((i) => i.zone)), (k) => (
-              <option key={k} value={k}>
-                {zoneText(k, lang)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          {t[7]}
-          <select
-            value={d.urgency}
-            onChange={(e) => set({ ...d, urgency: e.target.value })}
-          >
-            {["unknown", "normal", "high", "low"].map((x) => (
-              <option key={x} value={x}>
-                {urgencyText(x, lang)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          {t[8]}
-          <input
-            type="number"
-            min="1"
-            value={d.affected || ""}
-            onChange={(e) =>
-              set({ ...d, affected: Number(e.target.value) || null })
-            }
-          />
-        </label>
+              ))}
+            </select>
+          </label>
+          <label>
+            {t[7]}
+            <select
+              value={d.urgency}
+              onChange={(e) => set({ ...d, urgency: e.target.value })}
+            >
+              {["unknown", "normal", "high", "low"].map((x) => (
+                <option key={x} value={x}>
+                  {urgencyText(x, lang)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            {t[8]}
+            <input
+              type="number"
+              min="1"
+              value={d.affected || ""}
+              onChange={(e) =>
+                set({ ...d, affected: Number(e.target.value) || null })
+              }
+            />
+          </label>
+        </div>
       </div>
       <small>
         <ShieldCheck />
@@ -2328,8 +2374,12 @@ function Snow() {
   );
 }
 function App() {
-  const [winter, setWinter] = useState(true);
-  const c = useChat("http://127.0.0.1:8741", uuid, window.vault);
+  const [winter, setWinter] = useState(() => innerWidth > 650);
+  const c = useChat(
+    location.protocol === "file:" ? "http://127.0.0.1:8741" : location.origin,
+    uuid,
+    window.vault,
+  );
   const [signup, register] = useState(false),
     [repeat, again] = useState("");
   useEffect(() => {
@@ -2341,7 +2391,10 @@ function App() {
   }, [c.auth]);
   const [a, set] = useState("citizen"),
     [p, password] = useState(""),
-    [lang, locale] = useState<Locale>("en"),
+    [lang, locale] = useState<Locale>(() => {
+      const requested = new URLSearchParams(location.search).get("lang");
+      return requested === "hi" || requested === "mr" ? requested : "en";
+    }),
     [dark, theme] = useState(false),
     [rail, toggle] = useState(innerWidth > 850),
     [panel, inspect] = useState(false),
@@ -2608,6 +2661,15 @@ function App() {
                   </>
                 )}
                 {staff && <div className="grow" />}
+                <button
+                  type="button"
+                  className="phoneSnow"
+                  aria-pressed={winter}
+                  onClick={() => setWinter(!winter)}
+                >
+                  <Snowflake />
+                  {mapCopy[lang][7]}
+                </button>
                 <label className="row">
                   <input
                     type="checkbox"
@@ -2665,7 +2727,7 @@ function App() {
                     aria-pressed={view === "map"}
                     onClick={() => setView("map")}
                   >
-                    <Waypoints />
+                    <MapPinned />
                   </button>
                 </div>
                 {settings}
@@ -2713,6 +2775,9 @@ function App() {
                     <div className="content">
                       {!c.chat ? (
                         <div className="empty">
+                          <div className="phoneBanner">
+                            <Brand />
+                          </div>
                           <Orb active={c.busy} />
                           <h1>{welcome[lang]}</h1>
                           <div className="suggestions">
@@ -2738,6 +2803,7 @@ function App() {
                                     <Icon />
                                     <strong>{action.title}</strong>
                                     <span>{action.detail}</span>
+                                    <ChevronRight className="actionArrow" />
                                   </button>
                                 );
                               },

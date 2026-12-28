@@ -11,7 +11,9 @@
     "desktop": "npm start -w desktop",
     "mobile": "npm start -w mobile",
     "lint": "uv run ruff format --check && uv run ruff check && prettier --check apps/desktop/src apps/mobile/app packages",
-    "format": "uv run ruff format && prettier --write apps/desktop/src apps/mobile/app packages"
+    "format": "uv run ruff format && prettier --write apps/desktop/src apps/mobile/app packages",
+    "site": "npm run build -w desktop && node apps/site/server.mjs",
+    "site:inbox": "node apps/site/server.mjs --inbox"
   },
   "devDependencies": {
     "@types/node": "^24",

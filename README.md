@@ -17,6 +17,12 @@
 
 ![Satellite view of Nanded district with 16 labelled town pins and a verified water supply advisory](docs/images/satellite.jpg)
 
+## Website and browser app
+
+After setup, start the API using the demo instructions below. In another terminal run `npm run site`. Open [the local website](http://127.0.0.1:4173/) or [the browser app](http://127.0.0.1:4173/app/). English, Marathi and Hindi are available from the header. The web client uses the same API as Electron. Its unsynchronized state lives in memory, so keep the tab open until syncing finishes.
+
+The site serves available local Android and Linux packages and builds a SHA-256 manifest at startup. The contact form writes to a private inbox. Run `npm run site:inbox` on the server to read it. See the [website guide](docs/website.md) for build, support and deployment details.
+
 ## Run the demo
 
 Use Node.js 24, npm, Python 3.12, uv, Make, Docker Compose v2 and a graphical desktop with a working Chromium sandbox. A fresh clone includes a small Nanded demo with 16 talukas, 15 example categories, seven department codes and six public advisories. It needs neither the challenge CSVs nor external provider credentials.
