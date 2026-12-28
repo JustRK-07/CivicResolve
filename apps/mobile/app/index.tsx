@@ -1,13 +1,19 @@
+import * as Linking from "expo-linking";
 import {
   useProof,
   usePassport,
   useQueue,
   useMatch,
   useTracker,
+  trackingTarget,
+  trackingLink,
+  trackingQR,
+  notificationKind,
   risk,
   radarColor,
 } from "@civic/contracts";
 import Svg, {
+  SvgXml,
   Image as MapPhoto,
   G,
   Path,
@@ -41,6 +47,7 @@ import {
   Image,
   Alert,
   AppState,
+  Share,
   FlatList,
   Keyboard,
   KeyboardAvoidingView,
@@ -270,6 +277,7 @@ function stopSpeaking() {
   }
 }
 const paths = {
+  bell: "M5 10a7 7 0 0 1 14 0v4l2 3H3l2-3zM10 20a2 2 0 0 0 4 0",
   history: "M3 6h18M3 12h13M3 18h18",
   map: "M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15",
   news: "M4 4h16v15a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM8 9h8M8 13h8M8 17h4",
@@ -496,8 +504,47 @@ function Sheet({
     </Modal>
   );
 }
-function Tracking({ c, r, lang }: { c: Client; r?: Ticket; lang: Locale }) {
-  const [ref, change] = useState(r?.ref ?? "");
+function ShareTicket({ reference, lang }: { reference: string; lang: Locale }) {
+  const [svg, setSvg] = useState("");
+  const link = trackingLink(reference, lang, process.env.EXPO_PUBLIC_SITE_URL);
+  return (
+    <>
+      <Button
+        title={j(lang, "share")}
+        press={() => {
+          void Share.share({ message: link })
+            .catch(() => {
+              /* Link remains selectable in the sheet. */
+            })
+            .finally(() => setSvg(trackingQR(link)));
+        }}
+      />
+      {!!svg && (
+        <Sheet close={() => setSvg("")}>
+          <Text style={s.heading}>{j(lang, "qr")}</Text>
+          <View style={{ alignItems: "center" }}>
+            <SvgXml xml={svg} width={240} height={240} />
+          </View>
+          <Text selectable style={s.body}>
+            {link}
+          </Text>
+        </Sheet>
+      )}
+    </>
+  );
+}
+function Tracking({
+  c,
+  r,
+  lang,
+  initial = "",
+}: {
+  c: Client;
+  r?: Ticket;
+  lang: Locale;
+  initial?: string;
+}) {
+  const [ref, change] = useState(r?.ref ?? initial);
   const [audit, show] = useState(false);
   const { steps, error: problem } = useTracker(c, ref, r?.version);
   const error = referenceError(lang, ref, problem);
@@ -550,6 +597,9 @@ function Tracking({ c, r, lang }: { c: Client; r?: Ticket; lang: Locale }) {
         </>
       )}
       {error && <Text style={s.sub}>{error}</Text>}
+      {r && !r.hidden && !r.restricted && steps.length > 0 && (
+        <ShareTicket reference={r.ref} lang={lang} />
+      )}
       {steps.length > 0 && <Text style={s.sub}>{j(lang, "trust")}</Text>}
       {steps.map((step) => (
         <View
@@ -651,7 +701,7 @@ function CaseReview({ c, r, lang }: { c: Client; r: Ticket; lang: Locale }) {
         </>
       )}
       <CaseThread c={c} t={t} lang={lang} r={r} role="citizen" />
-      {!r.restricted && <Tracking c={c} r={r} lang={lang} />}
+      {!r.hidden && !r.restricted && <Tracking c={c} r={r} lang={lang} />}
     </View>
   );
 }
@@ -1736,6 +1786,38 @@ function Connected({ endpoint }: { endpoint: string }) {
     [mapZone, setMapZone] = useState(""),
     [activity, expand] = useState(false),
     [recording, record] = useState(false);
+  const [tracking, setTracking] = useState("");
+  const [dismissed, dismiss] = useState(0);
+  const latest = c.unread.at(-1);
+  useEffect(() => {
+    dismiss(0);
+  }, [c.auth]);
+  useEffect(() => {
+    let active = true;
+    function openLink(url: string | null) {
+      if (!active || !url) return;
+      const target = trackingTarget(url);
+      if (target.ref) {
+        locale(target.lang);
+        setTracking(target.ref);
+      }
+    }
+    void Linking.getInitialURL()
+      .then(openLink)
+      .catch(() => {});
+    const listener = Linking.addEventListener("url", ({ url }) =>
+      openLink(url),
+    );
+    return () => {
+      active = false;
+      listener.remove();
+    };
+  }, []);
+  const tracker = tracking ? (
+    <Sheet close={() => setTracking("")}>
+      <Tracking key={tracking} initial={tracking} c={c} lang={lang} />
+    </Sheet>
+  ) : null;
   const rec = useAudioRecorder({
     ...RecordingPresets.HIGH_QUALITY,
     isMeteringEnabled: true,
@@ -1764,10 +1846,13 @@ function Connected({ endpoint }: { endpoint: string }) {
   }, [events, c.voiceOut]);
   useEffect(() => {
     const listener = AppState.addEventListener("change", (mode) => {
-      if (mode === "active") void c.sync();
+      if (mode === "active") {
+        c.markRead(c.chat);
+        void c.sync();
+      }
     });
     return () => listener.remove();
-  }, [c.auth]);
+  }, [c.auth, c.chat]);
   useEffect(
     () => () => {
       if (timer.current) clearTimeout(timer.current);
@@ -1923,6 +2008,7 @@ function Connected({ endpoint }: { endpoint: string }) {
   if (!c.auth)
     return (
       <SafeAreaView style={s.page}>
+        {tracker}
         <ScrollView
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={[
@@ -2014,12 +2100,46 @@ function Connected({ endpoint }: { endpoint: string }) {
     );
   return (
     <SafeAreaView style={s.page}>
+      {tracker}
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === "ios" ? "padding" : "height"}
       >
         <View style={s.bar}>
           <Tool name="history" label={t[12]} press={() => show("history")} />
+          {c.auth.role === "citizen" && (
+            <View>
+              <Tool
+                name="bell"
+                label={
+                  j(lang, "bell") +
+                  " · " +
+                  j(lang, "unread") +
+                  " " +
+                  c.unread.length
+                }
+                disabled={!latest}
+                press={() => latest && select(latest.chat)}
+              />
+              {latest && (
+                <Text
+                  pointerEvents="none"
+                  style={{
+                    position: "absolute",
+                    top: 0,
+                    right: 0,
+                    backgroundColor: teal,
+                    color: "white",
+                    borderRadius: 10,
+                    paddingHorizontal: 5,
+                    fontSize: 12,
+                  }}
+                >
+                  {c.unread.length}
+                </Text>
+              )}
+            </View>
+          )}
           <Text style={s.brand} numberOfLines={1} adjustsFontSizeToFit>
             CivicResolve
           </Text>
@@ -2051,6 +2171,30 @@ function Connected({ endpoint }: { endpoint: string }) {
             <Tool name="plus" label={t[0]} primary press={() => select("")} />
           )}
         </View>
+        {latest && latest.seq > dismissed && (
+          <View
+            style={[
+              s.row,
+              { backgroundColor: "#ddf6ee", paddingHorizontal: 12 },
+            ]}
+          >
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => select(latest.chat)}
+              style={{ flex: 1 }}
+            >
+              <Text accessibilityLiveRegion="polite" style={s.body}>
+                {j(lang, notificationKind(latest)!)}
+                {latest.payload.ref && " · " + latest.payload.ref}
+              </Text>
+            </Pressable>
+            <Tool
+              name="close"
+              label={j(lang, "dismiss")}
+              press={() => dismiss(latest.seq)}
+            />
+          </View>
+        )}
         <Text style={s.status}>
           {c.online
             ? "● " + j(lang, "online")

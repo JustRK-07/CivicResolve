@@ -266,7 +266,154 @@ type Match = {
   version: number;
   created: string;
 };
+import qrcode from "qrcode-generator";
+
+export function trackingTarget(url: string) {
+  const [main, hash = ""] = url.split("#");
+  const query = new URLSearchParams(main.split("?")[1] ?? "");
+  const fragment = new URLSearchParams(hash);
+  const ref = (query.get("ref") ?? fragment.get("ref") ?? "").toUpperCase();
+  const lang = query.get("lang") ?? fragment.get("lang");
+  return {
+    ref: /^CR-[A-F0-9]{16}$/.test(ref) ? ref : "",
+    lang: lang === "hi" || lang === "mr" ? lang : "en",
+  } as const;
+}
+export function trackingLink(
+  ref: string,
+  lang: string,
+  site = "http://127.0.0.1:4173/app/",
+) {
+  const url = new URL(site);
+  if (!/^https?:$/.test(url.protocol) || !/^CR-[A-F0-9]{16}$/.test(ref))
+    throw Error("Invalid tracking link");
+  return url.origin + "/app/?ref=" + ref + "&lang=" + encodeURIComponent(lang);
+}
+export function trackingQR(link: string) {
+  const code = qrcode(0, "M");
+  code.addData(link);
+  code.make();
+  return code.createSvgTag(6);
+}
+export function notificationKind(e: Activity) {
+  switch (e.kind) {
+    case "message.delta":
+      return e.payload.sender !== "citizen" ? "botReply" : null;
+    case "case.message":
+      return ["officer", "reviewer", "supervisor", "staff"].includes(
+        e.payload.sender ?? "",
+      )
+        ? "replied"
+        : null;
+    case "case.escalated":
+      return "escalated";
+    case "status":
+      return e.payload.state === "RESOLVED"
+        ? "resolved"
+        : e.payload.state === "REOPENED"
+          ? "reopened"
+          : null;
+    default:
+      return null;
+  }
+}
+
+declare global {
+  interface Window {
+    __sseLive?: boolean;
+  }
+}
+export function subscribeEvents(
+  base: string,
+  token: string,
+  after: number,
+  onEvent: (e: Activity) => void,
+  onLive?: (live: boolean) => void,
+) {
+  if (typeof document === "undefined" || typeof ReadableStream === "undefined")
+    return () => {};
+  let stopped = false,
+    delay = 500;
+  let reconnect: ReturnType<typeof setTimeout> | undefined;
+  let controller: AbortController;
+  function status(live: boolean) {
+    window.__sseLive = live;
+    onLive?.(live);
+  }
+  async function listen() {
+    controller = new AbortController();
+    // The server sends a heartbeat every second, including on idle chats.
+    let timeout = setTimeout(() => controller.abort(), 6000);
+    try {
+      const response = await fetch(
+        base + "/api/v1/events/stream?after=" + after,
+        {
+          headers: {
+            Authorization: "Bearer " + token,
+            Accept: "text/event-stream",
+          },
+          signal: controller.signal,
+        },
+      );
+      if (
+        !response.ok ||
+        !response.headers.get("content-type")?.startsWith("text/event-stream")
+      )
+        throw Error("Stream unavailable");
+      if (!response.body?.getReader) return;
+      const reader = response.body.getReader(),
+        decoder = new TextDecoder();
+      let buffer = "";
+      while (!stopped) {
+        const { done, value } = await reader.read();
+        if (done || stopped) break;
+        clearTimeout(timeout);
+        timeout = setTimeout(() => controller.abort(), 6000);
+        buffer += decoder.decode(value, { stream: true });
+        const frames = buffer.split(/\r?\n\r?\n/);
+        buffer = frames.pop()!;
+        for (const frame of frames) {
+          const lines = frame.split(/\r?\n/);
+          const id = Number(lines.find((x) => x.startsWith("id:"))?.slice(3));
+          const data = lines
+            .filter((x) => x.startsWith("data:"))
+            .map((x) => x.slice(5))
+            .join("\n");
+          if (!data) continue;
+          const event: Activity = JSON.parse(data);
+          if (!Number.isSafeInteger(id) || event.seq !== id)
+            throw Error("Invalid event sequence");
+          if (id > after) {
+            onEvent(event);
+            after = id;
+          }
+        }
+        status(true);
+        delay = 500;
+      }
+    } catch {
+      /* Polling takes over until the next successful connection. */
+    } finally {
+      clearTimeout(timeout);
+      controller.abort();
+      if (!stopped) status(false);
+    }
+    if (!stopped) {
+      reconnect = setTimeout(listen, delay);
+      delay = Math.min(delay * 2, 30000);
+    }
+  }
+  void listen();
+  return () => {
+    stopped = true;
+    clearTimeout(reconnect);
+    controller.abort();
+    status(false);
+  };
+}
+
 type Cache = {
+  readSeq: Record<string, number>;
   following?: Follow[];
   stamp: number;
   catalog?: Catalog;
@@ -281,6 +428,7 @@ type Cache = {
   voiceOut?: boolean;
 };
 const empty = (): Cache => ({
+  readSeq: {},
   stamp: 0,
   cases: [],
   pending: [],
@@ -330,7 +478,7 @@ function suggestion(text: string, catalog?: Catalog) {
 export function useChat(base: string, uuid: () => string, vault?: Vault) {
   const [auth, login] = useState<Session>(),
     [remote, setRemote] = useState<Chat[]>([]),
-    [chat, select] = useState(""),
+    [chat, setChat] = useState(""),
     [error, fail] = useState(""),
     [errorCode, setErrorCode] = useState<string>(),
     [busy, wait] = useState(false),
@@ -363,6 +511,37 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
         });
     }
   }
+  function markRead(id: string) {
+    const { events, readSeq } = cache.current;
+    const seq =
+      events
+        .slice()
+        .reverse()
+        .find((e) => e.chat === id)?.seq ?? 0;
+    if (id && seq > (readSeq[id] ?? 0))
+      update({ readSeq: { ...readSeq, [id]: seq } });
+  }
+  function select(id: string) {
+    markRead(id);
+    setChat(id);
+  }
+  useEffect(() => {
+    const focused = () => markRead(chat);
+    focused();
+    if (typeof document === "undefined") return;
+    window.addEventListener("focus", focused);
+    return () => window.removeEventListener("focus", focused);
+  }, [chat, events, auth]);
+  const unread =
+    auth?.role === "citizen"
+      ? events.filter(
+          (e) =>
+            e.chat &&
+            e.chat !== chat &&
+            e.seq > (snapshot.readSeq[e.chat] ?? 0) &&
+            notificationKind(e),
+        )
+      : [];
   function logout(clear = true) {
     const old = user.current;
     ready.current = false;
@@ -558,17 +737,29 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
       await sync();
     });
   }
-  async function sync() {
+  const streamed = useRef({ live: false, dirty: false, region: false });
+  function merge(batch: Activity[]) {
+    const existing = cache.current.events;
+    const cursor = existing.at(-1)?.seq ?? 0;
+    const fresh = batch.filter((e) => e.seq > cursor);
+    if (fresh.length) update({ events: [...existing, ...fresh].slice(-1000) });
+  }
+  async function sync(background = false) {
     if (!auth || auth !== user.current || !ready.current || polling.current)
       return;
     polling.current = true;
     try {
       const after = cache.current.events.at(-1)?.seq ?? 0;
-      const batch = await request<Activity[]>("events?after=" + after);
+      const batch =
+        background && streamed.current.live
+          ? []
+          : await request<Activity[]>("events?after=" + after);
       if (user.current !== auth) return;
-      if (batch.length)
-        update({ events: [...cache.current.events, ...batch].slice(-1000) });
+      merge(batch);
+      const { dirty, region } = streamed.current;
+      streamed.current.dirty = streamed.current.region = false;
       if (
+        region ||
         batch.some((e) => e.kind === "region.advisory") ||
         Date.now() - (cache.current.regionsAt ?? 0) > 60000
       ) {
@@ -623,6 +814,7 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
         }
       }
       if (
+        dirty ||
         changed ||
         batch.length ||
         Date.now() - cache.current.stamp > 15000 ||
@@ -638,6 +830,9 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
   }
   useEffect(() => {
     if (!auth) return;
+    let disposed = false;
+    let cancel: (() => void) | undefined;
+    streamed.current = { live: false, dirty: false, region: false };
     async function boot(s: Session) {
       await writing.current;
       if (vault && s.role === "citizen")
@@ -649,7 +844,7 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
             stored.pending.every((p) => p.op.account === s.account) &&
             Date.now() - stored.stamp < 7 * 86400000
           )
-            render((cache.current = stored));
+            render((cache.current = { ...empty(), ...stored }));
           protect(true);
         } catch {
           protect(false);
@@ -657,11 +852,35 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
       if (user.current === s) {
         ready.current = true;
         await Promise.all([sync(), refreshRegions(true)]);
+        if (
+          !disposed &&
+          user.current === s &&
+          typeof document !== "undefined"
+        ) {
+          cancel = subscribeEvents(
+            base,
+            s.token,
+            cache.current.events.at(-1)?.seq ?? 0,
+            (e) => {
+              if (user.current !== s) return;
+              merge([e]);
+              streamed.current.dirty = true;
+              if (e.kind === "region.advisory") streamed.current.region = true;
+            },
+            (live) => {
+              streamed.current.live = live;
+            },
+          );
+        }
       }
     }
     void boot(auth);
-    const timer = setInterval(() => void sync(), 3000);
-    return () => clearInterval(timer);
+    const timer = setInterval(() => void sync(true), 3000);
+    return () => {
+      disposed = true;
+      cancel?.();
+      clearInterval(timer);
+    };
   }, [auth]);
   async function session() {
     if (chat && !ticket && !isLocal) return chat;
@@ -931,6 +1150,8 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     history,
     chat,
     select,
+    markRead,
+    unread,
     events,
     cases,
     catalog,
@@ -1087,16 +1308,16 @@ export function useTracker(c: Client, ref: string, version?: number) {
         e.payload.ref === ref &&
         ["following", "status", "receipt", "eta"].includes(e.kind),
     )?.seq;
-  const [steps, set] = useState<Step[]>([]);
+  const [timeline, set] = useState<{ ref: string; rows: Step[] }>();
   const [error, fail] = useState("");
   useEffect(() => {
     let active = true;
-    set([]);
+    set(undefined);
     fail("");
     if (/^CR-[A-F0-9]{16}$/.test(ref))
       c.request<Step[]>("public/timeline/" + ref)
         .then((rows) => {
-          if (active) set(rows);
+          if (active) set({ ref, rows });
         })
         .catch(() => {
           if (active) fail("Timeline unavailable or private");
@@ -1105,7 +1326,7 @@ export function useTracker(c: Client, ref: string, version?: number) {
       active = false;
     };
   }, [ref, version, c.online, latest]);
-  return { steps, error };
+  return { steps: timeline?.ref === ref ? timeline.rows : [], error };
 }
 export const radarPalette = {
   low: "#17846b",

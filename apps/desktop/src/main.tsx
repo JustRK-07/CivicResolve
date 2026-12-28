@@ -1,9 +1,14 @@
+/// <reference types="vite/client" />
 import {
   useProof,
   usePassport,
   useQueue,
   useMatch,
   useTracker,
+  trackingTarget,
+  trackingLink,
+  trackingQR,
+  notificationKind,
   type Proof,
   risk,
   radarColor,
@@ -53,6 +58,7 @@ import {
 } from "@civic/contracts";
 import {
   Activity,
+  Bell,
   ArrowUp,
   ArrowRight,
   Check,
@@ -177,6 +183,62 @@ function Orb({ active = false }) {
     </div>
   );
 }
+const target = trackingTarget(location.href);
+function ShareTracking({
+  reference,
+  lang,
+}: {
+  reference: string;
+  lang: Locale;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [copied, setCopied] = useState(false);
+  const [svg, setSvg] = useState("");
+  const link = trackingLink(
+    reference,
+    lang,
+    /^https?:$/.test(location.protocol)
+      ? location.origin
+      : import.meta.env.VITE_PUBLIC_SITE_URL,
+  );
+  function share() {
+    setCopied(false);
+    setSvg(trackingQR(link));
+    dialog.current?.showModal();
+    void navigator.clipboard
+      ?.writeText(link)
+      .then(() => setCopied(true))
+      .catch(() => {
+        /* The selectable link remains available. */
+      });
+  }
+  return (
+    <>
+      <button type="button" onClick={share}>
+        <Copy />
+        {j(lang, "share")}
+      </button>
+      <dialog
+        ref={dialog}
+        className="shareDialog"
+        aria-label={j(lang, "share")}
+      >
+        <strong>{j(lang, "qr")}</strong>
+        {svg && (
+          <img
+            alt={j(lang, "qr")}
+            src={"data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg)}
+          />
+        )}
+        <p dir="ltr">{link}</p>
+        <small role="status">{copied && j(lang, "copied")}</small>
+        <button type="button" onClick={() => dialog.current?.close()}>
+          {j(lang, "dismiss")}
+        </button>
+      </dialog>
+    </>
+  );
+}
 function Timeline({
   c,
   lang,
@@ -188,12 +250,12 @@ function Timeline({
   reference?: string;
   version?: number;
 }) {
-  const [ref, change] = useState(reference);
+  const [ref, change] = useState(reference || target.ref);
   const { steps, error: problem } = useTracker(c, ref, version);
   const error = referenceError(lang, ref, problem);
   const [audit, show] = useState(false);
   return (
-    <details open={!!reference} className="tracker">
+    <details open={!!(reference || target.ref)} className="tracker">
       <summary>
         {reference ? "TrustLoop · " + j(lang, "timeline") : j(lang, "track")}
         {!reference && c.following.length > 0
@@ -237,6 +299,9 @@ function Timeline({
       {error && <small role="alert">{error}</small>}
       {steps.length > 0 && (
         <>
+          {!c.cases.some(
+            (t) => t.ref === ref && (t.hidden || t.restricted),
+          ) && <ShareTracking key={ref} reference={ref} lang={lang} />}
           <p>{j(lang, "trust")}</p>
           <ol>
             {steps.map((step) => (
@@ -620,7 +685,7 @@ function Receipt({
         </div>
       )}
       <CaseThread c={c} lang={lang} r={r} role="citizen" />
-      {!r.restricted && (
+      {!r.restricted && !r.hidden && (
         <Timeline
           key={r.ref}
           lang={lang}
@@ -2391,12 +2456,9 @@ function App() {
   }, [c.auth]);
   const [a, set] = useState("citizen"),
     [p, password] = useState(""),
-    [lang, locale] = useState<Locale>(() => {
-      const requested = new URLSearchParams(location.search).get("lang");
-      return requested === "hi" || requested === "mr" ? requested : "en";
-    }),
+    [lang, locale] = useState<Locale>(target.lang),
     [dark, theme] = useState(false),
-    [rail, toggle] = useState(innerWidth > 850),
+    [rail, toggle] = useState(!!target.ref || innerWidth > 850),
     [panel, inspect] = useState(false),
     [palette, open] = useState(false),
     [q, query] = useState(""),
@@ -2520,6 +2582,22 @@ function App() {
       </button>
     </div>
   );
+  const latest = c.unread.at(-1);
+  const [dismissed, dismiss] = useState(0);
+  useEffect(() => {
+    dismiss(0);
+  }, [c.auth]);
+  useEffect(() => {
+    if (!latest) return;
+    const timer = setTimeout(() => dismiss(latest.seq), 6000);
+    return () => clearTimeout(timer);
+  }, [latest?.seq]);
+  function jump() {
+    if (latest) {
+      dismiss(latest.seq);
+      choose(latest.chat);
+    }
+  }
   const list = c.history
     .filter(
       (h) => h.draft.description?.toLowerCase().includes(q.toLowerCase()) || !q,
@@ -2530,6 +2608,9 @@ function App() {
         key={h.chat}
         onClick={() => choose(h.chat)}
       >
+        {c.unread.some((e) => e.chat === h.chat) && (
+          <span className="unreadDot" aria-label={j(lang, "unread")} />
+        )}
         {h.draft.description || t[0]}
       </button>
     ));
@@ -2706,6 +2787,23 @@ function App() {
                 >
                   <PanelLeft />
                 </button>
+                {!staff && (
+                  <button
+                    className="notificationBell"
+                    disabled={!latest}
+                    aria-label={
+                      j(lang, "bell") +
+                      " · " +
+                      j(lang, "unread") +
+                      " " +
+                      c.unread.length
+                    }
+                    onClick={jump}
+                  >
+                    <Bell />
+                    {latest && <span>{c.unread.length}</span>}
+                  </button>
+                )}
                 <small className="connection">
                   {c.online ? "● " + j(lang, "online") : t[28]}
                 </small>
@@ -2741,6 +2839,15 @@ function App() {
                   <Activity />
                 </button>
               </header>
+              {latest && latest.seq > dismissed && (
+                <div className="noticeToast" role="status">
+                  <button onClick={jump}>
+                    <Bell />
+                    {j(lang, notificationKind(latest)!)}
+                    {latest.payload.ref && " · " + latest.payload.ref}
+                  </button>
+                </div>
+              )}
               {c.error && (
                 <button role="alert" onClick={() => c.fail("")}>
                   <TriangleAlert />

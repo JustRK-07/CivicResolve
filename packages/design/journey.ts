@@ -3,6 +3,21 @@ import type { Client, Ticket, PassportEntry } from "../contracts";
 import { radarPalette, rankedRisk } from "../contracts";
 import { talukaName } from "./nandedMap";
 const phrases = {
+  bell: ["Notifications", "सूचना", "सूचनाएँ"],
+  unread: ["Unread", "न वाचलेल्या", "अपठित"],
+  replied: ["Officer replied", "अधिकाऱ्यांचे उत्तर आले", "अधिकारी ने जवाब दिया"],
+  botReply: ["New chat reply", "नवीन उत्तर आले", "नया जवाब आया"],
+  resolved: ["Case resolved", "तक्रार सोडवली", "शिकायत हल हुई"],
+  reopened: ["Case reopened", "तक्रार पुन्हा उघडली", "शिकायत फिर खुली"],
+  escalated: [
+    "Case escalated",
+    "तक्रार वरिष्ठांकडे पाठवली",
+    "शिकायत वरिष्ठ अधिकारी को भेजी गई",
+  ],
+  share: ["Share tracking link", "मागोवा लिंक शेअर करा", "ट्रैकिंग लिंक साझा करें"],
+  copied: ["Link copied", "लिंक कॉपी केली", "लिंक कॉपी हुई"],
+  qr: ["Tracking QR code", "मागोवा क्यूआर कोड", "ट्रैकिंग क्यूआर कोड"],
+  dismiss: ["Dismiss", "बंद करा", "बंद करें"],
   trust: [
     "A photo supports review. The original reporter confirms or disputes completion.",
     "फोटो हा तपासणीचा पुरावा आहे. मूळ तक्रारदार काम मान्य करतात किंवा आक्षेप घेतात.",

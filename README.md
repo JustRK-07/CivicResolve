@@ -23,6 +23,14 @@ After setup, start the API using the demo instructions below. In another termina
 
 The site serves available local Android and Linux packages and builds a SHA-256 manifest at startup. The contact form writes to a private inbox. Run `npm run site:inbox` on the server to read it. See the [website guide](docs/website.md) for build, support and deployment details.
 
+### Notifications and public tracking
+
+While viewing another chat, use the bell to jump to the newest unread reply, escalation, resolution or reopening. Desktop and web receive live events and fall back to three-second polling. Mobile polls every three seconds while the app is active.
+
+Open a public case and choose **Share tracking link**. Desktop copies the link and mobile opens the system share sheet. The QR code opens the same public timeline without signing in. Restricted and hidden cases have no share action.
+
+The browser uses its current origin. Electron and mobile default to `http://127.0.0.1:4173/app/`, which only works on the device running the site. For another device, set `VITE_PUBLIC_SITE_URL` and `EXPO_PUBLIC_SITE_URL` to a reachable, trusted site origin before building. See [website configuration](docs/website.md).
+
 ## Run the demo
 
 Use Node.js 24, npm, Python 3.12, uv, Make, Docker Compose v2 and a graphical desktop with a working Chromium sandbox. A fresh clone includes a small Nanded demo with 16 talukas, 15 example categories, seven department codes and six public advisories. It needs neither the challenge CSVs nor external provider credentials.

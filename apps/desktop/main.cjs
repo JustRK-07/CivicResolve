@@ -17,17 +17,23 @@ app.whenReady().then(() => {
       contextIsolation: true,
     },
   });
-  const trusted = (w, p) =>
-    w === win.webContents && w.getURL() === origin && p === "media";
+  const trusted = (w) => w === win.webContents && w.getURL() === origin;
   session.defaultSession.setPermissionRequestHandler((w, p, answer, d) =>
     answer(
-      trusted(w, p) &&
-        d.mediaTypes?.length === 1 &&
-        d.mediaTypes[0] === "audio",
+      trusted(w) &&
+        ((p === "clipboard-sanitized-write" &&
+          d.isMainFrame &&
+          d.requestingUrl === origin) ||
+          (p === "media" &&
+            d.mediaTypes?.length === 1 &&
+            d.mediaTypes[0] === "audio")),
     ),
   );
   session.defaultSession.setPermissionCheckHandler(
-    (w, p, _origin, d) => trusted(w, p) && d.mediaType === "audio",
+    (w, p, _origin, d) =>
+      trusted(w) &&
+      (p === "clipboard-sanitized-write" ||
+        (p === "media" && d.mediaType === "audio")),
   );
   session.defaultSession.on("will-download", (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));

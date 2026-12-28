@@ -34,5 +34,8 @@
     "react-native-svg": {
       "css-select": "7.0.0"
     }
+  },
+  "dependencies": {
+    "qrcode-generator": "1.4.4"
   }
 }

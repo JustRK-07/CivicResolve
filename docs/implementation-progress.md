@@ -280,3 +280,7 @@ Quick replies now cover the full applicable catalogue. During disconnection, a t
 ## 27 December 2026 · HackFusion evidence
 
 Published [the monitoring page and four synthetic traces](monitoring.md). TrustLoop, Civic Pulse, Decision Passport and participant feedback now appear in the desktop and mobile workflows. Added audit chaining, migration guards, an external Ed25519 checkpoint command, OTLP cloud export and an API replay recorder. Fixed cross-request receipt grouping and stale SLA alerts. [Verification results](test-results.md) distinguish the synthetic demo from live delivery, physical device testing and predictive modeling.
+
+## 28 December 2026 · Notifications and tracking links
+
+Connected browser and Electron event streaming to the existing replay cache. Added per-chat read cursors, localized notifications and bell navigation across both clients. Mobile retains polling and refreshes on foreground entry. Added public tracking links, local QR generation, desktop clipboard support and native sharing. The existing public API governs timeline access. The live regression script covers Electron and the site served under `/app/`. Native exports passed. Physical phone testing remains open.

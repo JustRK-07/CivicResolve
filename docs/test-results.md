@@ -72,3 +72,19 @@ The participation release adds eight API paths, bringing the static schema to 50
 
 - **Physical Android device / iOS**: `adb devices -l` reported no physical device attached. Production release keystore signing, on-device SQLCipher/camera/audio/offline tests, and iOS Xcode signing require target devices and signing credentials.
 - **Upstream Pillow advisory**: Re-scan and upgrade Pillow once a patched release above `13.0.0` fixing `CVE-2026-137940` is published on PyPI.
+
+## 28 December 2026 · Live notifications and public tracking
+
+- The demo Compose stack rebuilt and started. The site served the production desktop bundle at `http://127.0.0.1:4173/app/`.
+- The Python suite passed 119 tests. Lint, both strict TypeScript checks, the desktop build and Android and iOS Expo exports passed. The npm audit returned zero vulnerabilities with `qrcode-generator@1.4.4`.
+- Ran `scripts/share-e2e.mjs` through the user systemd manager with Electron sandboxing enabled. The test checked the exact clipboard URL, decoded the SVG image, opened a Marathi public timeline before and after browser sign-in, and confirmed that a private case did not offer sharing.
+- A direct officer reply in another chat produced a badge, dot and toast in 1.31 seconds with the stream live. The test followed the toast, blocked streaming on a second page, received a second reply through polling, followed the bell and verified that reconnecting preserved read state.
+- Local screenshots are in `.cache/share-qr.png`, `.cache/share-timeline.png` and `.cache/share-notice.png`. Native share sheets, camera scanning and installed-app link delivery remain unverified on physical devices.
+
+To repeat with a running demo and site, use the project root and a desktop session with Playwright installed.
+
+```sh
+systemd-run --user --wait --pipe --collect --working-directory="$PWD" --setenv=DISPLAY="$DISPLAY" "$(command -v node)" scripts/share-e2e.mjs
+```
+
+The script creates synthetic cases, posts test messages and replaces the clipboard with a public tracking URL.

@@ -31,3 +31,9 @@ Migration `a761bea985d0` orders historic records by creation time and ID. Protec
 Corrections append events. The staff passport verifies chains and the intake link. Signed external heads detect truncation even when a shortened history looks internally consistent. An administrator with signing-key and database access could rewrite history. The assurance is tamper evidence. Protect the operator key separately, retain independently dated checkpoints and verify them with a pinned public key.
 
 [Public monitoring](monitoring.md) is limited to synthetic fixtures. The published run includes randomized case IDs, a structured decision record and simulated receipts. Raw complaints, media, identities, credentials and internal model reasoning are excluded. Account IDs used internally for authorization do not appear in public feedback. Rates restrict repeated voting, and participation has no reward or authority to close cases.
+
+## Live events and public links
+
+The desktop demo sends the bearer token in the Authorization header over loopback. The browser uses the same-origin site proxy. The stream URL carries only a sequence cursor. Keep the demo local and use HTTPS for any remote deployment.
+
+A tracking link carries only the CR reference and display language. Anyone with it can view public milestones. The server denies restricted, hidden and sensitive cases. Neither the URL nor the QR contains a session token, contact details or message text. The client generates the QR locally without a network request. Electron permits sanitized clipboard writes from the trusted app window and denies clipboard reads.

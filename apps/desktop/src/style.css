@@ -1794,3 +1794,76 @@ textarea::placeholder {
     height: 48px;
   }
 }
+.notificationBell {
+  position: relative;
+}
+.notificationBell span,
+.unreadDot {
+  background: var(--t);
+  color: var(--paper);
+  border-radius: 999px;
+}
+.notificationBell span {
+  position: absolute;
+  right: -4px;
+  top: 0;
+  font-size: 12px;
+  padding: 0 5px;
+}
+.unreadDot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  flex: none;
+  margin-right: 6px;
+}
+.noticeToast {
+  position: fixed;
+  right: 18px;
+  bottom: 22px;
+  z-index: 100;
+  max-width: calc(100vw - 36px);
+  border-radius: 16px;
+  background: var(--ink);
+  color: var(--paper);
+  box-shadow: 0 6px 25px #0003;
+}
+.noticeToast button {
+  color: inherit;
+  background: transparent;
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+.shareDialog {
+  margin: auto;
+  width: min(370px, 94vw);
+  background: var(--paper);
+  color: var(--ink);
+  padding: 22px;
+  border-radius: 18px;
+  text-align: center;
+}
+.shareDialog::backdrop {
+  background: #06212688;
+}
+.shareDialog img {
+  width: min(270px, 100%);
+  margin: auto;
+}
+.shareDialog p {
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.shareDialog button,
+.shareDialog small {
+  margin: 8px auto;
+  justify-content: center;
+}
+@media (max-width: 520px) {
+  header.row {
+    gap: 2px;
+  }
+  header.row .connection {
+    display: none;
+  }
+}

@@ -8,6 +8,12 @@ Run `npm run site` to build the desktop renderer and serve it alongside the webs
 
 The browser app under `/app/` calls the same origin. The website forwards `/api/v1/` to the local API. Electron keeps the original direct connection. The browser has no Electron preload or native vault, so pending drafts do not survive a page reload. The app and site are demonstrations. Use sample data.
 
+## Public tracking links
+
+Open `/app/?ref=CR-0123456789ABCDEF&lang=mr` with a real public reference in place of the example. The tracker opens on the sign-in screen and in the signed-in citizen sidebar. The client also accepts `/app/?lang=hi#ref=CR-0123456789ABCDEF`. Available languages are `en`, `mr` and `hi`.
+
+Preserve the query string and stream `/api/v1/events/stream` without proxy buffering. Configure Electron and Expo with the site origin serving `/app/`. Mobile handles URLs delivered to the app via Expo Linking. Opening HTTPS links directly in an installed app requires domain association on the host and platform configuration. The browser tracker works independently.
+
 ## Downloads
 
 Build Linux and Android packages with the [packaging instructions](packaging.md). The server checks for the three files listed in `apps/site/server.mjs` at startup. Missing packages appear as unavailable. After changing the binaries, restart the site and verify [the checksum manifest](http://127.0.0.1:4173/downloads/SHA256SUMS.txt) against the files downloaded from this server.

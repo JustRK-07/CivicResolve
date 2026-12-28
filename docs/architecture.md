@@ -246,3 +246,13 @@ Civic Pulse compares the service, area, timestamps and text of eligible open rep
 Civic Proof Circle admits previous supporters of the current photographed completion. The service uses account and case locks, a unique account/case pair, a daily limit of five signals per account and a burst limit of three per case in ten minutes. An active signal opens one staff flag per episode. The reporter retains the decision. Only scoped staff see counts at three or more responses. Public timelines omit signals and reviewer identities. These limits reduce bursts but cannot establish that accounts represent independent people.
 
 The Decision Passport joins the intake and case chains with the intake head captured at submission. Staff can inspect actor roles, time, rule version, outcome, confidence where applicable, evidence, receipts, override and trace. Each record belongs to one trace and references its predecessor. See [monitoring](monitoring.md) for checkpoint signing, the public synthetic run and the two telemetry formats.
+
+## Live events and unread state
+
+After initial replay, the browser and Electron call `subscribeEvents` with the last cached sequence. Fetch streams SSE frames from `/api/v1/events/stream?after=<seq>`. A six-second heartbeat timeout detects stalls. On disconnect the client retries after 500 ms, doubling to 30 seconds on repeated failures. Logout cancels the request and retry timer. The stream sets `window.__sseLive` after receiving data.
+
+The three-second sync loop continues to flush offline operations and refresh changed cases. It polls for events when the stream is unavailable, including on native mobile. Both paths discard already merged sequences and retain the latest 1,000 events. Per-chat read cursors live in the account cache. Selecting a chat, receiving events there or regaining focus advances its cursor. The badge counts qualifying events in other chats. Tapping the bell opens the most recent one.
+
+## Tracking links
+
+The URL parser accepts a CR reference with 16 hexadecimal digits in the query or fragment. The browser prefills Timeline and Expo Linking opens the Tracking sheet. Both use the same public timeline endpoint. Share controls require a successful timeline for the exact reference and exclude restricted or hidden tickets. The QR encodes the same URL shown in the dialog. If the dependency audit fails, remove QR generation and retain the copy and native share controls.
