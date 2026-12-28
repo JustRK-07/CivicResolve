@@ -609,6 +609,134 @@ function DraftCard({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
     </article>
   );
 }
+const actionLabels: Record<string, string> = {
+  review_required: "Officer review requested",
+  work_order: "Work order",
+  mock_ack: "Simulated acknowledgement",
+  digital_receipt: "Digital receipt issued",
+  demo_routing_entry: "Simulated routing entry",
+  verified_mock_completion: "Simulated receipt verified",
+  officer_eta: "Estimated completion",
+  pre_breach: "Due within four hours",
+  breach: "SLA overdue",
+  closure_alert: "Closure alert",
+  "missing proof": "Missing proof",
+  dispute: "Reporter disputed completion",
+  accepted: "Citizen confirmed",
+};
+function TechnicalDetails({
+  events,
+  lang,
+}: {
+  events: ActivityEvent[];
+  lang: Locale;
+}) {
+  const records = events.filter((e) =>
+    ["receipt", "confirmation", "status"].includes(e.kind),
+  );
+  if (!records.length) return null;
+  return (
+    <details className="records">
+      <summary>
+        {j(lang, "activity")} <span>{records.length}</span>
+      </summary>
+      <ol>
+        {records.map(({ seq, kind, payload, at, trace }) => {
+          const action = payload.kind ?? kind;
+          const label = payload.state
+            ? statusLabel(payload.state, lang)
+            : milestone(
+                lang,
+                actionLabels[action] ??
+                  action
+                    .replaceAll("_", " ")
+                    .replace(/^./, (letter) => letter.toUpperCase()),
+              );
+          const id = payload.id ?? trace;
+          return (
+            <li key={seq}>
+              <div>
+                <strong>{label}</strong>
+                <time dateTime={at}>{localDate(lang, at)}</time>
+              </div>
+              {id && (
+                <div className="recordId">
+                  <span>{j(lang, payload.id ? "receiptId" : "traceId")}</span>
+                  <code dir="ltr">{id}</code>
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    </details>
+  );
+}
+
+function ConversationMessage({
+  event,
+  lang,
+  submitted,
+}: {
+  event: ActivityEvent;
+  lang: Locale;
+  submitted: boolean;
+}) {
+  const { kind, payload, at } = event;
+  const mine = kind === "message" || payload.sender === "citizen";
+  const bot = kind === "message.delta";
+  const time = <time dateTime={at}>{localDate(lang, at)}</time>;
+  if (
+    submitted &&
+    bot &&
+    (payload.mode === "saved" || payload.mode === "confirmation")
+  ) {
+    return (
+      <div className="chatMilestone">
+        <Check />
+        {j(lang, payload.mode === "saved" ? "draftSaved" : "caseSubmitted")}
+        {time}
+      </div>
+    );
+  }
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      className={
+        mine ? "mine" : bot ? "reply botBubble" : "reply officerBubble"
+      }
+      data-lang={payload.lang}
+    >
+      <div className="messageBody">
+        {submitted && (
+          <div className="messageMeta">
+            <strong>
+              {mine
+                ? j(lang, "you")
+                : bot
+                  ? "CivicResolve"
+                  : j(lang, "officerName")}
+            </strong>
+            {time}
+          </div>
+        )}
+        <span>{payload.text}</span>
+      </div>
+      {bot && (
+        <button
+          type="button"
+          className="speakBtn"
+          aria-label={voiceLabel("speak", lang)}
+          title={voiceLabel("speak", lang)}
+          onClick={() => speakText(payload.text, payload.lang ?? lang)}
+        >
+          <Volume2 />
+        </button>
+      )}
+    </motion.div>
+  );
+}
 function Receipt({
   c,
   t,
@@ -695,21 +823,10 @@ function Receipt({
         />
       )}
 
-      <details className="records">
-        <summary>{j(lang, "activity")}</summary>
-        {c.events
-          .filter(
-            (e) =>
-              e.chat === r.chat &&
-              ["receipt", "confirmation", "status"].includes(e.kind),
-          )
-          .map((e) => (
-            <p key={e.seq}>
-              {e.payload.kind ?? e.payload.state} · {localDate(lang, e.at)}
-              <small>{e.payload.id ?? e.trace}</small>
-            </p>
-          ))}
-      </details>
+      <TechnicalDetails
+        events={c.events.filter((e) => e.chat === r.chat)}
+        lang={lang}
+      />
     </article>
   );
 }
@@ -2929,40 +3046,31 @@ function App() {
                             />
                           )}
                           <div className={c.ticket ? "pastMessages" : ""}>
+                            {c.ticket &&
+                              events.some((e) =>
+                                [
+                                  "message",
+                                  "message.delta",
+                                  "case.message",
+                                ].includes(e.kind),
+                              ) && (
+                                <h3>
+                                  <MessagesSquare />
+                                  {j(lang, "conversation")}
+                                </h3>
+                              )}
                             {events.slice(-200).map((e) =>
-                              e.kind === "message" ? (
-                                <motion.p
-                                  initial={{ opacity: 0, y: 6 }}
-                                  animate={{ opacity: 1, y: 0 }}
-                                  className="mine"
+                              [
+                                "message",
+                                "message.delta",
+                                "case.message",
+                              ].includes(e.kind) ? (
+                                <ConversationMessage
                                   key={e.seq}
-                                >
-                                  {e.payload.text}
-                                </motion.p>
-                              ) : e.kind === "message.delta" ? (
-                                <motion.div
-                                  initial={{ opacity: 0, y: 6 }}
-                                  animate={{ opacity: 1, y: 0 }}
-                                  className="reply botBubble"
-                                  data-lang={e.payload.lang ?? ""}
-                                  key={e.seq}
-                                >
-                                  <span>{e.payload.text}</span>
-                                  <button
-                                    type="button"
-                                    className="speakBtn"
-                                    aria-label={voiceLabel("speak", lang)}
-                                    title={voiceLabel("speak", lang)}
-                                    onClick={() =>
-                                      speakText(
-                                        e.payload.text,
-                                        e.payload.lang ?? lang,
-                                      )
-                                    }
-                                  >
-                                    <Volume2 />
-                                  </button>
-                                </motion.div>
+                                  event={e}
+                                  lang={lang}
+                                  submitted={!!c.ticket}
+                                />
                               ) : e.kind === "region_status" ? (
                                 <RegionStatusCard
                                   key={e.seq}
@@ -2972,19 +3080,6 @@ function App() {
                                   onMap={openMap}
                                   onReport={reportZone}
                                 />
-                              ) : e.kind === "case.message" ? (
-                                <motion.p
-                                  initial={{ opacity: 0, y: 6 }}
-                                  animate={{ opacity: 1, y: 0 }}
-                                  className={
-                                    e.payload.sender === "citizen"
-                                      ? "mine"
-                                      : "reply"
-                                  }
-                                  key={e.seq}
-                                >
-                                  {e.payload.text}
-                                </motion.p>
                               ) : e.kind === "case.callback_request" ? (
                                 <small className="threadEvent" key={e.seq}>
                                   <ShieldCheck /> {tl.requestSent}:{" "}

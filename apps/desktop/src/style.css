@@ -1312,12 +1312,120 @@ input[hidden] {
   background: var(--paper);
 }
 .records {
-  color: var(--mute);
-  margin: 10px 0 0;
-  border: 0;
+  margin-top: 12px;
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  padding: 0;
+  overflow: hidden;
 }
-.records p {
-  margin: 10px 0;
+.records summary {
+  padding: 11px 14px;
+  color: var(--mute);
+  font-weight: 600;
+}
+.records summary span {
+  float: right;
+  background: var(--soft);
+  font-size: 12px;
+  padding: 1px 8px;
+  border-radius: 20px;
+}
+.records li {
+  padding: 12px 15px;
+  border-top: 1px solid var(--edge);
+}
+.records li > div,
+.messageMeta,
+.chatMilestone,
+.pastMessages h3 {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.records li > div:first-child {
+  justify-content: space-between;
+}
+.records time,
+.recordId,
+.messageMeta,
+.chatMilestone {
+  font-size: 12px;
+  color: var(--mute);
+  font-variant-numeric: tabular-nums;
+}
+.recordId {
+  margin-top: 5px;
+}
+.recordId code {
+  user-select: all;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  background: var(--soft);
+  border-radius: 5px;
+  padding: 2px 6px;
+}
+.pastMessages {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 26px 0 6px;
+}
+.pastMessages h3 {
+  font-weight: 650;
+  font-size: 16px;
+  margin-bottom: 3px;
+}
+.pastMessages h3 svg {
+  color: var(--t);
+  width: 19px;
+}
+.pastMessages h3:after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--edge);
+}
+.pastMessages .mine,
+.pastMessages .reply {
+  width: fit-content;
+  max-width: 90%;
+  margin: 0;
+  border: 1px solid var(--edge);
+  padding: 10px 14px;
+  border-radius: 4px 16px 16px;
+  background: var(--paper);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.pastMessages .mine {
+  align-self: flex-end;
+  background: var(--soft);
+  border-radius: 16px 4px 16px 16px;
+}
+.pastMessages .officerBubble {
+  border-inline-start: 3px solid var(--t);
+}
+.messageMeta {
+  margin-bottom: 4px;
+}
+.messageMeta strong {
+  color: var(--t);
+  font-size: 13px;
+}
+.chatMilestone {
+  justify-content: center;
+  gap: 4px 8px;
+  padding: 2px 0;
+  text-align: center;
+}
+.chatMilestone svg {
+  color: var(--t);
+  width: 15px;
+  height: 15px;
+}
+.chatMilestone time {
+  border-inline-start: 1px solid var(--edge);
+  padding-inline-start: 8px;
 }
 .caseFooter {
   display: flex;
@@ -1524,7 +1632,7 @@ textarea::placeholder {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.botBubble span {
+.botBubble .messageBody {
   flex: 1;
   min-width: 0;
 }
@@ -1865,5 +1973,15 @@ textarea::placeholder {
   }
   header.row .connection {
     display: none;
+  }
+}
+@media (max-width: 640px) {
+  .noticeToast {
+    position: static;
+    margin: 6px auto;
+    box-shadow: none;
+  }
+  .noticeToast button {
+    padding: 9px 14px;
   }
 }

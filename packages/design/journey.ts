@@ -152,6 +152,13 @@ const phrases = {
   ],
   radar: ["Breach radar", "मुदत जोखीम", "समय सीमा का जोखिम"],
   smart: ["Smart report", "स्मार्ट तक्रार", "स्मार्ट शिकायत"],
+  conversation: ["Conversation history", "संवादाचा इतिहास", "बातचीत का इतिहास"],
+  you: ["You", "तुम्ही", "आप"],
+  officerName: ["Officer", "अधिकारी", "अधिकारी"],
+  draftSaved: ["Draft saved", "मसुदा जतन केला", "मसौदा सहेजा गया"],
+  caseSubmitted: ["Complaint submitted", "तक्रार दाखल केली", "शिकायत दर्ज हुई"],
+  traceId: ["Trace ID", "ट्रेस आयडी", "ट्रेस आईडी"],
+  receiptId: ["Receipt ID", "पावती क्रमांक", "रसीद संख्या"],
   activity: ["Technical details", "तांत्रिक तपशील", "तकनीकी विवरण"],
 } as const;
 export const journey = (lang: Locale, key: keyof typeof phrases) =>
@@ -161,6 +168,14 @@ const progress: Record<string, [string, string]> = {
     "तपासणीसाठी पुरावा मिळाला",
     "समीक्षा के लिए साक्ष्य मिला",
   ],
+  "Officer review requested": [
+    "अधिकाऱ्यांच्या तपासणीची विनंती केली",
+    "अधिकारी से समीक्षा का अनुरोध किया गया",
+  ],
+  "Digital receipt issued": ["डिजिटल पावती दिली", "डिजिटल रसीद जारी हुई"],
+  "Simulated acknowledgement": ["अनुकरणातील पोच", "सिम्युलेटेड पावती"],
+  "Simulated routing entry": ["अनुकरणातील नोंद", "सिम्युलेटेड रूटिंग प्रविष्टि"],
+  "Closure alert": ["तक्रार बंद करण्याची सूचना", "शिकायत बंद करने की सूचना"],
   Submitted: ["सादर केले", "दर्ज हुई"],
   Triaged: ["तपासले", "जाँच हुई"],
   Assigned: ["विभागाकडे पाठवले", "विभाग को भेजी"],
