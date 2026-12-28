@@ -42,6 +42,7 @@ import {
   Alert,
   AppState,
   FlatList,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -70,7 +71,12 @@ import type {
   Ticket,
 } from "@civic/contracts";
 import { Client, fields, useChat } from "@civic/contracts";
-import { randomUUID, digest, CryptoDigestAlgorithm } from "expo-crypto";
+import {
+  randomUUID,
+  digest,
+  digestStringAsync,
+  CryptoDigestAlgorithm,
+} from "expo-crypto";
 import {
   useAudioRecorder,
   RecordingPresets,
@@ -91,7 +97,7 @@ import Animated, {
   useSharedValue,
 } from "react-native-reanimated";
 import { vault } from "../app-storage";
-const endpoint =
+const buildEndpoint =
   process.env.EXPO_PUBLIC_API_URL ?? (__DEV__ ? "http://10.0.2.2:8741" : "");
 const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: "#f8faf7" },
@@ -99,12 +105,104 @@ const s = StyleSheet.create({
   pad: { padding: 16, gap: 12 },
   heading: { fontSize: 27, fontWeight: "700", color: "#163738" },
   body: { fontSize: 16, color: "#163738", lineHeight: 24 },
-  sub: { fontSize: 13, color: "#526765" },
+  sub: { fontSize: 14, lineHeight: 20, color: "#526765" },
+  bar: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    gap: 4,
+    backgroundColor: "white",
+    borderBottomWidth: 1,
+    borderColor: "#dce8e5",
+  },
+  brand: { fontSize: 19, fontWeight: "700", color: "#103f42", flex: 1 },
+  tool: {
+    width: 46,
+    height: 46,
+    borderRadius: 15,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  language: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    backgroundColor: "#e5efec",
+    borderRadius: 16,
+    padding: 4,
+    gap: 4,
+  },
+  langOption: {
+    flexGrow: 1,
+    minHeight: 44,
+    paddingHorizontal: 8,
+    justifyContent: "center",
+    alignItems: "center",
+    borderRadius: 12,
+  },
+  banner: {
+    width: "100%",
+    aspectRatio: 2.5,
+    borderRadius: 20,
+    backgroundColor: "#fff4dc",
+  },
+  action: {
+    flexDirection: "row",
+    gap: 12,
+    alignItems: "center",
+    padding: 13,
+    borderWidth: 1,
+    borderColor: "#d8e6e2",
+    borderRadius: 18,
+    backgroundColor: "white",
+  },
+  actionIcon: {
+    width: 42,
+    height: 42,
+    borderRadius: 14,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  composer: {
+    padding: 7,
+    gap: 4,
+    borderWidth: 1,
+    borderColor: "#c1d8d2",
+    borderRadius: 22,
+    backgroundColor: "white",
+  },
+  message: {
+    color: "#122f32",
+    fontSize: 16,
+    lineHeight: 22,
+    minHeight: 48,
+    maxHeight: 110,
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+    textAlignVertical: "top",
+  },
+  grip: {
+    width: 42,
+    height: 4,
+    alignSelf: "center",
+    borderRadius: 2,
+    backgroundColor: "#c3d7d2",
+    marginTop: 10,
+  },
+  chipRow: { flexDirection: "row", gap: 8, alignItems: "center" },
+  status: {
+    paddingHorizontal: 16,
+    paddingTop: 6,
+    color: teal,
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  fieldLabel: { fontSize: 14, fontWeight: "600", color: "#214543" },
   button: {
     maxWidth: "100%",
     paddingHorizontal: 13,
     paddingVertical: 12,
-    minHeight: 46,
+    minHeight: 48,
     justifyContent: "center",
     backgroundColor: "#e0eeeb",
     borderRadius: 14,
@@ -144,7 +242,6 @@ const s = StyleSheet.create({
     maxHeight: "86%",
     borderTopLeftRadius: 26,
     borderTopRightRadius: 26,
-    paddingBottom: 24,
   },
 });
 const TTS_LANG: Record<string, string> = {
@@ -171,6 +268,91 @@ function stopSpeaking() {
   } catch {
     /* ignore */
   }
+}
+const paths = {
+  history: "M3 6h18M3 12h13M3 18h18",
+  map: "M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15",
+  news: "M4 4h16v15a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM8 9h8M8 13h8M8 17h4",
+  case: "M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 4V6a2 2 0 0 1 2-2zM8 11l3 3 5-6",
+  policy: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 7v5l3 2",
+  plus: "M12 5v14M5 12h14",
+  next: "M9 6l6 6-6 6",
+  photo:
+    "M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM3 17l5-5 4 4 3-3 6 6M15 8a1 1 0 1 0 0 2 1 1 0 0 0 0-2",
+
+  send: "M12 20V4M5 11l7-7 7 7",
+  sound: "M3 9h4l5-4v14l-5-4H3zM16 9q3 3 0 6M19 6q6 6 0 12",
+  close: "M6 6l12 12M18 6L6 18",
+};
+const accents = {
+  case: ["#e4efff", "#285c93"],
+  map: ["#fff0d8", "#945515"],
+  news: ["#ddf6ee", teal],
+  policy: ["#ddf6ee", teal],
+};
+function Icon({
+  name,
+  color = teal,
+}: {
+  name: keyof typeof paths;
+  color?: string;
+}) {
+  return (
+    <Svg width={22} height={22} viewBox="0 0 24 24" accessible={false}>
+      <Path
+        d={paths[name]}
+        stroke={color}
+        strokeWidth={1.9}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        fill="none"
+      />
+    </Svg>
+  );
+}
+function Tool({
+  name,
+  label,
+  press,
+  primary = false,
+  disabled = false,
+}: {
+  name: keyof typeof paths;
+  label: string;
+  press: () => void;
+  primary?: boolean;
+  disabled?: boolean;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      style={({ pressed }) => [
+        s.tool,
+        {
+          backgroundColor: primary ? teal : pressed ? "#e2f3ee" : "transparent",
+          opacity: disabled ? 0.46 : pressed ? 0.74 : 1,
+        },
+      ]}
+      onPress={press}
+    >
+      <Icon name={name} color={primary ? "white" : teal} />
+    </Pressable>
+  );
+}
+function Banner() {
+  return (
+    <View style={s.banner}>
+      <Image
+        accessible={false}
+        resizeMode="cover"
+        style={{ width: "100%", height: "100%", borderRadius: 20 }}
+        source={require("../../../packages/design/nanded-river.webp")}
+      />
+    </View>
+  );
 }
 function Button({
   title,
@@ -298,15 +480,18 @@ function Sheet({
           onPress={close}
           style={{ flex: 1 }}
         />
-        <View style={s.sheet}>
+        <SafeAreaView edges={["bottom"]} style={s.sheet}>
+          <View style={s.grip} />
+          <View style={{ alignItems: "flex-end", paddingHorizontal: 10 }}>
+            <Tool name="close" label="Close" press={close} />
+          </View>
           <ScrollView
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={s.pad}
           >
             {children}
-            <Button title="×" label="Close" press={close} />
           </ScrollView>
-        </View>
+        </SafeAreaView>
       </KeyboardAvoidingView>
     </Modal>
   );
@@ -576,18 +761,42 @@ function Editor({
   }
   return (
     <Sheet close={close}>
-      <Text style={s.heading}>{t[16]}</Text>
+      <Text style={s.heading}>
+        {pick === "zone"
+          ? t[5]
+          : pick === "category"
+            ? t[6]
+            : pick === "urgency"
+              ? t[7]
+              : t[16]}
+      </Text>
       {pick ? (
         <>
+          <Button
+            title={t[15]}
+            press={() => {
+              filter("");
+              choose(undefined);
+            }}
+          />
           <TextInput
             style={s.input}
             value={search}
             onChangeText={filter}
-            placeholder="Search"
+            placeholder={t[23]}
+            accessibilityLabel={t[23]}
           />
           {keys
             .filter((k) =>
-              (k + " " + (pick === "category" ? categories.get(k) : ""))
+              (
+                k +
+                " " +
+                (pick === "category"
+                  ? categories.get(k)
+                  : pick === "zone"
+                    ? zoneText(k, lang)
+                    : urgencyText(k, lang))
+              )
                 .toLowerCase()
                 .includes(search.toLowerCase()),
             )
@@ -630,13 +839,13 @@ function Editor({
           />
           <View style={s.row}>
             <Button
-              title={t[5] + " · " + (d.zone || "—")}
+              title={t[5] + " · " + (zoneText(d.zone, lang) || "—")}
               press={() => choose("zone")}
             />
             {c.online && <Button title="◎ GPS" press={locate} />}
           </View>
           <Button
-            title={t[7] + " · " + d.urgency}
+            title={t[7] + " · " + urgencyText(d.urgency, lang)}
             press={() => choose("urgency")}
           />
           <Text>{t[8]}</Text>
@@ -1182,7 +1391,7 @@ function MapSheet({
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
-        contentContainerStyle={s.row}
+        contentContainerStyle={s.chipRow}
       >
         {nandedTalukas.map((tk) => (
           <Button
@@ -1448,8 +1657,66 @@ function MapSheet({
   );
 }
 export default function Home() {
-  const [snow, setSnow] = useState(true);
-  const c = useChat(endpoint, randomUUID, vault);
+  const [address, setAddress] = useState("");
+  const [endpoint, connect] = useState(buildEndpoint);
+  if (endpoint) return <Connected endpoint={endpoint} />;
+  const origin = address.trim().replace(/\/$/, "");
+  const valid = /^https:\/\/[a-z0-9.-]+(:[0-9]{1,5})?$/i.test(origin);
+  return (
+    <SafeAreaView style={s.page}>
+      <ScrollView
+        contentContainerStyle={[s.pad, { paddingTop: 24 }]}
+        keyboardShouldPersistTaps="handled"
+      >
+        <Image
+          source={require("../icon.png")}
+          style={{ height: 56, width: 56 }}
+        />
+        <Text style={s.heading}>Connect to CivicResolve</Text>
+        <Banner />
+        <Text style={s.body}>
+          Enter the trusted HTTPS address from your demo organizer. Use sample
+          data only.
+        </Text>
+        <TextInput
+          value={address}
+          onChangeText={setAddress}
+          placeholder="https://…"
+          accessibilityLabel="Demo server address"
+          style={s.input}
+          keyboardType="url"
+          autoCapitalize="none"
+          autoCorrect={false}
+        />
+        <Button
+          title="Continue"
+          primary
+          disabled={!valid}
+          press={() => connect(origin)}
+        />
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+function Connected({ endpoint }: { endpoint: string }) {
+  const [snow, setSnow] = useState(false);
+  // Keep caches isolated even when two installations use the same account ID.
+  const scope = (account: string) =>
+    digestStringAsync(
+      CryptoDigestAlgorithm.SHA256,
+      JSON.stringify([endpoint, account]),
+    );
+  const c = useChat(
+    endpoint,
+    randomUUID,
+    buildEndpoint
+      ? vault
+      : {
+          load: async (account) => vault.load(await scope(account)),
+          write: async (account, value) =>
+            vault.write(await scope(account), value),
+        },
+  );
   const queue = useQueue(c);
   const [signup, register] = useState(false),
     [repeat, again] = useState("");
@@ -1463,7 +1730,9 @@ export default function Home() {
   const [a, set] = useState("citizen"),
     [p, password] = useState(""),
     [lang, locale] = useState<Locale>("en"),
-    [sheet, show] = useState<"history" | "edit" | "photo" | "map" | null>(null),
+    [sheet, show] = useState<
+      "history" | "edit" | "photo" | "map" | "preferences" | null
+    >(null),
     [mapZone, setMapZone] = useState(""),
     [activity, expand] = useState(false),
     [recording, record] = useState(false);
@@ -1614,11 +1883,29 @@ export default function Home() {
     show(null);
     void c.regionPrompt(z, "report", lang);
   }
+  const locales = { en: "English", mr: "मराठी", hi: "हिन्दी" };
   const language = (
-    <Button
-      title={lang === "en" ? "मराठी" : lang === "mr" ? "हिन्दी" : "EN"}
-      press={() => locale(lang === "en" ? "mr" : lang === "mr" ? "hi" : "en")}
-    />
+    <View style={s.language}>
+      {(["en", "mr", "hi"] as const).map((code) => (
+        <Pressable
+          key={code}
+          accessibilityRole="button"
+          accessibilityState={{ selected: lang === code }}
+          onPress={() => locale(code)}
+          style={[s.langOption, lang === code && { backgroundColor: "white" }]}
+        >
+          <Text
+            style={{
+              fontWeight: "700",
+              fontSize: 15,
+              color: lang === code ? teal : "#526765",
+            }}
+          >
+            {locales[code]}
+          </Text>
+        </Pressable>
+      ))}
+    </View>
   );
   const pending = c.pending.find((x) => x.op.local === c.chat);
   const chips = quickChips(
@@ -1638,9 +1925,16 @@ export default function Home() {
       <SafeAreaView style={s.page}>
         <ScrollView
           keyboardShouldPersistTaps="handled"
-          contentContainerStyle={[s.pad, { paddingTop: 32 }]}
+          contentContainerStyle={[
+            s.pad,
+            {
+              width: "100%",
+              maxWidth: 520,
+              alignSelf: "center",
+              paddingBottom: 34,
+            },
+          ]}
         >
-          <Orb active={c.busy} />
           <View style={s.row}>
             <Image
               source={require("../icon.png")}
@@ -1648,14 +1942,13 @@ export default function Home() {
             />
             <Text style={s.heading}>CivicResolve</Text>
           </View>
-          <View style={[s.row, { justifyContent: "space-between" }]}>
-            <Text style={[s.body, { flex: 1, fontWeight: "700" }]}>
-              {signup ? j(lang, "create") : t[4]}
-            </Text>
-            {language}
-          </View>
+          {!signup && <Banner />}
+          {language}
+          <Text accessibilityRole="header" style={s.heading}>
+            {signup ? j(lang, "create") : t[4]}
+          </Text>
           {signup && <Text style={s.sub}>{j(lang, "help")}</Text>}
-          <Text style={s.sub}>{t[22]}</Text>
+          <Text style={s.fieldLabel}>{t[22]}</Text>
           <TextInput
             style={s.input}
             accessibilityLabel={t[22]}
@@ -1665,11 +1958,11 @@ export default function Home() {
             value={a}
             onChangeText={set}
           />
-          <Text style={s.sub}>{t[21]}</Text>
+          <Text style={s.fieldLabel}>{t[21]}</Text>
           <TextInput
             style={s.input}
             accessibilityLabel={t[21]}
-            placeholder={t[21]}
+            autoComplete={signup ? "new-password" : "current-password"}
             secureTextEntry
             value={p}
             onChangeText={password}
@@ -1715,16 +2008,7 @@ export default function Home() {
           <View style={s.card}>
             <Tracking c={c} lang={lang} />
           </View>
-          <View style={s.row}>
-            <Button
-              title={"❄ " + mapCopy[lang][7]}
-              primary={snow}
-              press={() => setSnow(!snow)}
-            />
-          </View>
-          <Text style={s.sub}>
-            {endpoint ? "Synthetic demo" : "Configure EXPO_PUBLIC_API_URL"}
-          </Text>
+          <Text style={s.sub}>Synthetic demo · {endpoint}</Text>
         </ScrollView>
       </SafeAreaView>
     );
@@ -1734,36 +2018,40 @@ export default function Home() {
         style={{ flex: 1 }}
         behavior={Platform.OS === "ios" ? "padding" : "height"}
       >
-        <View style={[s.row, { padding: 10 }]}>
-          <Button title="☰" label={t[12]} press={() => show("history")} />
-          <Text style={[s.body, { flex: 1, fontWeight: "700" }]}>
+        <View style={s.bar}>
+          <Tool name="history" label={t[12]} press={() => show("history")} />
+          <Text style={s.brand} numberOfLines={1} adjustsFontSizeToFit>
             CivicResolve
           </Text>
-          <Button
-            title={c.voiceOut ? "🔊" : "🔇"}
-            label={voiceLabel("autoSpeak", lang)}
-            press={() => {
-              if (!c.voiceOut) {
-                const latest = events
-                  .filter((e) => e.kind === "message.delta")
-                  .slice(-1)[0];
-                if (latest) spoken.current = latest.seq;
-              } else stopSpeaking();
-              c.setVoiceOut(!c.voiceOut);
-            }}
-          />
-          {language}
-          <Button
-            title="🗺"
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              locales[lang] + " · " + voiceLabel("autoSpeak", lang)
+            }
+            onPress={() => show("preferences")}
+            style={s.tool}
+          >
+            <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              style={{ color: teal, fontWeight: "700", fontSize: 15 }}
+            >
+              {lang === "en" ? "EN" : locales[lang]}
+            </Text>
+          </Pressable>
+          <Tool
+            name="map"
             label={t[52]}
             press={() => {
               setMapZone("");
               show("map");
             }}
           />
-          <Button title="＋" label={t[0]} press={() => select("")} />
+          {c.auth.role === "citizen" && (
+            <Tool name="plus" label={t[0]} primary press={() => select("")} />
+          )}
         </View>
-        <Text style={[s.sub, { paddingHorizontal: 14 }]}>
+        <Text style={s.status}>
           {c.online
             ? "● " + j(lang, "online")
             : t[28] + " · " + new Date(c.stamp).toLocaleString()}{" "}
@@ -1771,7 +2059,10 @@ export default function Home() {
         </Text>
         {error}
         {c.auth.role !== "citizen" ? (
-          <ScrollView contentContainerStyle={s.pad}>
+          <ScrollView
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={s.pad}
+          >
             <Text style={s.heading}>{j(lang, "queue")}</Text>
             <TextInput
               style={s.input}
@@ -1860,13 +2151,19 @@ export default function Home() {
         ) : (
           <>
             <FlatList
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
               key={ticket?.ref ?? c.chat}
               ref={list}
               contentContainerStyle={s.pad}
               data={
                 ticket && !activity
                   ? []
-                  : events.filter((e) => !e.kind.startsWith("node") || activity)
+                  : events.filter(
+                      (e) =>
+                        activity ||
+                        (e.kind !== "draft" && !e.kind.startsWith("node")),
+                    )
               }
               keyExtractor={(e) => String(e.seq)}
               onContentSizeChange={() =>
@@ -1878,9 +2175,12 @@ export default function Home() {
                 ticket ? (
                   <CaseReview c={c} lang={lang} r={ticket} />
                 ) : !c.chat ? (
-                  <View style={[s.pad, { paddingTop: 18 }]}>
-                    <Orb active={c.busy || recording} />
-                    <Text style={[s.heading, { textAlign: "center" }]}>
+                  <View style={{ gap: 10 }}>
+                    <Banner />
+                    <Text
+                      accessibilityRole="header"
+                      style={[s.heading, { marginVertical: 5 }]}
+                    >
                       {welcome[lang]}
                     </Text>
                     {homeActions(
@@ -1892,15 +2192,35 @@ export default function Home() {
                       },
                       select,
                     ).map((action) => (
-                      <Button
+                      <Pressable
+                        accessibilityRole="button"
                         key={action.kind}
-                        title={action.title + " · " + action.detail}
-                        disabled={
-                          c.busy ||
-                          (action.kind === "policy" && !!c.text.trim())
-                        }
-                        press={action.run}
-                      />
+                        disabled={c.busy}
+                        style={({ pressed }) => [
+                          s.action,
+                          pressed && { backgroundColor: "#e7f4f0" },
+                        ]}
+                        onPress={action.run}
+                      >
+                        <View
+                          style={[
+                            s.actionIcon,
+                            { backgroundColor: accents[action.kind][0] },
+                          ]}
+                        >
+                          <Icon
+                            name={action.kind}
+                            color={accents[action.kind][1]}
+                          />
+                        </View>
+                        <View style={{ flex: 1, gap: 2 }}>
+                          <Text style={[s.body, { fontWeight: "700" }]}>
+                            {action.title}
+                          </Text>
+                          <Text style={s.sub}>{action.detail}</Text>
+                        </View>
+                        <Icon name="next" color="#64817e" />
+                      </Pressable>
                     ))}
                   </View>
                 ) : null
@@ -1991,7 +2311,7 @@ export default function Home() {
                           speakText(e.payload.text, e.payload.lang ?? lang)
                         }
                       >
-                        <Text style={{ fontSize: 18 }}>🔊</Text>
+                        <Icon name="sound" />
                       </Pressable>
                     </View>
                   </Animated.View>
@@ -2017,11 +2337,24 @@ export default function Home() {
               }
               ListFooterComponent={
                 <View style={{ gap: 10 }}>
-                  {c.chat && (
-                    <Button
-                      title={t[17] + (activity ? " −" : " +")}
-                      press={() => expand(!activity)}
-                    />
+                  {c.busy && <Orb active />}
+                  {!!c.chat && (
+                    <View style={s.row}>
+                      <Button
+                        title={t[17] + (activity ? " −" : " +")}
+                        press={() => expand(!activity)}
+                      />
+                      {!ticket && !!c.current?.version && !pending && (
+                        <Button
+                          primary
+                          title={c.isLocal ? t[18] : t[16]}
+                          press={() => {
+                            Keyboard.dismiss();
+                            show("edit");
+                          }}
+                        />
+                      )}
+                    </View>
                   )}
                   {pending && (
                     <View style={s.card}>
@@ -2037,16 +2370,7 @@ export default function Home() {
                     </View>
                   )}
                   {!ticket && c.current?.version && !pending ? (
-                    <View style={s.card}>
-                      <Text>{c.current.draft.description}</Text>
-                      <JoinReport c={c} lang={lang} />
-                      <Text>{c.current.draft.entities?.join(" ")}</Text>
-                      <Button
-                        primary
-                        title={c.isLocal ? t[18] : t[16]}
-                        press={() => show("edit")}
-                      />
-                    </View>
+                    <JoinReport c={c} lang={lang} />
                   ) : null}
                 </View>
               }
@@ -2098,8 +2422,10 @@ export default function Home() {
                     chips.length > 0 && (
                       <ScrollView
                         horizontal
+                        keyboardShouldPersistTaps="handled"
                         showsHorizontalScrollIndicator={false}
-                        contentContainerStyle={s.row}
+                        contentContainerStyle={s.chipRow}
+                        key={chips[0].field}
                         accessibilityLabel={voiceLabel("quickFill", lang)}
                       >
                         {chips.map((chip) => (
@@ -2112,34 +2438,41 @@ export default function Home() {
                         ))}
                       </ScrollView>
                     )}
-                  <TextInput
-                    multiline
-                    style={[s.input, { maxHeight: 110 }]}
-                    value={c.text}
-                    onChangeText={c.type}
-                    accessibilityLabel={t[9]}
-                    placeholder={j(lang, "message")}
-                  />
-                  <View style={s.row}>
-                    <Button
-                      title="＋"
-                      label={t[20]}
-                      disabled={!c.online}
-                      press={() => show("photo")}
+                  <View style={s.composer}>
+                    <TextInput
+                      multiline
+                      placeholderTextColor="#526765"
+                      style={s.message}
+                      value={c.text}
+                      onChangeText={c.type}
+                      accessibilityLabel={t[9]}
+                      placeholder={j(lang, "message")}
                     />
-                    <Button
-                      label={recording ? t[29] : t[19]}
-                      title={recording ? t[29] : j(lang, "voice")}
-                      disabled={!c.online && !c.secure}
-                      press={mic}
-                    />
-                    <View style={{ flex: 1 }} />
-                    <Button
-                      primary
-                      disabled={!c.text.trim() || c.busy}
-                      title={t[1]}
-                      press={c.send}
-                    />
+                    <View style={s.row}>
+                      <Tool
+                        name="photo"
+                        label={t[20]}
+                        disabled={!c.online}
+                        press={() => show("photo")}
+                      />
+                      <Button
+                        label={recording ? t[29] : t[19]}
+                        title={recording ? t[29] : j(lang, "voice")}
+                        disabled={!c.online && !c.secure}
+                        press={mic}
+                      />
+                      <View style={{ flex: 1 }} />
+                      <Tool
+                        name="send"
+                        primary
+                        disabled={!c.text.trim() || c.busy}
+                        label={t[1]}
+                        press={() => {
+                          Keyboard.dismiss();
+                          void c.send();
+                        }}
+                      />
+                    </View>
                   </View>
                 </View>
               </>
@@ -2151,8 +2484,37 @@ export default function Home() {
         )}
         {sheet === "photo" && (
           <Sheet close={() => show(null)}>
-            <Button title="Camera" press={() => c.run(() => photo(true))} />
-            <Button title="Photos" press={() => c.run(() => photo(false))} />
+            <Button
+              title={{ en: "Camera", mr: "कॅमेरा", hi: "कैमरा" }[lang]}
+              press={() => c.run(() => photo(true))}
+            />
+            <Button
+              title={{ en: "Photos", mr: "फोटो", hi: "फ़ोटो" }[lang]}
+              press={() => c.run(() => photo(false))}
+            />
+          </Sheet>
+        )}
+        {sheet === "preferences" && (
+          <Sheet close={() => show(null)}>
+            {language}
+            <Button
+              title={voiceLabel("autoSpeak", lang) + (c.voiceOut ? " ✓" : "")}
+              primary={c.voiceOut}
+              press={() => {
+                if (c.voiceOut) stopSpeaking();
+                else
+                  spoken.current =
+                    events
+                      .filter((e) => e.kind === "message.delta")
+                      .slice(-1)[0]?.seq ?? 0;
+                c.setVoiceOut(!c.voiceOut);
+              }}
+            />
+            <Button
+              title={mapCopy[lang][7] + (snow ? " ✓" : "")}
+              primary={snow}
+              press={() => setSnow(!snow)}
+            />
           </Sheet>
         )}
         {sheet === "history" && (
