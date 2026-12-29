@@ -284,3 +284,9 @@ Published [the monitoring page and four synthetic traces](monitoring.md). TrustL
 ## 28 December 2026 · Notifications and tracking links
 
 Connected browser and Electron event streaming to the existing replay cache. Added per-chat read cursors, localized notifications and bell navigation across both clients. Mobile retains polling and refreshes on foreground entry. Added public tracking links, local QR generation, desktop clipboard support and native sharing. The existing public API governs timeline access. The live regression script covers Electron and the site served under `/app/`. Native exports passed. Physical phone testing remains open.
+
+## 29 December 2026 · Automatic escalation for unresolved cases
+
+The deadline scanner now routes overdue work through supervisor, department head, district and mandatory review stages. Skipped scans catch up without duplicating a stage. Delay updates use a fixed reason and revised future estimate. The final reviewer accepts a specific plan. Missed estimates require replacement and, at the final stage, fresh review. The completion API enforces these requirements before accepting evidence. Reopening starts a new ladder on the same reference.
+
+Desktop, browser and mobile show localized escalation cards, an overdue filter, updated queue ordering and role-specific actions. Chat status, tracking links, Telegram notices and audit records reflect escalation. Protected cases remain in the reviewer channel. See the [workflow](../README.md#automatic-deadline-escalation) and [regression coverage](../tests/test_sla.py).

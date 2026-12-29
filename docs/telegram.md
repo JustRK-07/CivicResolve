@@ -27,3 +27,7 @@ Use `/stop` or **Disconnect Telegram** to remove the binding and stop alerts. Th
 The API stores a keyed digest of the pairing code and a separate keyed peer lookup. The chat address is encrypted with the existing vault key. The bot credential is loaded only into the poller. External language providers are disabled for the Telegram intake worker. Group messages are ignored. Chat replies are best effort. Acknowledged inbound updates are deduplicated with a durable cursor. Case alerts retry on the next scan after transient failure. A network timeout after a successful remote send can cause repeat delivery.
 
 Run `uv run pytest -q tests/test_telegram.py` to exercise the real case logic using a simulated Telegram transport. For a device test, pair a fresh citizen, submit a public water report, send an officer reply from a second session and check that only an alert and the public reference arrive. Check that a restricted case generates no alert. Disconnect and repeat the officer reply. Verify the phone stays silent.
+
+## Deadline notices
+
+For an eligible linked reporter, the bot labels the four-hour warning, breach, 24-hour department escalation, 48-hour district escalation, 72-hour review requirement, revised estimate and completed administrative review. Notices carry the reference and a public status command. They omit the reason, private thread and photos. Protected cases are excluded. The bot cannot approve a delay or close a grievance.

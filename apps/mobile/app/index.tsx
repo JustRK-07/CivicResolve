@@ -3,6 +3,8 @@ import {
   useProof,
   usePassport,
   useQueue,
+  useDelay,
+  delayReasons,
   useMatch,
   useTracker,
   useTelegram,
@@ -25,6 +27,7 @@ import Svg, {
 import {
   homeActions,
   journey as j,
+  delayText,
   reviewNotes,
   passportText,
   radarText,
@@ -73,11 +76,17 @@ import {
   talukaName,
 } from "@civic/design";
 import type {
+  Activity,
   CallbackContact,
   CaseThreadState,
   RegionalAdvisory,
   Ticket,
 } from "@civic/contracts";
+import {
+  conversationEvents,
+  historyNote,
+  activeUpdates,
+} from "../conversation";
 import { Client, fields, useChat } from "@civic/contracts";
 import {
   randomUUID,
@@ -200,7 +209,7 @@ const s = StyleSheet.create({
   chipRow: { flexDirection: "row", gap: 8, alignItems: "center" },
   status: {
     paddingHorizontal: 16,
-    paddingTop: 6,
+    paddingVertical: 6,
     color: teal,
     fontSize: 13,
     lineHeight: 18,
@@ -233,7 +242,25 @@ const s = StyleSheet.create({
     borderColor: "#dce8e5",
     gap: 12,
   },
-  bubble: { borderRadius: 18, padding: 14, maxWidth: "90%", marginVertical: 6 },
+  bubble: {
+    borderRadius: 18,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    gap: 4,
+    maxWidth: "94%",
+    alignSelf: "flex-start",
+    backgroundColor: "white",
+    borderBottomLeftRadius: 4,
+  },
+  ownBubble: {
+    backgroundColor: "#ddf1eb",
+    alignSelf: "flex-end",
+    borderBottomLeftRadius: 18,
+    borderBottomRightRadius: 4,
+  },
+  officerBubble: { borderLeftWidth: 3, borderLeftColor: teal },
+  meta: { fontSize: 12, lineHeight: 18, color: "#46615e" },
+  note: { alignItems: "center", paddingVertical: 4, gap: 2 },
   orb: {
     width: 74,
     height: 74,
@@ -631,6 +658,79 @@ function Tracking({
     </View>
   );
 }
+function DeadlineCard({ c, r, lang }: { c: Client; r: Ticket; lang: Locale }) {
+  const form = useDelay(c, r);
+  const [title, ...lines] = delayText(lang, r);
+  if (!title) return null;
+  return (
+    <View
+      style={[
+        s.card,
+        {
+          borderLeftWidth: 4,
+          borderLeftColor: r.sla?.step === "pre_breach" ? teal : "#a34415",
+          padding: 12,
+          gap: 8,
+        },
+      ]}
+    >
+      <Text accessibilityLiveRegion="polite" style={s.fieldLabel}>
+        {title}
+      </Text>
+      {lines.map((line) => (
+        <Text key={line} style={s.sub}>
+          {line}
+        </Text>
+      ))}
+      {form.edit && (
+        <>
+          <Text style={s.fieldLabel}>{j(lang, "delayReason")}</Text>
+          <View style={s.row}>
+            {delayReasons.map((reason) => (
+              <Button
+                key={reason}
+                title={j(lang, reason) + (form.reason === reason ? " ✓" : "")}
+                primary={form.reason === reason}
+                press={() => form.setReason(reason)}
+              />
+            ))}
+          </View>
+          <Text style={s.fieldLabel}>{j(lang, "delayHours")}</Text>
+          <TextInput
+            style={s.input}
+            keyboardType="number-pad"
+            maxLength={4}
+            placeholder="1–9999"
+            accessibilityLabel={j(lang, "delayHours")}
+            value={form.hours}
+            onChangeText={form.setHours}
+          />
+          <Button
+            title={j(lang, "saveDelay")}
+            primary
+            disabled={form.disabled}
+            press={form.submit}
+          />
+        </>
+      )}
+      {form.approve && (
+        <Button
+          primary
+          title={j(lang, "signReview")}
+          disabled={c.busy}
+          press={() => c.slaAction(r, "administrative-review")}
+        />
+      )}
+      {form.acknowledge && (
+        <Button
+          title={j(lang, "acknowledge")}
+          disabled={c.busy}
+          press={() => c.slaAction(r, "acknowledge")}
+        />
+      )}
+    </View>
+  );
+}
 function CaseReview({ c, r, lang }: { c: Client; r: Ticket; lang: Locale }) {
   const t = labels[lang],
     proof = useProof(c, r);
@@ -652,6 +752,14 @@ function CaseReview({ c, r, lang }: { c: Client; r: Ticket; lang: Locale }) {
       <Text style={s.sub}>
         {j(lang, "due")} · {localDate(lang, r.deadline)}
       </Text>
+      {r.sla && (
+        <DeadlineCard
+          key={r.ref + r.episode + r.sla.step + r.version}
+          c={c}
+          r={r}
+          lang={lang}
+        />
+      )}
       {proof.loading && <Text>{j(lang, "loading")}</Text>}
       {proof.failed && (
         <>
@@ -1829,23 +1937,45 @@ function Connected({ endpoint }: { endpoint: string }) {
   const t = labels[lang],
     tl = threadLabels[lang],
     ticket = c.ticket,
-    events = c.events.filter((e) => e.chat === c.chat);
+    events = conversationEvents(c.events, c.chat);
+  function areaSummary(payload: Activity["payload"]) {
+    return [
+      t[48] + ": " + activeUpdates(payload),
+      t[39] + ": " + (payload.verified_count ?? 0),
+      payload.eta && t[59] + ": " + localDate(lang, payload.eta),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
+  function speakUpdate(event: Activity) {
+    if (event.kind === "region_status") {
+      return speakText(
+        talukaName(event.payload.zone ?? "", lang) +
+          ". " +
+          areaSummary(event.payload),
+        lang,
+      );
+    }
+    const note = historyNote(event, !!ticket);
+    if (note && note !== "evidence") return speakText(j(lang, note), lang);
+    return speakText(event.payload.text, event.payload.lang ?? lang);
+  }
+  const latestReply = events
+    .filter((e) => e.kind === "message.delta" || e.kind === "region_status")
+    .slice(-1)[0];
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const list = useRef<FlatList>(null);
   const spoken = useRef(0);
   useEffect(() => {
-    const latest = events
-      .filter((e) => e.kind === "message.delta")
-      .slice(-1)[0];
-    spoken.current = latest?.seq ?? 0;
+    spoken.current = latestReply?.seq ?? 0;
     return stopSpeaking;
   }, [c.chat, c.auth]);
   useEffect(() => {
-    const bot = events.filter((e) => e.kind === "message.delta").slice(-1)[0];
-    if (!bot || !c.voiceOut || bot.seq === spoken.current) return;
-    spoken.current = bot.seq;
-    speakText(bot.payload.text, bot.payload.lang ?? lang);
-  }, [events, c.voiceOut]);
+    if (!latestReply || !c.voiceOut || latestReply.seq === spoken.current)
+      return;
+    spoken.current = latestReply.seq;
+    void speakUpdate(latestReply);
+  }, [latestReply, c.voiceOut]);
   useEffect(() => {
     const listener = AppState.addEventListener("change", (mode) => {
       if (mode === "active") {
@@ -2210,6 +2340,14 @@ function Connected({ endpoint }: { endpoint: string }) {
             contentContainerStyle={s.pad}
           >
             <Text style={s.heading}>{j(lang, "queue")}</Text>
+            {c.auth.role === "district" && (
+              <Text style={s.sub}>{j(lang, "districtOffice")}</Text>
+            )}
+            {c.auth.role === "department_head" && (
+              <Text style={s.sub}>
+                {j(lang, "departmentHead")} · {c.auth.dept}
+              </Text>
+            )}
             <TextInput
               style={s.input}
               value={queue.search}
@@ -2238,59 +2376,87 @@ function Connected({ endpoint }: { endpoint: string }) {
                 <Text selectable style={s.sub}>
                   {r.ref} · {r.category}
                 </Text>
-                <Text style={s.body}>{r.description}</Text>
-                <Text style={s.sub}>
-                  {r.supporters ?? 1}{" "}
-                  {j(lang, (r.supporters ?? 1) === 1 ? "report" : "reports")} ·{" "}
-                  {j(lang, "priority")} {r.priority ?? j(lang, "pending")}
-                </Text>
-                {!["CLOSED", "RESOLVED"].includes(r.state) && (
+                {r.sla && (
+                  <DeadlineCard
+                    key={r.ref + r.episode + r.sla.step + r.version}
+                    c={c}
+                    r={r}
+                    lang={lang}
+                  />
+                )}
+                {r.oversight ? (
                   <Text style={s.sub}>
-                    {j(
-                      lang,
-                      Date.parse(r.deadline) < Date.now() ? "overdue" : "due",
-                    )}{" "}
-                    · {localDate(lang, r.deadline)}
+                    {j(lang, "due")} · {localDate(lang, r.deadline)}
                   </Text>
+                ) : (
+                  <>
+                    <Text style={s.body}>{r.description}</Text>
+                    <Text style={s.sub}>
+                      {r.supporters ?? 1}{" "}
+                      {j(
+                        lang,
+                        (r.supporters ?? 1) === 1 ? "report" : "reports",
+                      )}{" "}
+                      · {j(lang, "priority")} {r.priority ?? j(lang, "pending")}
+                    </Text>
+                    {!["CLOSED", "RESOLVED"].includes(r.state) && (
+                      <Text style={s.sub}>
+                        {j(
+                          lang,
+                          Date.parse(r.deadline) < Date.now()
+                            ? "overdue"
+                            : "due",
+                        )}{" "}
+                        · {localDate(lang, r.deadline)}
+                      </Text>
+                    )}
+                    {r.state === "REOPENED" && r.closure_alert && (
+                      <Text>Closure rejected · {r.closure_alert}</Text>
+                    )}
+                    {r.state === "IN_PROGRESS" &&
+                      !r.sla?.needs_update &&
+                      !r.sla?.needs_review && <Estimate c={c} r={r} />}
+                    {r.state === "IN_PROGRESS" &&
+                      !r.sla?.needs_update &&
+                      !r.sla?.needs_review && (
+                        <Button
+                          title="Submit after photo for confirmation"
+                          press={() =>
+                            c.run(async () => {
+                              const result =
+                                await Photos.launchImageLibraryAsync({
+                                  mediaTypes: ["images"],
+                                  quality: 0.82,
+                                });
+                              if (result.canceled) return;
+                              const file = new File(result.assets[0].uri);
+                              if (file.size > 5000000)
+                                throw Error("5 MB maximum");
+                              await c.complete(r, await file.base64());
+                            })
+                          }
+                        />
+                      )}
+                    <Passport c={c} r={r} lang={lang} />
+                    {r.duplicate &&
+                      !r.incident &&
+                      r.state === "HUMAN_REVIEW" && (
+                        <Button
+                          title={j(lang, "approveGroup")}
+                          press={() => c.action(r, "link")}
+                        />
+                      )}
+                    {["HUMAN_REVIEW", "ASSIGNED", "REOPENED"].includes(
+                      r.state,
+                    ) && (
+                      <Button
+                        title={j(lang, "start")}
+                        press={() => c.action(r, "review")}
+                      />
+                    )}
+                    <CaseThread c={c} t={t} lang={lang} r={r} role="staff" />
+                  </>
                 )}
-                {r.state === "REOPENED" && r.closure_alert && (
-                  <Text>Closure rejected · {r.closure_alert}</Text>
-                )}
-                {r.state === "IN_PROGRESS" && <Estimate c={c} r={r} />}
-                {r.state === "IN_PROGRESS" && (
-                  <Button
-                    title="Submit after photo for confirmation"
-                    press={() =>
-                      c.run(async () => {
-                        const result = await Photos.launchImageLibraryAsync({
-                          mediaTypes: ["images"],
-                          quality: 0.82,
-                        });
-                        if (result.canceled) return;
-                        const file = new File(result.assets[0].uri);
-                        if (file.size > 5000000) throw Error("5 MB maximum");
-                        await c.complete(r, await file.base64());
-                      })
-                    }
-                  />
-                )}
-                <Text>
-                  {r.reason} · {r.zone} · {r.last_action}
-                </Text>
-                <Passport c={c} r={r} lang={lang} />
-                {r.duplicate && !r.incident && r.state === "HUMAN_REVIEW" && (
-                  <Button
-                    title={j(lang, "approveGroup")}
-                    press={() => c.action(r, "link")}
-                  />
-                )}
-                {["HUMAN_REVIEW", "ASSIGNED", "REOPENED"].includes(r.state) && (
-                  <Button
-                    title={j(lang, "start")}
-                    press={() => c.action(r, "review")}
-                  />
-                )}
-                <CaseThread c={c} t={t} lang={lang} r={r} role="staff" />
               </View>
             ))}
           </ScrollView>
@@ -2302,15 +2468,7 @@ function Connected({ endpoint }: { endpoint: string }) {
               key={ticket?.ref ?? c.chat}
               ref={list}
               contentContainerStyle={s.pad}
-              data={
-                ticket && !activity
-                  ? []
-                  : events.filter(
-                      (e) =>
-                        activity ||
-                        (e.kind !== "draft" && !e.kind.startsWith("node")),
-                    )
-              }
+              data={ticket && !activity ? [] : events}
               keyExtractor={(e) => String(e.seq)}
               onContentSizeChange={() =>
                 !ticket &&
@@ -2319,7 +2477,26 @@ function Connected({ endpoint }: { endpoint: string }) {
               }
               ListHeaderComponent={
                 ticket ? (
-                  <CaseReview c={c} lang={lang} r={ticket} />
+                  <View style={{ gap: 12 }}>
+                    <CaseReview c={c} lang={lang} r={ticket} />
+                    {events.length > 0 && (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityState={{ expanded: activity }}
+                        style={[
+                          s.button,
+                          s.row,
+                          { justifyContent: "space-between" },
+                        ]}
+                        onPress={() => expand(!activity)}
+                      >
+                        <Text style={[s.fieldLabel, { flex: 1 }]}>
+                          {j(lang, "conversation")}
+                        </Text>
+                        <Text style={s.body}>{activity ? "−" : "+"}</Text>
+                      </Pressable>
+                    )}
+                  </View>
                 ) : !c.chat ? (
                   <View style={{ gap: 10 }}>
                     <Banner />
@@ -2371,53 +2548,61 @@ function Connected({ endpoint }: { endpoint: string }) {
                   </View>
                 ) : null
               }
-              renderItem={({ item: e }) =>
-                e.kind === "region_status" ? (
-                  <View style={s.card}>
-                    <Text style={s.sub}>
-                      {t[35]} · {t[58]}
-                    </Text>
-                    <Text style={{ fontWeight: "700", fontSize: 18 }}>
-                      {talukaName(e.payload.zone ?? "", lang)}
-                    </Text>
-                    <Text style={s.sub}>
-                      {e.payload.advisories?.length ?? 0} {t[45]} ·{" "}
-                      {e.payload.verified_count ?? 0} {t[39]}
-                    </Text>
-                    {e.payload.eta && (
-                      <Text style={s.sub}>
-                        {t[59]}: {new Date(e.payload.eta).toLocaleString()}
+              renderItem={({ item: e }) => {
+                const note = historyNote(e, !!ticket);
+                if (note)
+                  return (
+                    <View style={s.note}>
+                      <Text style={s.fieldLabel}>
+                        {note === "evidence"
+                          ? milestone(lang, "Evidence received for review")
+                          : j(lang, note)}
                       </Text>
-                    )}
+                      <Text style={s.meta}>{localDate(lang, e.at)}</Text>
+                    </View>
+                  );
+                const own =
+                  e.kind === "message" ||
+                  (e.kind === "case.message" && e.payload.sender === "citizen");
+                const officer = e.kind === "case.message" && !own;
+                const listen = (
+                  <Tool
+                    name="sound"
+                    label={voiceLabel("speak", lang)}
+                    press={() => void speakUpdate(e)}
+                  />
+                );
+                return e.kind === "region_status" ? (
+                  <View style={s.card}>
+                    <View style={s.row}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={s.sub}>
+                          {t[35]} · {t[58]}
+                        </Text>
+                        <Text
+                          style={[s.body, { fontWeight: "700", fontSize: 18 }]}
+                        >
+                          {talukaName(e.payload.zone ?? "", lang)}
+                        </Text>
+                      </View>
+                      {listen}
+                    </View>
+                    <Text style={s.sub}>{areaSummary(e.payload)}</Text>
                     <View style={s.row}>
                       <Button
                         primary
-                        title={`${t[61]} · ${talukaName(e.payload.zone ?? "", lang)}`}
+                        title={t[61]}
                         press={() => {
                           setMapZone(e.payload.zone ?? "");
                           show("map");
                         }}
                       />
                       <Button
-                        title={t[50]}
+                        title={t[42]}
                         press={() => reportZone(e.payload.zone ?? "")}
                       />
                     </View>
                   </View>
-                ) : e.kind === "case.message" ? (
-                  <Animated.View
-                    entering={reduced ? undefined : FadeIn.duration(170)}
-                    style={[
-                      s.bubble,
-                      e.payload.sender === "citizen"
-                        ? { backgroundColor: "#ddf1eb", alignSelf: "flex-end" }
-                        : { backgroundColor: "white" },
-                    ]}
-                  >
-                    <Text selectable style={s.body}>
-                      {e.payload.text}
-                    </Text>
-                  </Animated.View>
                 ) : e.kind === "case.callback_request" ? (
                   <View style={s.card}>
                     <Text style={threadStyles.note}>
@@ -2440,72 +2625,68 @@ function Connected({ endpoint }: { endpoint: string }) {
                       {tl.escalated}: {e.payload.text}
                     </Text>
                   </View>
-                ) : e.kind === "message.delta" ? (
-                  <Animated.View
-                    entering={reduced ? undefined : FadeIn.duration(170)}
-                    style={[s.bubble, { backgroundColor: "white" }]}
-                  >
-                    <View style={s.row}>
-                      <Text selectable style={[s.body, { flex: 1 }]}>
-                        {e.payload.text}
-                      </Text>
-                      <Pressable
-                        accessibilityRole="button"
-                        accessibilityLabel={voiceLabel("speak", lang)}
-                        hitSlop={10}
-                        onPress={() =>
-                          speakText(e.payload.text, e.payload.lang ?? lang)
-                        }
-                      >
-                        <Icon name="sound" />
-                      </Pressable>
-                    </View>
-                  </Animated.View>
                 ) : (
                   <Animated.View
                     entering={reduced ? undefined : FadeIn.duration(170)}
                     style={[
                       s.bubble,
-                      e.kind === "message"
-                        ? { backgroundColor: "#ddf1eb", alignSelf: "flex-end" }
-                        : { backgroundColor: "white" },
+                      own && s.ownBubble,
+                      officer && s.officerBubble,
                     ]}
                   >
-                    <Text selectable style={s.body}>
-                      {e.payload.text ||
-                        e.payload.state ||
-                        [e.payload.node, e.payload.kind ?? e.kind, e.payload.id]
-                          .filter(Boolean)
-                          .join(" · ")}
-                    </Text>
+                    {(ticket || officer) && (
+                      <View style={s.row}>
+                        <Text style={s.fieldLabel}>
+                          {own
+                            ? j(lang, "you")
+                            : officer
+                              ? j(lang, "officerName")
+                              : "CivicResolve"}
+                        </Text>
+                        <Text style={s.meta}>{localDate(lang, e.at)}</Text>
+                      </View>
+                    )}
+                    <View
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 4,
+                      }}
+                    >
+                      <Text selectable style={[s.body, { flexShrink: 1 }]}>
+                        {e.payload.text}
+                      </Text>
+                      {e.kind === "message.delta" && listen}
+                    </View>
                   </Animated.View>
-                )
-              }
+                );
+              }}
               ListFooterComponent={
                 <View style={{ gap: 10 }}>
                   {c.busy && <Orb active />}
-                  {!!c.chat && (
-                    <View style={s.row}>
-                      <Button
-                        title={t[17] + (activity ? " −" : " +")}
-                        press={() => expand(!activity)}
-                      />
-                      {!ticket && !!c.current?.version && !pending && (
-                        <Button
-                          primary
-                          title={c.isLocal ? t[18] : t[16]}
-                          press={() => {
-                            Keyboard.dismiss();
-                            show("edit");
-                          }}
-                        />
-                      )}
-                    </View>
+                  {!!c.chat && !ticket && !!c.current?.version && !pending && (
+                    <Button
+                      primary
+                      title={c.isLocal ? t[18] : t[16]}
+                      press={() => {
+                        Keyboard.dismiss();
+                        show("edit");
+                      }}
+                    />
                   )}
                   {pending && (
                     <View style={s.card}>
                       <Text selectable>
-                        {t[14]} · {pending.status} · {pending.op.local}
+                        {pending.status === "pending"
+                          ? t[14]
+                          : j(
+                              lang,
+                              pending.status === "conflict"
+                                ? "syncConflict"
+                                : pending.status === "failed"
+                                  ? "syncFailed"
+                                  : "syncing",
+                            )}
                       </Text>
                       {pending.status === "conflict" && (
                         <Button
@@ -2681,11 +2862,7 @@ function Connected({ endpoint }: { endpoint: string }) {
               primary={c.voiceOut}
               press={() => {
                 if (c.voiceOut) stopSpeaking();
-                else
-                  spoken.current =
-                    events
-                      .filter((e) => e.kind === "message.delta")
-                      .slice(-1)[0]?.seq ?? 0;
+                else spoken.current = latestReply?.seq ?? 0;
                 c.setVoiceOut(!c.voiceOut);
               }}
             />

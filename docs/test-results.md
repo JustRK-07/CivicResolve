@@ -88,3 +88,10 @@ systemd-run --user --wait --pipe --collect --working-directory="$PWD" --setenv=D
 ```
 
 The script creates synthetic cases, posts test messages and replaces the clipboard with a public tracking URL.
+
+## 29 December 2026 · Automatic escalation
+
+- All 126 backend tests passed on isolated SQLite fixtures. The five [deadline tests](../tests/test_sla.py) exercise stage boundaries, catch-up, repeated scans, visibility, delayed automation, approval and reopening, expired estimates, chat status and Telegram notice filtering.
+- A separate disposable PostgreSQL 17 database with Alembic migrations passed the ladder, review, reopening and protected-routing scenarios. A real Celery worker consumed a manually queued deadline task through Redis and escalated a backdated case to mandatory review. The test used a synthetic clock offset on case deadlines and did not wait 72 hours for Beat.
+- Chromium exercised three authenticated views against the built desktop web bundle and an isolated API. The officer submitted a six-hour inspection estimate. The district account accepted the plan at 390 pixels wide without receiving the description. The citizen saw the recorded review. Local captures are in `.cache/sla-officer.png`, `.cache/sla-district.png` and `.cache/sla-citizen.png`.
+- Lint, desktop and mobile TypeScript checks, all three mobile conversation tests, the desktop production build and Android and iOS Expo exports passed. No physical phone or live Telegram delivery was used for this change. Existing deployments and real department systems were untouched.

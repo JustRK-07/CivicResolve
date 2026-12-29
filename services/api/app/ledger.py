@@ -88,6 +88,10 @@ RATIONALE = {
     "REOPENED": "Dispute or missing proof requires a new episode.",
     "pre_breach": "Rule-based alert within four hours of the deadline.",
     "breach": "The stored deadline has passed.",
+    "department_escalation": "24 hours overdue. Escalated for department oversight or protected review.",
+    "district_escalation": "48 hours overdue. Escalated for district oversight or protected review.",
+    "mandatory_review": "72 hours overdue. Administrative review required before completion.",
+    "admin_review": "The responsible reviewer accepted the delay reason and revised estimate.",
 }
 
 

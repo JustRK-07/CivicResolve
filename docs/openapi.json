@@ -630,6 +630,110 @@
         ]
       }
     },
+    "/api/v1/officer/{ref}/delay": {
+      "post": {
+        "summary": "Delay Update",
+        "operationId": "delay_update_api_v1_officer__ref__delay_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ref",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ref"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DelayUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/officer/{ref}/administrative-review": {
+      "post": {
+        "summary": "Administrative Review",
+        "operationId": "administrative_review_api_v1_officer__ref__administrative_review_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ref",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ref"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Confirm"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/officer/{ref}/eta": {
       "post": {
         "summary": "Set Eta",
@@ -2586,6 +2690,62 @@
           "consent"
         ],
         "title": "Correction"
+      },
+      "DelayUpdate": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Version"
+          },
+          "operation": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Operation"
+          },
+          "confirm": {
+            "type": "boolean",
+            "const": true,
+            "title": "Confirm"
+          },
+          "target": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Target"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "materials",
+              "access",
+              "weather",
+              "coordination",
+              "inspection"
+            ],
+            "title": "Reason"
+          },
+          "step": {
+            "type": "string",
+            "enum": [
+              "breach",
+              "department_escalation",
+              "district_escalation",
+              "mandatory_review"
+            ],
+            "title": "Step"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "version",
+          "operation",
+          "confirm",
+          "target",
+          "reason",
+          "step"
+        ],
+        "title": "DelayUpdate"
       },
       "Draft": {
         "properties": {

@@ -7,6 +7,7 @@ from typing import Literal
 
 from sqlalchemy import String, cast, delete, select
 
+from . import sla
 from .db import (
     Action,
     Case,
@@ -65,10 +66,24 @@ async def status(db, c, state, actor="AI_SYSTEM"):
 
 async def record(db, c, kind, payload, actor="AI_SYSTEM", notify=True):
     a = Action(
-        id=uid(), ref=c.id, kind=kind, key=f"{c.id}:{c.episode}:{kind}", payload=payload
+        id=uid(),
+        ref=c.id,
+        kind=kind,
+        key=f"{c.id}:{c.episode}:{kind}"
+        + (f":{c.version}" if kind in ("delay_update", "admin_review") else ""),
+        payload=payload,
     )
     db.add(a)
     fields = dict(target=payload["target"]) if kind == "officer_eta" else {}
+    if kind in sla.STEPS:
+        fields.update(recipient=payload["recipient"], deadline=payload["deadline"])
+    if kind == "delay_update":
+        fields.update(
+            target=payload["target"],
+            rationale=f"Delay due to {payload['reason']}. Revised ETA {payload['target']}.",
+        )
+    if kind == "admin_review":
+        fields.update(evidence_plan=payload["plan"])
     simulated = kind in {
         "work_order",
         "mock_ack",
@@ -93,10 +108,18 @@ async def record(db, c, kind, payload, actor="AI_SYSTEM", notify=True):
             db,
             await db.get(Chat, c.chat),
             "receipt",
-            dict(ref=c.id, kind=kind, id=a.id),
+            dict(
+                ref=c.id,
+                kind=kind,
+                id=a.id,
+                **({"recipient": payload["recipient"]} if kind in sla.STEPS else {}),
+            ),
             c.trace,
         )
-    if kind in ("work_order", "breach", "officer_eta"):
+    if (
+        kind in ("work_order", "officer_eta", "delay_update", "admin_review")
+        or kind in sla.STEPS
+    ):
         await notify_followers(db, c, kind)
     if kind == "work_order" and c.deadline:
         target = utc(c.deadline).isoformat()
@@ -188,6 +211,11 @@ async def verify(db, c, rule, result, cat, dept):
         and not c.restricted
         and c.state == "ASSIGNED"
     )
+    alert = await sla.current_alert(db, c)
+    if "breach" in sla.due(c, now()) or (alert and alert["step"] != "pre_breach"):
+        await escalate_due(db, c, now())
+        await status(db, c, "HUMAN_REVIEW")
+        return
     proof = await find(
         db, c, "demo_routing_entry" if cat.code == "C028" else "digital_receipt"
     )
@@ -330,11 +358,44 @@ async def scan(at=None):
             .with_for_update(skip_locked=True)
         )
         for c in rows:
-            kind = "breach" if utc(c.deadline) <= at else "pre_breach"
-            if not await find(db, c, kind):
-                await record(
-                    db, c, kind, dict(deadline=utc(c.deadline).isoformat(), risk=None)
+            await escalate_due(db, c, at)
+
+
+async def escalate_due(db, c, at):
+    # A case row lock and unique action keys protect overlapping scheduler runs.
+    steps = sla.due(c, at)
+    if not steps:
+        return
+    keys = {kind: f"{c.id}:{c.episode}:{kind}" for kind in steps}
+    recorded = set(
+        await db.scalars(select(Action.key).where(Action.key.in_(keys.values())))
+    )
+    for kind, key in keys.items():
+        if key in recorded:
+            continue
+        role = sla.recipient(c, kind)
+        await record(
+            db,
+            c,
+            kind,
+            dict(deadline=utc(c.deadline).isoformat(), risk=None, recipient=role),
+        )
+        _, dept = await mapping(db, c.pack, c.details)
+        recipients = select(User.id).where(User.role == role)
+        if role != "district":
+            recipients = recipients.where(User.dept == dept.code)
+        if role not in sla.OVERSIGHT:
+            recipients = recipients.where(User.zone == dept.zone)
+        for account in await db.scalars(recipients.order_by(User.id)):
+            db.add(
+                Event(
+                    owner=account,
+                    chat=None,
+                    kind="sla.alert",
+                    payload=dict(ref=c.id, step=kind),
+                    trace=c.id,
                 )
+            )
 
 
 async def reopen(db, c, cat, reason, actor):

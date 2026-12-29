@@ -256,3 +256,16 @@ The three-second sync loop continues to flush offline operations and refresh cha
 ## Tracking links
 
 The URL parser accepts a CR reference with 16 hexadecimal digits in the query or fragment. The browser prefills Timeline and Expo Linking opens the Tracking sheet. Both use the same public timeline endpoint. Share controls require a successful timeline for the exact reference and exclude restricted or hidden tickets. The QR encodes the same URL shown in the dialog. If the dependency audit fails, remove QR generation and retain the copy and native share controls.
+
+## Automatic escalation of unresolved grievances
+
+The Celery Beat deadline task runs every 60 seconds on the SLA queue. The [rule table](../services/api/app/sla.py) uses elapsed time from the original episode deadline. The [scanner](../services/api/app/actions.py) locks open active-pack cases, skips locked work and records each crossed overdue threshold once. The four-hour warning applies only before expiry. A late first scan at 50 hours records breach, department and district routing in order. It skips the obsolete warning. Each action key includes the reference, episode and step. The action, audit entry and events commit together. No new table or migration is required.
+
+The owner receives a receipt, eligible followers get milestone changes and matching staff accounts receive scoped events. The queues are the durable view even if no matching account was online. An unstaffed queue requires the operator to provision the corresponding role. The demonstration does not establish delivery to external authorities.
+
+- `GET /grievances`, `GET /grievances/{ref}` and `GET /officer/queue` project the active alert, latest plan and outstanding requirements. Supervisor acknowledgment is specific to one stage. Ordinary staff work stays within the existing service scope.
+- `POST /officer/{ref}/delay` accepts a confirmed version, operation UUID, current overdue step, reason code and future timestamp with time zone. A new stage or expired estimate requires a new plan. The original deadline is unchanged.
+- `POST /officer/{ref}/administrative-review` accepts a confirmed version and operation UUID. At 72 hours approval binds to the latest plan receipt. A replacement plan requires fresh approval. A repeated operation returns its receipt and conflicting reuse fails.
+- Completion checks elapsed time under the case lock to cover scheduler lag. Overdue mock verification routes to human review. Acknowledgment or review never supplies completion proof. Resolved and closed cases leave the ladder. Reopening starts a fresh episode without carrying forward earlier approvals.
+
+The development seed includes `utilities_head` for Central fixtures and `water_head`, `roads_head`, `sanitation_head`, `lights_head`, `transport_head` and `routing_head` for Nanded departments. `district` handles non-protected administrative review. The role sees only oversight fields. The protected reviewer handles all stages of restricted cases.

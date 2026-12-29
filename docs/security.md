@@ -37,3 +37,9 @@ Corrections append events. The staff passport verifies chains and the intake lin
 The desktop demo sends the bearer token in the Authorization header over loopback. The browser uses the same-origin site proxy. The stream URL carries only a sequence cursor. Keep the demo local and use HTTPS for any remote deployment.
 
 A tracking link carries only the CR reference and display language. Anyone with it can view public milestones. The server denies restricted, hidden and sensitive cases. Neither the URL nor the QR contains a session token, contact details or message text. The client generates the QR locally without a network request. Electron permits sanitized clipboard writes from the trusted app window and denies clipboard reads.
+
+## Escalation scope
+
+Department heads see active non-protected records for their own department across the active district from 24 hours overdue. District administrators see limited records at 48 hours and can approve the latest plan from 72 hours. Neither role inherits access to the case thread, description, evidence, callback vault, unmasking, full passport or field completion. Restricted reports and their escalation events stay within reporter and scoped reviewer access. Only that reviewer may approve a protected delay plan. The demo can use the same reviewer for preparation and approval, so this is not independent two-person review.
+
+Delay reasons are selected from a fixed list. Public tracking shows stage names and revised estimates. It omits the reason, complaint text, contact data and reviewer identity. Queue events indicate internal routing and cannot prove delivery to a real official. Provision a staffed team for each scope before use. The local fixture accounts do not cover every role in every taluka.

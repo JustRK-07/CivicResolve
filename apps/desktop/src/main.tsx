@@ -3,6 +3,8 @@ import {
   useProof,
   usePassport,
   useQueue,
+  useDelay,
+  delayReasons,
   useMatch,
   useTracker,
   useTelegram,
@@ -20,6 +22,7 @@ import { MotionConfig, motion } from "motion/react";
 import {
   labels,
   journey as j,
+  delayText,
   reviewNotes,
   passportText,
   radarText,
@@ -738,6 +741,80 @@ function ConversationMessage({
     </motion.div>
   );
 }
+function DeadlineCard({ c, r, lang }: { c: Client; r: Ticket; lang: Locale }) {
+  const form = useDelay(c, r);
+  const [title, ...lines] = delayText(lang, r);
+  if (!title) return null;
+  return (
+    <section
+      className="notice"
+      style={{
+        display: "grid",
+        gap: 8,
+        borderInlineStart:
+          "4px solid " + (r.sla?.step === "pre_breach" ? "#07837b" : "#c36a29"),
+      }}
+    >
+      <strong role="status">{title}</strong>
+      {lines.map((line) => (
+        <small key={line}>{line}</small>
+      ))}
+      {form.edit && (
+        <>
+          <label>
+            {j(lang, "delayReason")}
+            <select
+              value={form.reason ?? ""}
+              onChange={(e) =>
+                form.setReason(
+                  delayReasons.find((reason) => reason === e.target.value),
+                )
+              }
+            >
+              <option value="">—</option>
+              {delayReasons.map((reason) => (
+                <option key={reason} value={reason}>
+                  {j(lang, reason)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            {j(lang, "delayHours")}
+            <input
+              type="number"
+              min="1"
+              max="9999"
+              value={form.hours}
+              onChange={(e) => form.setHours(e.target.value)}
+            />
+          </label>
+          <button
+            className="primary"
+            disabled={form.disabled}
+            onClick={form.submit}
+          >
+            {j(lang, "saveDelay")}
+          </button>
+        </>
+      )}
+      {form.approve && (
+        <button
+          className="primary"
+          disabled={c.busy}
+          onClick={() => c.slaAction(r, "administrative-review")}
+        >
+          {j(lang, "signReview")}
+        </button>
+      )}
+      {form.acknowledge && (
+        <button disabled={c.busy} onClick={() => c.slaAction(r, "acknowledge")}>
+          {j(lang, "acknowledge")}
+        </button>
+      )}
+    </section>
+  );
+}
 function Receipt({
   c,
   t,
@@ -782,6 +859,14 @@ function Receipt({
           {j(lang, "due")} · {localDate(lang, r.deadline)}
         </small>
       </div>
+      {r.sla && (
+        <DeadlineCard
+          key={r.ref + r.episode + r.sla.step + r.version}
+          c={c}
+          r={r}
+          lang={lang}
+        />
+      )}
       {proof.loading && <p role="status">{j(lang, "loading")}</p>}
       {proof.failed && (
         <div className="row wrap" role="alert">
@@ -1230,14 +1315,12 @@ function Correction({ c, r }: { c: Client; r: Ticket }) {
 }
 function Staff({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
   const queue = useQueue(c);
-  const [alerts, show] = useState<{ kind: string; ref: string }[]>([]),
-    [groups, group] = useState<
-      { category: string; zone: string; incidents: number }[]
-    >([]);
+  const [groups, group] = useState<
+    { category: string; zone: string; incidents: number }[]
+  >([]);
   useEffect(() => {
     if (c.auth?.role === "supervisor")
       void c.run(async () => {
-        show(await c.request("supervisor/sla"));
         group(await c.request("supervisor/incidents"));
       });
   }, [c.cases]);
@@ -1247,7 +1330,16 @@ function Staff({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
         <div className="queueTitle">
           <h1>{j(lang, "queue")}</h1>
           <small>
-            {c.auth?.dept} · {c.auth?.zone}
+            {c.auth?.role === "district"
+              ? j(lang, "districtOffice")
+              : [
+                  c.auth?.dept,
+                  c.auth?.role === "department_head"
+                    ? j(lang, "departmentHead")
+                    : c.auth?.zone,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
           </small>
         </div>
         <div className="queueTools">
@@ -1287,91 +1379,95 @@ function Staff({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
                 {r.ref} · {r.zone} · {r.category}
               </small>
             </div>
-            <h2>{r.description}</h2>
-            <div className="row wrap facts">
-              <b>
-                {r.supporters ?? 1}{" "}
-                {j(lang, (r.supporters ?? 1) === 1 ? "report" : "reports")}
-              </b>
-              <span>
-                {j(lang, "priority")} {r.priority ?? j(lang, "pending")}
-              </span>
-              {!["RESOLVED", "CLOSED"].includes(r.state) && (
-                <span
-                  className={Date.parse(r.deadline) < Date.now() ? "late" : ""}
-                >
-                  {j(
-                    lang,
-                    Date.parse(r.deadline) < Date.now() ? "overdue" : "due",
-                  )}{" "}
-                  · {localDate(lang, r.deadline)}
-                </span>
-              )}
-            </div>
-            {r.state === "REOPENED" && r.closure_alert && (
-              <p role="alert">Closure rejected · {r.closure_alert}</p>
+            {r.sla && (
+              <DeadlineCard
+                key={r.ref + r.episode + r.sla.step + r.version}
+                c={c}
+                r={r}
+                lang={lang}
+              />
             )}
-            {r.state === "IN_PROGRESS" && <Finish c={c} r={r} />}
-            {alerts
-              .filter((a) => a.ref === r.ref)
-              .map((a) => (
-                <button
-                  key={a.kind}
-                  onClick={() =>
-                    c.run(async () => {
-                      await c.request("supervisor/" + r.ref + "/acknowledge", {
-                        version: r.version,
-                        confirm: true,
-                        operation: uuid(),
-                      });
-                      await c.refresh();
-                    })
-                  }
-                >
-                  {a.kind} · Acknowledge latest
-                </button>
-              ))}
-            <details>
-              <summary>Evidence & trace</summary>
-              <p>
-                {[r.reason, r.sentiment, r.last_action]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </p>
-              <small>{r.trace}</small>
-              <p>{r.evidence?.join(" · ")}</p>
-              <Evidence c={c} r={r} />
-            </details>
-            <Correction c={c} r={r} />
-            {r.unmask && (
-              <button
-                onClick={() =>
-                  c.run(async () => {
-                    const details = await c.request<
-                      Record<string, [string, number]>
-                    >("officer/" + r.ref + "/unmask", {});
-                    alert(
-                      Object.entries(details)
-                        .map(([tag, value]) => tag + ": " + value[0])
-                        .join("\n"),
-                    );
-                  })
-                }
-              >
-                {t[33]}
-              </button>
-            )}
-            <Passport c={c} r={r} lang={lang} />
-            <CaseThread c={c} lang={lang} r={r} role="staff" />
-            {r.duplicate && !r.incident && r.state === "HUMAN_REVIEW" && (
-              <button onClick={() => c.action(r, "link")}>
-                {j(lang, "approveGroup")} · {r.duplicate.score}
-              </button>
-            )}
-            {["HUMAN_REVIEW", "ASSIGNED", "REOPENED"].includes(r.state) && (
-              <button className="primary" onClick={() => c.action(r, "review")}>
-                {j(lang, "start")}
-              </button>
+            {r.oversight ? (
+              <small>
+                {j(lang, "due")} · {localDate(lang, r.deadline)}
+              </small>
+            ) : (
+              <>
+                <h2>{r.description}</h2>
+                <div className="row wrap facts">
+                  <b>
+                    {r.supporters ?? 1}{" "}
+                    {j(lang, (r.supporters ?? 1) === 1 ? "report" : "reports")}
+                  </b>
+                  <span>
+                    {j(lang, "priority")} {r.priority ?? j(lang, "pending")}
+                  </span>
+                  {!["RESOLVED", "CLOSED"].includes(r.state) && (
+                    <span
+                      className={
+                        Date.parse(r.deadline) < Date.now() ? "late" : ""
+                      }
+                    >
+                      {j(
+                        lang,
+                        Date.parse(r.deadline) < Date.now() ? "overdue" : "due",
+                      )}{" "}
+                      · {localDate(lang, r.deadline)}
+                    </span>
+                  )}
+                </div>
+                {r.state === "REOPENED" && r.closure_alert && (
+                  <p role="alert">Closure rejected · {r.closure_alert}</p>
+                )}
+                {r.state === "IN_PROGRESS" &&
+                  !r.sla?.needs_update &&
+                  !r.sla?.needs_review && <Finish c={c} r={r} />}
+                <details>
+                  <summary>Evidence & trace</summary>
+                  <p>
+                    {[r.reason, r.sentiment, r.last_action]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </p>
+                  <small>{r.trace}</small>
+                  <p>{r.evidence?.join(" · ")}</p>
+                  <Evidence c={c} r={r} />
+                </details>
+                <Correction c={c} r={r} />
+                {r.unmask && (
+                  <button
+                    onClick={() =>
+                      c.run(async () => {
+                        const details = await c.request<
+                          Record<string, [string, number]>
+                        >("officer/" + r.ref + "/unmask", {});
+                        alert(
+                          Object.entries(details)
+                            .map(([tag, value]) => tag + ": " + value[0])
+                            .join("\n"),
+                        );
+                      })
+                    }
+                  >
+                    {t[33]}
+                  </button>
+                )}
+                <Passport c={c} r={r} lang={lang} />
+                <CaseThread c={c} lang={lang} r={r} role="staff" />
+                {r.duplicate && !r.incident && r.state === "HUMAN_REVIEW" && (
+                  <button onClick={() => c.action(r, "link")}>
+                    {j(lang, "approveGroup")} · {r.duplicate.score}
+                  </button>
+                )}
+                {["HUMAN_REVIEW", "ASSIGNED", "REOPENED"].includes(r.state) && (
+                  <button
+                    className="primary"
+                    onClick={() => c.action(r, "review")}
+                  >
+                    {j(lang, "start")}
+                  </button>
+                )}
+              </>
             )}
           </article>
         ))}

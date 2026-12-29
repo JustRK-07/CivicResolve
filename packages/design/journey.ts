@@ -3,6 +3,84 @@ import type { Client, Ticket, PassportEntry } from "../contracts";
 import { radarPalette, rankedRisk } from "../contracts";
 import { talukaName } from "./nandedMap";
 const phrases = {
+  departmentHead: ["Department head", "विभागप्रमुख", "विभाग प्रमुख"],
+  districtOffice: ["District administration", "जिल्हा प्रशासन", "जिला प्रशासन"],
+
+  delayed: ["Overdue", "मुदत संपली", "समय सीमा पार"],
+  pre_breach: [
+    "Due within four hours",
+    "चार तासांत मुदत संपेल",
+    "चार घंटे में समय सीमा समाप्त होगी",
+  ],
+  breach: [
+    "Overdue · Supervisor queue",
+    "मुदत संपली · पर्यवेक्षकांकडे",
+    "समय सीमा पार · पर्यवेक्षक के पास",
+  ],
+  department_escalation: [
+    "24h overdue · Department head",
+    "२४ तास विलंब · विभागप्रमुख",
+    "२४ घंटे की देरी · विभाग प्रमुख",
+  ],
+  district_escalation: [
+    "48h overdue · District administration",
+    "४८ तास विलंब · जिल्हा प्रशासन",
+    "४८ घंटे की देरी · जिला प्रशासन",
+  ],
+  mandatory_review: [
+    "72h overdue · Administrative review",
+    "७२ तास विलंब · प्रशासकीय तपासणी",
+    "७२ घंटे की देरी · प्रशासनिक समीक्षा",
+  ],
+  protectedDelay: [
+    "Overdue · Protected review",
+    "मुदत संपली · गोपनीय तपासणी",
+    "समय सीमा पार · गोपनीय समीक्षा",
+  ],
+  delay_update: [
+    "Revised completion estimate",
+    "सुधारित अंदाजित वेळ",
+    "संशोधित अनुमानित समय",
+  ],
+  admin_review: [
+    "Administrative review recorded",
+    "प्रशासकीय तपासणी नोंदवली",
+    "प्रशासनिक समीक्षा दर्ज हुई",
+  ],
+  delayReason: ["Reason for delay", "विलंबाचे कारण", "देरी का कारण"],
+  materials: ["Awaiting materials", "साहित्याची प्रतीक्षा", "सामग्री की प्रतीक्षा"],
+  access: ["Site access blocked", "स्थळी प्रवेश बंद", "स्थल पर प्रवेश बाधित"],
+  weather: ["Unsafe weather", "प्रतिकूल हवामान", "खराब मौसम"],
+  coordination: [
+    "Awaiting another team",
+    "दुसऱ्या पथकाची प्रतीक्षा",
+    "दूसरी टीम की प्रतीक्षा",
+  ],
+  inspection: ["Inspection pending", "पाहणी बाकी", "निरीक्षण बाकी"],
+  delayHours: ["Hours from now", "आतापासून किती तास", "अब से कितने घंटे"],
+  saveDelay: ["Share revised estimate", "सुधारित वेळ कळवा", "संशोधित समय साझा करें"],
+  awaitingDelay: [
+    "A reason and a new estimate are required",
+    "कारण व नवीन वेळ आवश्यक आहे",
+    "कारण और नया समय आवश्यक है",
+  ],
+  awaitingReview: [
+    "Completion requires review",
+    "काम पूर्ण करण्यापूर्वी तपासणी आवश्यक",
+    "काम पूरा करने से पहले समीक्षा आवश्यक",
+  ],
+  signReview: [
+    "Accept delay plan after review",
+    "तपासणीनंतर सुधारित योजना मान्य करा",
+    "समीक्षा के बाद संशोधित योजना स्वीकार करें",
+  ],
+  acknowledge: ["Acknowledge alert", "सूचना मिळाली", "सूचना स्वीकार करें"],
+  queueOnly: [
+    "Internal demo queues only",
+    "फक्त अंतर्गत डेमो यादी",
+    "केवल आंतरिक डेमो सूची",
+  ],
+
   telegramLink: ["Connect Telegram", "Telegram जोडा", "Telegram जोड़ें"],
   telegramStop: ["Disconnect Telegram", "Telegram बंद करा", "Telegram हटाएँ"],
   telegramCancel: ["Cancel code", "कोड रद्द करा", "कोड रद्द करें"],
@@ -161,6 +239,13 @@ const phrases = {
   ],
   radar: ["Breach radar", "मुदत जोखीम", "समय सीमा का जोखिम"],
   smart: ["Smart report", "स्मार्ट तक्रार", "स्मार्ट शिकायत"],
+  syncConflict: [
+    "Draft changed elsewhere. Review before syncing.",
+    "मसुदा इतरत्र बदलला आहे. समक्रमणापूर्वी तपासा.",
+    "मसौदा कहीं और बदला गया है। सिंक करने से पहले जाँचें।",
+  ],
+  syncFailed: ["Could not sync", "समक्रमण झाले नाही", "सिंक नहीं हो सका"],
+  syncing: ["Syncing…", "समक्रमण सुरू आहे…", "सिंक हो रहा है…"],
   conversation: ["Conversation history", "संवादाचा इतिहास", "बातचीत का इतिहास"],
   you: ["You", "तुम्ही", "आप"],
   officerName: ["Officer", "अधिकारी", "अधिकारी"],
@@ -217,6 +302,21 @@ const progress: Record<string, [string, string]> = {
   ],
   "Citizen confirmed": ["नागरिकाने पुष्टी केली", "नागरिक ने पुष्टि की"],
   Reopened: ["पुन्हा उघडले", "दोबारा खुली"],
+  "Department head queue": ["विभागप्रमुखांना सूचना", "विभाग प्रमुख को सूचना"],
+  "District administration queue": [
+    "जिल्हा प्रशासनाला सूचना",
+    "जिला प्रशासन को सूचना",
+  ],
+  "Administrative review required": [
+    "प्रशासकीय तपासणी आवश्यक",
+    "प्रशासनिक समीक्षा आवश्यक",
+  ],
+  "Revised completion estimate": ["सुधारित अंदाजित वेळ", "संशोधित अनुमानित समय"],
+  "Administrative review recorded": [
+    "प्रशासकीय तपासणी नोंदवली",
+    "प्रशासनिक समीक्षा दर्ज हुई",
+  ],
+  district: ["जिल्हा प्रशासन", "जिला प्रशासन"],
   "SLA overdue": ["मुदत संपली", "समय सीमा पार"],
   citizen: ["नागरिक", "नागरिक"],
   officer: ["अधिकारी", "अधिकारी"],
@@ -351,4 +451,26 @@ export function passportText(e: PassportEntry, lang: Locale) {
   ]
     .filter(Boolean)
     .join("\n");
+}
+
+export function delayText(lang: Locale, r: Ticket) {
+  const alert = r.sla;
+  if (!alert) return [];
+  const heading =
+    alert.recipient === "reviewer" && alert.step !== "pre_breach"
+      ? "protectedDelay"
+      : alert.step;
+  return [
+    journey(lang, heading),
+    alert.reason &&
+      journey(lang, "delayReason") + " · " + journey(lang, alert.reason),
+    alert.target &&
+      journey(lang, "delay_update") + " · " + localDate(lang, alert.target),
+    alert.needs_update && journey(lang, "awaitingDelay"),
+    alert.needs_review && journey(lang, "awaitingReview"),
+    alert.step === "mandatory_review" &&
+      !alert.needs_review &&
+      journey(lang, "admin_review"),
+    journey(lang, "queueOnly"),
+  ].filter((line): line is string => !!line);
 }

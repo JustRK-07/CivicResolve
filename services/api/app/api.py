@@ -12,7 +12,7 @@ from pydantic import ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from . import i18n
+from . import i18n, sla
 from .db import (
     Action,
     Case,
@@ -207,15 +207,16 @@ async def confirm(id: str, body: Confirm, db=DB, u=AUTH):
 
 @router.get("/grievances")
 async def mine(db=DB, u=AUTH):
-    return [
-        view(c)
-        for c in await db.scalars(
+    cases = list(
+        await db.scalars(
             select(Case)
             .where(Case.owner == u.id)
             .order_by(Case.created.desc())
             .limit(100)
         )
-    ]
+    )
+    alerts = await sla.summaries(db, cases)
+    return [dict(**view(c), sla=alerts.get(c.id)) for c in cases]
 
 
 @router.get("/grievances/{ref}")
@@ -223,6 +224,7 @@ async def track(ref: str, db=DB, u=AUTH):
     c = await owned(db, u, ref)
     return dict(
         **view(c),
+        sla=await sla.current_alert(db, c),
         actions=[
             dict(kind=a.kind, at=utc(a.created), id=a.id)
             for a in await db.scalars(
@@ -234,6 +236,41 @@ async def track(ref: str, db=DB, u=AUTH):
 
 @router.get("/officer/queue")
 async def queue(db=DB, u=AUTH):
+    if u.role in sla.OVERSIGHT:
+        query = (
+            select(Case, Department)
+            .join(Category, Case.category == Category.id)
+            .join(Department, Category.department == Department.id)
+            .where(
+                Case.pack == await current(db),
+                ~Case.restricted,
+                ~Category.hidden,
+                ~Category.sensitive,
+                Case.state.notin_(["RESOLVED", "CLOSED"]),
+                select(Action.id)
+                .where(Action.ref == Case.id, Action.kind == "department_escalation")
+                .exists(),
+            )
+        )
+        if u.role == "department_head":
+            query = query.where(Department.code == u.dept)
+        items = (await db.execute(query)).all()
+        alerts = await sla.summaries(db, [c for c, _ in items])
+        return [
+            dict(
+                ref=c.id,
+                state=c.state,
+                zone=d.zone,
+                category=c.details["category"],
+                version=c.version,
+                deadline=utc(c.deadline),
+                episode=c.episode,
+                sla=alerts[c.id],
+                oversight=True,
+            )
+            for c, d in items
+            if sla.oversight_allowed(u, c, d, alerts.get(c.id))
+        ]
     require(u.role in ("officer", "reviewer", "supervisor"))
     rows = await db.execute(
         select(Case, Department, Category)
@@ -247,6 +284,7 @@ async def queue(db=DB, u=AUTH):
     )
     rows = rows.all()
     permitted = [c.id for c, d, _ in rows if can_review(u, c, d)]
+    alerts = await sla.summaries(db, [c for c, _, _ in rows if c.id in permitted])
     permitted_chats = [c.chat for c, d, _ in rows if c.id in set(permitted)]
     vaults = (
         set(
@@ -259,6 +297,7 @@ async def queue(db=DB, u=AUTH):
         if permitted_chats
         else set()
     )
+    episodes = {c.id: c.episode for c, _, _ in rows}
     info = {}
     for a in await db.scalars(
         select(Action).where(Action.ref.in_(permitted)).order_by(Action.created)
@@ -275,7 +314,9 @@ async def queue(db=DB, u=AUTH):
                 next_step=syn.get("next_step"),
                 **a.payload.get("impact", {}).get("value", {}),
             )
-        if a.kind == "officer_eta":
+        if a.kind in ("officer_eta", "delay_update") and a.key.startswith(
+            f"{a.ref}:{episodes[a.ref]}:"
+        ):
             data["estimate"] = a.payload["target"]
         if a.kind == "closure_alert":
             data["closure_alert"] = a.payload["reason"]
@@ -320,6 +361,7 @@ async def queue(db=DB, u=AUTH):
         dict(
             **view(c),
             **info.get(c.id, {}),
+            sla=alerts.get(c.id),
             hidden=cat.hidden,
             description=c.details["description"],
             confidence=c.details["confidence"],

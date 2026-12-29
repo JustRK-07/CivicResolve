@@ -448,3 +448,38 @@ def t(key: str, lang: str = "en", **values) -> str:
         lang = "en"
     text = row.get(lang) or row["en"]
     return text.format(**values) if values else text
+
+
+DEADLINE_NOTICES = {
+    "pre_breach": (
+        "Due within four hours",
+        "चार तासांत मुदत संपेल",
+        "चार घंटे में समय सीमा समाप्त होगी",
+    ),
+    "breach": (
+        "Overdue · Supervisor queue",
+        "मुदत संपली · पर्यवेक्षकांकडे",
+        "समय सीमा पार · पर्यवेक्षक के पास",
+    ),
+    "department_escalation": (
+        "24h overdue · Department head",
+        "२४ तास विलंब · विभागप्रमुख",
+        "२४ घंटे की देरी · विभाग प्रमुख",
+    ),
+    "district_escalation": (
+        "48h overdue · District administration",
+        "४८ तास विलंब · जिल्हा प्रशासन",
+        "४८ घंटे की देरी · जिला प्रशासन",
+    ),
+    "mandatory_review": (
+        "72h overdue · Review required",
+        "७२ तास विलंब · तपासणी आवश्यक",
+        "७२ घंटे की देरी · समीक्षा आवश्यक",
+    ),
+    "delay_update": ("Revised completion estimate", "सुधारित वेळ", "संशोधित समय"),
+    "admin_review": (
+        "Administrative review recorded",
+        "प्रशासकीय तपासणी नोंदवली",
+        "प्रशासनिक समीक्षा दर्ज हुई",
+    ),
+}

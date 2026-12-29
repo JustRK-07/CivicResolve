@@ -23,7 +23,33 @@ export type Chat = {
   draft: Partial<Draft>;
   pack: string;
 };
+export const delayReasons = [
+  "materials",
+  "access",
+  "weather",
+  "coordination",
+  "inspection",
+] as const;
+export type DelayReason = (typeof delayReasons)[number];
+export const slaSteps = [
+  "pre_breach",
+  "breach",
+  "department_escalation",
+  "district_escalation",
+  "mandatory_review",
+] as const;
+export type SlaAlert = {
+  step: (typeof slaSteps)[number];
+  recipient: string;
+  reason: DelayReason | null;
+  target: string | null;
+  needs_update: boolean;
+  needs_review: boolean;
+  acknowledged: boolean;
+};
 export type Ticket = {
+  oversight?: boolean;
+  sla?: SlaAlert | null;
   estimate?: string;
   supporters?: number;
   closure_alert?: string;
@@ -120,6 +146,7 @@ export type Activity = {
     eta?: string | null;
     verified_count?: number;
     sender?: string;
+    recipient?: string;
     expires?: string;
     lang?: string;
     phrased?: boolean;
@@ -305,6 +332,15 @@ export function notificationKind(e: Activity) {
       )
         ? "replied"
         : null;
+    case "receipt":
+      if (
+        e.payload.kind === "delay_update" ||
+        e.payload.kind === "admin_review"
+      )
+        return e.payload.kind;
+      if (e.payload.recipient === "reviewer" && e.payload.kind !== "pre_breach")
+        return "protectedDelay";
+      return slaSteps.find((step) => step === e.payload.kind) ?? null;
     case "case.escalated":
       return "escalated";
     case "status":
@@ -1193,6 +1229,21 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
         await refresh();
         await sync();
       }),
+    slaAction: (
+      r: Ticket,
+      action: "delay" | "administrative-review" | "acknowledge",
+      plan?: { reason: DelayReason; target: string },
+    ) =>
+      run(async () => {
+        const scope = action === "acknowledge" ? "supervisor" : "officer";
+        await request(scope + "/" + r.ref + "/" + action, {
+          version: r.version,
+          confirm: true,
+          operation: uuid(),
+          ...(plan ? { ...plan, step: r.sla?.step } : {}),
+        });
+        await refresh();
+      }),
     estimate: (r: Ticket, target: Date) =>
       run(async () => {
         await request("officer/" + r.ref + "/eta", {
@@ -1359,6 +1410,39 @@ export function rankedRisk(rows: RegionSummary[], zone: string) {
   return r && top ? { zone: top.zone, ...r } : null;
 }
 
+export function useDelay(c: Client, r: Ticket) {
+  const [reason, setReason] = useState<DelayReason>();
+  const [hours, setHours] = useState("");
+  const role = c.auth?.role;
+  const alert = r.sla;
+  const valid = /^[1-9]\d{0,3}$/.test(hours);
+  const submit = () => {
+    if (reason && valid)
+      void c.slaAction(r, "delay", {
+        reason,
+        target: new Date(Date.now() + Number(hours) * 3600000).toISOString(),
+      });
+  };
+  return {
+    reason,
+    setReason,
+    hours,
+    setHours,
+    submit,
+    disabled: c.busy || !reason || !valid,
+    edit:
+      alert?.needs_update &&
+      !r.oversight &&
+      role !== "citizen" &&
+      !["SUBMITTED", "TRIAGED"].includes(r.state),
+    approve:
+      alert?.needs_review &&
+      !alert.needs_update &&
+      (role === "district" || (role === "reviewer" && r.restricted)),
+    acknowledge: role === "supervisor" && !alert?.acknowledged,
+  };
+}
+
 export function useQueue(c: Client) {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
@@ -1366,7 +1450,7 @@ export function useQueue(c: Client) {
     setSearch("");
     setFilter("all");
   }, [c.auth?.account]);
-  const groups = ["all", "open", "waiting", "closed"] as const;
+  const groups = ["all", "open", "delayed", "waiting", "closed"] as const;
   const state = (r: Ticket) =>
     r.state === "CLOSED"
       ? "closed"
@@ -1385,8 +1469,17 @@ export function useQueue(c: Client) {
         .toLowerCase()
         .includes(query),
   );
-  const rows = matches.filter((r) => filter === "all" || state(r) === filter);
-  // Preserve priority order inside each group.
+  const includes = (r: Ticket, key: string) =>
+    key === "delayed"
+      ? !!r.sla && r.sla.step !== "pre_breach"
+      : key === "all" || state(r) === key;
+  const rows = matches.filter((r) => includes(r, filter));
+  // Show the most urgent escalation first, preserving priority within each level.
+  rows.sort(
+    (a, b) =>
+      (b.sla ? slaSteps.indexOf(b.sla.step) : -1) -
+      (a.sla ? slaSteps.indexOf(a.sla.step) : -1),
+  );
   const order = { open: 0, waiting: 1, closed: 2 };
   if (filter === "all") rows.sort((a, b) => order[state(a)] - order[state(b)]);
   const tabs = groups.map((key) => ({
@@ -1394,7 +1487,7 @@ export function useQueue(c: Client) {
     count:
       key === "all"
         ? matches.length
-        : matches.filter((r) => state(r) === key).length,
+        : matches.filter((r) => includes(r, key)).length,
   }));
   return { search, setSearch, filter, setFilter, tabs, rows };
 }

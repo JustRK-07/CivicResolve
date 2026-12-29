@@ -16,7 +16,7 @@ from .api import AUTH, DB, confirm, key, start
 from .chat import Message, message
 from .db import Case, Category, Chat, Event, TelegramLink, User, now, utc
 from .domain import Confirm, require
-from .i18n import category_label, state_label
+from .i18n import DEADLINE_NOTICES, category_label, state_label
 from .participation import timeline
 from .privacy import seal
 
@@ -209,7 +209,7 @@ async def next_notice(db, link):
             "reviewer",
         ):
             continue
-        if event.kind == "receipt" and data.get("kind") not in ("pre_breach", "breach"):
+        if event.kind == "receipt" and data.get("kind") not in DEADLINE_NOTICES:
             continue
         if not re.fullmatch(r"CR-[A-F0-9]{16}", data.get("ref") or ""):
             continue
@@ -224,7 +224,11 @@ async def next_notice(db, link):
             "receipt": ("Deadline alert", "मुदतीची सूचना", "समय सीमा सूचना"),
             "eta": ("Estimate updated", "अंदाज बदलला", "अनुमान बदला"),
         }
-        title = labels[event.kind][{"mr": 1, "hi": 2}.get(link.lang, 0)]
+        title = (
+            DEADLINE_NOTICES[data["kind"]]
+            if event.kind == "receipt"
+            else labels[event.kind]
+        )[{"mr": 1, "hi": 2}.get(link.lang, 0)]
         if event.kind == "status" and data.get("state") in {
             "ASSIGNED",
             "TRIAGED",

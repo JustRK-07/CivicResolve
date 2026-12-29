@@ -4,6 +4,7 @@ from typing import Literal
 from fastapi import APIRouter
 from sqlalchemy import select
 
+from . import sla
 from .actions import find, record, resolution, status
 from .api import AUTH, DB, authorized, queue
 from .db import Action, Case, Incident, Pack, utc
@@ -83,13 +84,14 @@ async def alerts(db=DB, u=AUTH):
     }
     latest = {}
     for action in await db.scalars(
-        select(Action).where(
-            Action.ref.in_(active), Action.kind.in_(["breach", "pre_breach"])
-        )
+        select(Action).where(Action.ref.in_(active), Action.kind.in_(sla.STEPS))
     ):
         if action.key != f"{action.ref}:{active[action.ref]}:{action.kind}":
             continue
-        if action.kind == "breach" or action.ref not in latest:
+        if (
+            action.ref not in latest
+            or sla.STEPS[action.kind] > sla.STEPS[latest[action.ref]["kind"]]
+        ):
             latest[action.ref] = dict(
                 ref=action.ref,
                 kind=action.kind,
@@ -148,7 +150,8 @@ async def corrections(db=DB, u=AUTH):
 async def acknowledge(ref: str, body: Confirm, db=DB, u=AUTH):
     c, _ = await authorized(db, u, ref)
     require(u.role == "supervisor" and not c.restricted and c.version == body.version)
-    alert = await find(db, c, "breach") or await find(db, c, "pre_breach")
+    current = await sla.current_alert(db, c)
+    alert = await find(db, c, current["step"]) if current else None
     require(alert, 409)
     kind = "ack_" + alert.kind
     a = await find(db, c, kind) or await record(

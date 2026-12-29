@@ -17,14 +17,17 @@ from sqlalchemy.exc import IntegrityError
 
 from ml.pipeline import embeddings
 
-from .actions import find, record, reopen, status
+from . import sla
+from .actions import escalate_due, find, record, reopen, status
 from .api import AUTH, DB, authorized
 from .db import (
+    Action,
     Audit,
     Case,
     CircleVote,
     Completion,
     Incident,
+    Operation,
     Support,
     Upload,
     User,
@@ -38,9 +41,11 @@ from .domain import (
     audit,
     current,
     emit,
+    fingerprint,
     mapping,
     owned,
     policy,
+    previous,
     require,
     scoped_chat,
     view,
@@ -206,6 +211,103 @@ class Estimate(Confirm):
     target: datetime
 
 
+class DelayUpdate(Estimate):
+    reason: sla.DelayReason
+    step: Literal[
+        "breach", "department_escalation", "district_escalation", "mandatory_review"
+    ]
+
+
+async def save_sla_action(db, u, c, body, kind, payload, fp):
+    c.version += 1
+    receipt = dict(ref=c.id, version=c.version)
+    try:
+        await record(db, c, kind, dict(**payload, version=c.version), u.id)
+        db.add(
+            Operation(
+                owner=u.id, key=str(body.operation), fingerprint=fp, receipt=receipt
+            )
+        )
+        await db.flush()
+    except IntegrityError as exc:
+        raise HTTPException(409, "Concurrent update. Refresh the case.") from exc
+    return receipt
+
+
+@router.post("/officer/{ref}/delay")
+async def delay_update(ref: str, body: DelayUpdate, db=DB, u=AUTH):
+    c, _ = await authorized(db, u, ref)
+    fp = fingerprint(["delay", ref, body.model_dump()])
+    if saved := await previous(db, u, body.operation, fp):
+        return saved
+    require(
+        c.state not in ("SUBMITTED", "TRIAGED", "RESOLVED", "CLOSED")
+        and c.version == body.version,
+        409,
+    )
+    require(
+        body.target.tzinfo and now() < utc(body.target),
+        422,
+        "Select a future completion time",
+    )
+    await escalate_due(db, c, now())
+    alert = await sla.current_alert(db, c)
+    require(
+        alert and alert["step"] == body.step and alert["needs_update"],
+        409,
+        "Refresh the escalation",
+    )
+    return await save_sla_action(
+        db,
+        u,
+        c,
+        body,
+        "delay_update",
+        dict(
+            step=alert["step"], target=utc(body.target).isoformat(), reason=body.reason
+        ),
+        fp,
+    )
+
+
+@router.post("/officer/{ref}/administrative-review")
+async def administrative_review(ref: str, body: Confirm, db=DB, u=AUTH):
+    require(u.role in ("district", "reviewer"))
+    c = await db.get(Case, ref, with_for_update=True)
+    require(c and c.pack == await current(db), 404)
+    cat, dept = await mapping(db, c.pack, c.details)
+    alert = await sla.current_alert(db, c)
+    if c.restricted:
+        await authorized(db, u, ref)
+    else:
+        require(
+            not cat.sensitive
+            and not cat.hidden
+            and sla.oversight_allowed(u, c, dept, alert)
+        )
+    fp = fingerprint(["administrative-review", ref, body.model_dump()])
+    if saved := await previous(db, u, body.operation, fp):
+        return saved
+    require(
+        alert
+        and alert["needs_review"]
+        and not alert["needs_update"]
+        and c.version == body.version,
+        409,
+    )
+    plan = await db.scalar(
+        select(Action)
+        .where(
+            Action.ref == c.id,
+            Action.kind == "delay_update",
+            Action.key.like(f"{c.id}:{c.episode}:delay_update:%"),
+        )
+        .order_by(Action.created.desc())
+    )
+    require(plan, 409)
+    return await save_sla_action(db, u, c, body, "admin_review", dict(plan=plan.id), fp)
+
+
 @router.post("/officer/{ref}/eta")
 async def set_eta(ref: str, body: Estimate, db=DB, u=AUTH):
     c, _ = await authorized(db, u, ref)
@@ -219,6 +321,13 @@ async def set_eta(ref: str, body: Estimate, db=DB, u=AUTH):
         body.target.tzinfo and utc(body.target) > now(),
         422,
         "Select a future completion time",
+    )
+    alert = await sla.current_alert(db, c)
+    require(
+        "breach" not in sla.due(c, now())
+        and (not alert or alert["step"] == "pre_breach"),
+        409,
+        "Use the delay update",
     )
     c.version += 1
     await record(db, c, "officer_eta", dict(target=utc(body.target).isoformat()), u.id)
@@ -248,6 +357,14 @@ def sanitize(data):
 async def complete(ref: str, body: Finish, db=DB, u=AUTH):
     c, cat = await authorized(db, u, ref)
     require(c.state == "IN_PROGRESS" and body.version == c.version, 409)
+    # Recheck wall time under lock even if the periodic scan has not run yet.
+    await escalate_due(db, c, now())
+    alert = await sla.current_alert(db, c)
+    require(
+        not alert or not (alert["needs_update"] or alert["needs_review"]),
+        409,
+        "Delay update or administrative review required",
+    )
     if not body.photo:
         await reopen(db, c, cat, "missing proof", u.id)
         return view(c)
@@ -333,6 +450,11 @@ STAGES = {
     "CLOSED": "Citizen confirmed",
     "REOPENED": "Reopened",
     "breach": "SLA overdue",
+    "department_escalation": "Department head queue",
+    "district_escalation": "District administration queue",
+    "mandatory_review": "Administrative review required",
+    "delay_update": "Revised completion estimate",
+    "admin_review": "Administrative review recorded",
 }
 
 

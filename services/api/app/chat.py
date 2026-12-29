@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 
 from ml.pipeline import predict
 
-from . import i18n
+from . import i18n, sla
 from .api import AUTH, DB, catalog
 from .db import Audit, Case, Category, Chat, Department, Event, Support, sessions, utc
 from .domain import (
@@ -354,6 +354,28 @@ async def message(id: str, body: Message, db=DB, u=AUTH):
             dept=dept.code,
             deadline=deadline,
         )
+        alert = await sla.current_alert(db, c)
+        if alert:
+            loc = i18n.LANGS.index(lang)
+            step = alert["step"]
+            if c.restricted and step != "pre_breach":
+                text = (
+                    "Overdue · Protected review",
+                    "मुदत संपली · गोपनीय तपासणी",
+                    "समय सीमा पार · गोपनीय समीक्षा",
+                )[loc]
+            elif step == "mandatory_review" and not alert["needs_review"]:
+                text = i18n.DEADLINE_NOTICES["admin_review"][loc]
+            else:
+                text = i18n.DEADLINE_NOTICES[step][loc]
+            reply += " " + text + "."
+            if alert["target"] and not alert["needs_update"]:
+                reply += (
+                    " "
+                    + i18n.DEADLINE_NOTICES["delay_update"][loc]
+                    + " · "
+                    + alert["target"]
+                )
         if re.search("dispute|विवाद|आक्षेप|आपत्ति", p.text, re.I):
             reply = reply + " " + i18n.t("dispute_hint", lang)
         await emit(

@@ -52,7 +52,7 @@ npm run desktop
 3. Select **Nanded** for water maintenance, **Bhokar** for a delayed repair or **Loha** for a completed streetlight job. Seeded estimates run from the time of first import.
 4. For a conversation with an officer, submit a water complaint in Nanded using category `C004`. Sign out and sign back in as `water` to reply. The development accounts share the generated password.
 
-The API binds to `127.0.0.1:8741`. Check [readiness](http://127.0.0.1:8741/health/ready) and the [development API explorer](http://127.0.0.1:8741/docs). Swagger, ReDoc and the live schema are disabled outside development. A [static OpenAPI snapshot](docs/openapi.json) covers 50 paths.
+The API binds to `127.0.0.1:8741`. Check [readiness](http://127.0.0.1:8741/health/ready) and the [development API explorer](http://127.0.0.1:8741/docs). Swagger, ReDoc and the live schema are disabled outside development. A [static OpenAPI snapshot](docs/openapi.json) covers 57 paths.
 
 ~~~sh
 docker compose -f compose.yaml -f compose.demo.yaml ps
@@ -68,6 +68,8 @@ Only run one stack on the default port at a time. `make demo` uses its own Compo
 |---|---|
 | `citizen`, `second` | Create separate reports, review drafts, add evidence, vote and follow case threads |
 | `water` | Review Nanded water cases, respond, request consent for a callback and update the local ETA |
+| `water_head` | Review limited water escalation records from 24 hours overdue |
+| `district` | Review ordinary cases from 48 hours overdue and approve delay plans at 72 hours |
 | `lead` | Supervise the water department across the district |
 | `roads`, `lights`, `sanitation`, `transport` | Manage advisories for the corresponding department |
 | `safety` | Review protected Nanded cases through an anonymous masked thread |
@@ -118,6 +120,24 @@ Search by reference, area, service or description. The **All** view puts open wo
 - Start review and optionally share an estimated completion time once per episode. The service deadline remains distinct from the officer's ETA.
 - Submit a new JPEG or PNG after photo. The API re-encodes and encrypts it for this case and episode. The original reporter can compare it with the first original photo if available. Public tracking never includes images. Exact repeats of the original or earlier completion photos are rejected. A different photo alone cannot establish that work happened.
 - The internal state `RESOLVED` waits for the original citizen. Only their confirmation moves it to `CLOSED`. **Still active** or a missing proof reopens the case with a fresh deadline and alerts the scoped supervisor, or the reviewer for protected cases. Invalid image files leave work in progress. The worker also checks for missing proof. Verified simulated digital tasks retain their existing receipt-based proof.
+
+### Automatic deadline escalation
+
+The scheduler checks open cases every minute. The original service deadline stays fixed through every escalation. Web, desktop and mobile staff queues show the most advanced escalations first. Select **Overdue** to filter the queue.
+
+| Time relative to the deadline | What happens |
+|---|---|
+| 4 hours before | A reminder appears in the officer queue. |
+| At the deadline | The reporter receives a breach notice and the supervisor can acknowledge the alert. |
+| 24 hours overdue | The department head receives a limited oversight record. |
+| 48 hours overdue | District administration receives the record. |
+| 72 hours overdue | A district review of the current delay plan becomes mandatory before completion. |
+
+At each overdue level, the service team selects a reason and enters a revised estimate in hours. An expired estimate requires a fresh update. At 72 hours the reviewer must accept the latest plan. Acknowledging an alert, approving a delay or reaching a deadline never closes the grievance. The original proof and citizen confirmation rules still apply. Protected reports stay with their scoped reviewer throughout.
+
+These are **internal demonstration queues**. They send no requests to actual officials. Linked Telegram accounts can receive eligible alerts. The public timeline shows milestones and revised times without private explanations.
+
+Use the full Compose stack for scheduled checks. Rebuild with `make demo` or, for an already configured bot, `make telegram`. Development seeding adds missing accounts without replacing existing ones. Restart the site or clients to load the updated screens. `make local` alone starts only the API. To exercise the full ladder without waiting or changing your data, run `uv run pytest -q tests/test_sla.py` against its temporary database.
 
 ### Breach radar
 
