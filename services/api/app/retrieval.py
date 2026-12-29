@@ -282,6 +282,10 @@ async def retrieve(db, c):
                     if s >= floor:
                         entry = precedent(k, d, o)
                         entry["score"] = round(s, 3)
+                        entry["method"] = "pgvector_e5"
+                        entry["reason"] = (
+                            f"Semantic match (cosine {round(s, 3)}) from non-sensitive precedent {k}"
+                        )
                         entries.append(entry)
                 return entries
         except Exception:
@@ -318,6 +322,10 @@ async def retrieve(db, c):
         if s >= 0.32:
             entry = precedent(h.source, h.description, h.outcome)
             entry["score"] = round(s, 3)
+            entry["method"] = "lexical"
+            entry["reason"] = (
+                f"Lexical/category match (score {round(s, 3)}) from non-sensitive precedent {h.source}"
+            )
             entries.append(entry)
     return entries
 

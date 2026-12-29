@@ -73,11 +73,25 @@ async def read(name, c):
             # Receipt fulfillment is per reference, even for identical requests.
             if c.details["category"] == "receipt":
                 return {}
+            coordinates = _zone_coordinates()
+            proximity_km = float(os.getenv("ZONE_PROXIMITY_KM", "15"))
+            zone = c.details["zone"]
+            current_coords = coordinates.get(zone)
+            if current_coords:
+                eligible_zones = [
+                    z
+                    for z, coords in coordinates.items()
+                    if _distance_km(current_coords, coords) <= proximity_km
+                ]
+                if zone not in eligible_zones:
+                    eligible_zones.append(zone)
+            else:
+                eligible_zones = [zone]
             rows = await db.scalars(
                 select(Incident)
                 .where(
                     Incident.service == c.details["category"],
-                    Incident.zone == c.details["zone"],
+                    Incident.zone.in_(eligible_zones),
                     Incident.created >= now() - timedelta(days=2),
                 )
                 .order_by(Incident.created.desc())
@@ -85,10 +99,6 @@ async def read(name, c):
             )
             best = 0
             result = {}
-            coordinates = _zone_coordinates()
-            proximity_km = float(os.getenv("ZONE_PROXIMITY_KM", "15"))
-            zone = c.details["zone"]
-            current_coords = coordinates.get(zone)
             for incident in rows:
                 anchor = await db.get(Case, incident.anchor)
                 if (
