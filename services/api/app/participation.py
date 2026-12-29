@@ -449,6 +449,7 @@ STAGES = {
     "RESOLVED": "Awaiting citizen confirmation",
     "CLOSED": "Citizen confirmed",
     "REOPENED": "Reopened",
+    "repair_confirmed": "Incomplete repair verified",
     "breach": "SLA overdue",
     "department_escalation": "Department head queue",
     "district_escalation": "District administration queue",

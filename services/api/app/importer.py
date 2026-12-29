@@ -26,6 +26,8 @@ DEMO_ACCOUNTS = [
     ("lights_head", "department_head", "D005", None),
     ("transport_head", "department_head", "D012", None),
     ("routing_head", "department_head", "D020", None),
+    ("nanded_leader", "local_leader", None, "Nanded"),
+    ("central_leader", "local_leader", None, "Central"),
     ("district", "district", None, None),
     ("admin", "admin", None, None),
     ("water", "officer", "D002", "Nanded"),

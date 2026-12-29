@@ -375,3 +375,4 @@ export * from "./journey";
 export * from "./voice";
 export * from "./categories";
 export * from "./chips";
+export { communityText } from "./community";

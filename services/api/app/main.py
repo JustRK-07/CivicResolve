@@ -13,6 +13,7 @@ from sqlalchemy import select
 
 from .api import router
 from .chat import router as chat_router
+from .community import router as community_router
 from .db import Audit, Current, database, now, sessions, utc
 from .domain import RateLimited
 from .metrics import latency, requests
@@ -58,6 +59,7 @@ app.add_middleware(
 
 
 app.include_router(router)
+app.include_router(community_router)
 app.include_router(telegram_router)
 app.include_router(participation_router)
 app.include_router(metrics_router)

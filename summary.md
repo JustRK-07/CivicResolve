@@ -8,13 +8,14 @@ CivicResolve lets a resident ask about a local issue, report it in English, Mara
 
 The bundled Nanded demonstration covers **16 talukas, 15 example categories, seven department codes and six seeded public advisories**. It uses synthetic data. The workflows run in software. Department dispatch, work orders and municipal acknowledgements are simulated. The optional Telegram service can send real bot messages.
 
-## 1. Six implemented USPs
+## 1. Seven implemented USPs
 
 These are differentiators worth demonstrating together. The project has no evidence of market exclusivity or measured superiority over other grievance systems.
 
 | Feature | How it works | What to show a judge |
 |---|---|---|
 | **Automatic deadline escalation** | Missed deadlines move through supervisor, department and district queues. A reason and revised ETA are required for overdue work. | Show that an expired plan or missing 72-hour review blocks completion. |
+| **Community repair checks and recognition** | Any signed-in citizen can flag a public repair. Screening and supervisor verification precede a ten-point award. | Show a verified report reopening a closed case, then the opt-in taluka ranking and local acknowledgment. |
 | **TrustLoop** | An officer supplies completion evidence. The reporter reviews it, accepts closure or disputes the result. Missing proof also triggers reopening. | Select **Still active**. Show the same reference, a new deadline and the review alert. |
 | **Civic Pulse** | The system proposes links using area, service, timing and description similarity. Staff review the candidate and approve a link between filed complaints. | Show both references before and after approval. A possible shared cause remains a hypothesis. |
 | **Decision Passport** | Authorized staff can inspect the actor role, time, trace, rules or model, confidence where applicable, evidence, policy reason, receipt, outcome and override. | Compare a routine action with a protected case held for review. Point to the rule that changed the outcome. |
@@ -83,6 +84,12 @@ The worker warns the officer four hours before the deadline. At expiry it alerts
 
 Staff must provide a reason and a future ETA for the current overdue level. A later level or an expired ETA requires an updated plan. The deadline never moves to hide a breach. The audit records the escalation, plan and review. The reporter retains the right to dispute the repair.
 
+### F. If a repair fails after closure
+
+A neighbour who never joined the case can open **Check completed work**, choose the taluka and submit a fresh photo and observation. A local rules check filters low-quality or repeated submissions. The supervisor reviews the evidence and must attest to a site check. Confirmation reopens the same reference and awards ten points once per repair episode. Rejection earns nothing. Competing pending reports are retired when the case reopens.
+
+Citizens can opt into a pseudonymous locality ranking. The top five qualify by default, configurable up to ten. A local leader or district administrator records recognition inside CivicResolve. A program name can be configured with authorization. No government award, payment or real-world inspection is guaranteed. [Workflow and demo accounts](README.md#check-completed-work-and-recognize-local-contributors).
+
 ## 3. How the channels connect
 
 The clients share the same backend case record. A resident can file on a phone, follow the case on a laptop and receive an eligible Telegram alert after linking the same account.
@@ -138,6 +145,6 @@ This is a suggested walkthrough using prepared cases. The [recorded synthetic ru
 | Privacy, communication and offline recovery | [Security](docs/security.md) · [Thread tests](tests/test_thread.py) · [Offline guide](docs/offline.md) · [Telegram guide](docs/telegram.md) |
 | Client and deployment evidence | [Share and notification walkthrough](scripts/share-e2e.mjs) · [Mobile conversation tests](scripts/mobile-conversation.test.mjs) · [Recorded verification](docs/test-results.md) · [Setup](README.md) |
 
-**Checks run for this snapshot.** All 126 backend tests passed using temporary SQLite storage with external providers disabled. All three mobile conversation tests passed. Separate PostgreSQL, Celery, Redis and browser checks passed for escalation. No live Telegram delivery or physical phones were tested for this change.
+**Checks run for this snapshot.** All 130 backend tests passed using temporary SQLite storage with external providers disabled. All three mobile conversation tests passed. Separate PostgreSQL, Celery, Redis and browser checks passed for escalation. Community checks also passed on PostgreSQL and in Chromium. No live Telegram delivery or physical phones were tested for this change.
 
 **Keep claims precise.** The project demonstrates working software on synthetic cases. It does not establish real repair rates, response-time improvements, predictive accuracy or government adoption. Real municipal dispatch, SMS, WhatsApp, verified-resident voting, a neglected-area detector and predictive SLA forecasting are outside the implemented demonstration. Physical-device coverage, human screen-reader testing and production operational controls still require validation.

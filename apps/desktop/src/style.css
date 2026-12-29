@@ -1998,3 +1998,55 @@ textarea::placeholder {
   padding: 6px 0;
   color: var(--t);
 }
+
+.repairBoard {
+  margin: auto;
+  width: min(560px, 94vw);
+  max-height: 88dvh;
+  padding: 20px;
+  border-radius: 20px;
+  background: var(--paper);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.repairBoard::backdrop {
+  background: #06212699;
+}
+.repairBoard h2 {
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+.repairBody,
+.repairBody section {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.repairBody {
+  margin-top: 14px;
+}
+.repairBody section {
+  margin: 0;
+}
+.repairBody textarea,
+.repairBody input[type="file"] {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  padding: 10px;
+  margin-block: 6px;
+}
+.repairBody img {
+  width: 100%;
+  max-height: 40vh;
+  object-fit: contain;
+}
+.repairBody summary {
+  cursor: pointer;
+  color: var(--t);
+}
+.repairBody label.row input {
+  width: 18px;
+  flex-shrink: 0;
+}

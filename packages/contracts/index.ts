@@ -648,7 +648,9 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     const staff = auth?.role !== "citizen";
     const [h, c, k, following] = await Promise.all([
       request<Chat[]>("intake/sessions"),
-      request<Ticket[]>(staff ? "officer/queue" : "grievances"),
+      auth?.role === "local_leader"
+        ? []
+        : request<Ticket[]>(staff ? "officer/queue" : "grievances"),
       request<Catalog>("catalog"),
       staff ? [] : request<Follow[]>("following"),
     ]);
@@ -1610,3 +1612,4 @@ export function useTelegram(c: Client) {
   }
   return { bot: status?.bot, connected: status?.connected, code, toggle };
 }
+export { useCommunity, type Repair } from "./community";

@@ -290,3 +290,7 @@ Connected browser and Electron event streaming to the existing replay cache. Add
 The deadline scanner now routes overdue work through supervisor, department head, district and mandatory review stages. Skipped scans catch up without duplicating a stage. Delay updates use a fixed reason and revised future estimate. The final reviewer accepts a specific plan. Missed estimates require replacement and, at the final stage, fresh review. The completion API enforces these requirements before accepting evidence. Reopening starts a new ladder on the same reference.
 
 Desktop, browser and mobile show localized escalation cards, an overdue filter, updated queue ordering and role-specific actions. Chat status, tracking links, Telegram notices and audit records reflect escalation. Protected cases remain in the reviewer channel. See the [workflow](../README.md#automatic-deadline-escalation) and [regression coverage](../tests/test_sla.py).
+
+## Community repair checks and local recognition
+
+Added locality browsing, evidence screening, supervisor decisions, episode-bound awards, an optional pseudonymous top-five to top-ten ranking, local leader and district acknowledgment, and private Telegram point lookup. The flow is available on web, desktop and mobile. [Read the workflow](architecture.md#community-inspection-of-completed-repairs) and [review the limitations](security.md#repair-checks-and-recognition).

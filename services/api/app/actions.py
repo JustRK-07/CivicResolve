@@ -5,7 +5,7 @@ import random
 from datetime import timedelta
 from typing import Literal
 
-from sqlalchemy import String, cast, delete, select
+from sqlalchemy import String, cast, delete, select, update
 
 from . import sla
 from .db import (
@@ -18,6 +18,7 @@ from .db import (
     Incident,
     Operation,
     Outbox,
+    RepairCheck,
     Support,
     User,
     Vault,
@@ -343,7 +344,6 @@ async def scan(at=None):
             cat, _ = await mapping(db, c.pack, c.details)
             await reopen(db, c, cat, "missing proof", "AI_SYSTEM")
         expired = select(Vault.id).where(Vault.expires <= at)
-        from sqlalchemy import update
 
         await db.execute(update(Chat).where(Chat.vault.in_(expired)).values(vault=None))
         await db.execute(delete(Vault).where(Vault.expires <= at))
@@ -400,6 +400,16 @@ async def escalate_due(db, c, at):
 
 async def reopen(db, c, cat, reason, actor):
     _, dept = await mapping(db, c.pack, c.details)
+
+    await db.execute(
+        update(RepairCheck)
+        .where(
+            RepairCheck.ref == c.id,
+            RepairCheck.episode == c.episode,
+            RepairCheck.result == "pending",
+        )
+        .values(result="superseded", decided=now())
+    )
     c.episode += 1
     c.deadline = now() + timedelta(hours=cat.hours)
     await status(db, c, "REOPENED", actor)

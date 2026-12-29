@@ -1,6 +1,7 @@
 import * as Linking from "expo-linking";
 import {
   useProof,
+  useCommunity,
   usePassport,
   useQueue,
   useDelay,
@@ -27,6 +28,7 @@ import Svg, {
 import {
   homeActions,
   journey as j,
+  communityText,
   delayText,
   reviewNotes,
   passportText,
@@ -561,6 +563,290 @@ function ShareTicket({ reference, lang }: { reference: string; lang: Locale }) {
     </>
   );
 }
+type CheckProps = { c: Client; lang: Locale; reference?: string };
+function Community({ c, lang, reference }: CheckProps) {
+  const [visible, show] = useState(false);
+  const t = communityText(lang),
+    role = c.auth?.role;
+  if (
+    !role ||
+    !["citizen", "district", "supervisor", "local_leader"].includes(role)
+  )
+    return null;
+  const title = t(
+    reference
+      ? "flag"
+      : role === "district" || role === "local_leader"
+        ? "recognition"
+        : role === "supervisor"
+          ? "review"
+          : "title",
+  );
+  return (
+    <>
+      <Button title={title} press={() => show(true)} />
+      {visible && (
+        <Sheet close={() => show(false)}>
+          <Text style={s.heading}>{title}</Text>
+          <RepairPanel c={c} lang={lang} reference={reference} />
+        </Sheet>
+      )}
+    </>
+  );
+}
+function RepairPanel({ c, lang, reference }: CheckProps) {
+  const f = useCommunity(c, reference),
+    t = communityText(lang);
+  const [choosing, toggle] = useState(false);
+  const { data: d, selected: r } = f;
+  const citizen = f.role === "citizen",
+    district = f.role === "district" || f.role === "local_leader";
+  async function pick() {
+    try {
+      const result = await Photos.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        quality: 0.85,
+      });
+      if (result.canceled) return;
+      const file = new File(result.assets[0].uri);
+      if (file.size > 5000000) throw Error();
+      f.attach(await file.base64());
+      f.tell(undefined);
+    } catch {
+      f.attach("");
+      f.tell("checkPhoto");
+    }
+  }
+  return (
+    <>
+      {f.feedback && (
+        <Text accessibilityLiveRegion="polite" style={s.fieldLabel}>
+          {t(f.feedback)}
+        </Text>
+      )}
+      {f.busy && <Text style={s.body}>…</Text>}
+      {!r && (
+        <View style={s.row}>
+          {!reference &&
+          f.role !== "supervisor" &&
+          f.role !== "local_leader" ? (
+            <Button
+              title={t("area") + " · " + talukaName(f.zone, lang) + " ▾"}
+              press={() => toggle(!choosing)}
+            />
+          ) : (
+            <Text style={s.body}>{talukaName(f.zone, lang)}</Text>
+          )}
+          <Button
+            title={t("refresh")}
+            disabled={f.busy}
+            press={() => f.refresh()}
+          />
+        </View>
+      )}
+      {choosing && (
+        <View style={s.row}>
+          {f.zones.map((z) => (
+            <Button
+              key={z}
+              title={talukaName(z, lang)}
+              disabled={f.busy}
+              primary={z === f.zone}
+              press={() => {
+                toggle(false);
+                f.refresh(z, 0);
+              }}
+            />
+          ))}
+        </View>
+      )}
+      {r ? (
+        <View style={s.card}>
+          <Button title={t("back")} disabled={f.busy} press={f.reset} />
+          <Text style={s.fieldLabel}>
+            {categoryText(r.category, lang)} · {r.ref}
+          </Text>
+          {citizen ? (
+            <>
+              <Text style={s.sub}>{t("explain")}</Text>
+              <View style={s.row}>
+                {(["incomplete", "recurring"] as const).map((key) => (
+                  <Button
+                    key={key}
+                    title={t(key)}
+                    primary={key === f.issue}
+                    press={() => f.change(key)}
+                  />
+                ))}
+              </View>
+              <Text style={s.sub}>{t("observation")}</Text>
+              <TextInput
+                style={[s.input, { minHeight: 85 }]}
+                multiline
+                accessibilityLabel={t("observation")}
+                maxLength={600}
+                value={f.note}
+                onChangeText={f.write}
+              />
+              <Button
+                title={(f.photo ? "✓ " : "") + t("evidence")}
+                press={pick}
+              />
+            </>
+          ) : (
+            f.proof && (
+              <>
+                <Text style={s.fieldLabel}>{r.issue && t(r.issue)}</Text>
+                <Text style={s.body}>{f.proof.note}</Text>
+                <Image
+                  source={{ uri: "data:image/jpeg;base64," + f.proof.photo }}
+                  resizeMode="contain"
+                  style={{ width: "100%", height: 240 }}
+                />
+              </>
+            )
+          )}
+          <Pressable
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: f.consent }}
+            onPress={() => f.agree(!f.consent)}
+            style={s.button}
+          >
+            <Text style={s.body}>
+              {f.consent ? "☑ " : "☐ "}
+              {t(citizen ? "consent" : "field")}
+            </Text>
+          </Pressable>
+          {citizen ? (
+            <Button
+              primary
+              title={t("send")}
+              disabled={!f.ready}
+              press={f.submit}
+            />
+          ) : (
+            <>
+              <Button
+                primary
+                disabled={!f.consent || f.busy}
+                title={t("verify")}
+                press={() => f.decide("confirmed")}
+              />
+              <Button
+                disabled={!f.consent || f.busy}
+                title={t("reject")}
+                press={() => f.decide("rejected")}
+              />
+            </>
+          )}
+        </View>
+      ) : (
+        d && (
+          <>
+            {d.leaders && (
+              <View style={s.card}>
+                {citizen && (
+                  <Text style={s.body}>
+                    {t("points")} · {d.points}
+                  </Text>
+                )}
+                {d.recognized && (
+                  <Text style={s.fieldLabel}>
+                    {t("honoured")} {d.recognition}
+                  </Text>
+                )}
+                <Text style={s.fieldLabel}>
+                  {t("top")} {d.limit} · {talukaName(d.zone, lang)}
+                </Text>
+                <Text style={s.sub}>
+                  {t("demo")} {d.program}
+                </Text>
+                {citizen && <Text style={s.sub}>{t("privacy")}</Text>}
+                {citizen && !!d.points && (
+                  <Button
+                    title={t(d.opted ? "leave" : "join")}
+                    disabled={f.busy}
+                    press={f.enroll}
+                  />
+                )}
+                {d.leaders.map((l, i) => (
+                  <View key={l.code} style={s.row}>
+                    <Text style={s.body}>
+                      #{i + 1} · {l.mine ? t("you") : l.code.slice(0, 8)} ·{" "}
+                      {l.points} {t("points")}
+                    </Text>
+                    {l.recognized ? (
+                      <Text style={s.sub}>
+                        ✓ {t("honoured")} {l.program}
+                      </Text>
+                    ) : (
+                      district && (
+                        <Button
+                          primary
+                          title={t("recognise")}
+                          disabled={f.busy}
+                          press={() => f.recognize(l.code)}
+                        />
+                      )
+                    )}
+                  </View>
+                ))}
+              </View>
+            )}
+            {d.history && d.history.length > 0 && (
+              <View style={s.card}>
+                <Text style={s.fieldLabel}>{t("history")}</Text>
+                {d.history.map((h, i) => (
+                  <Text key={i} style={s.sub}>
+                    {h.ref} · {t(h.result)} · +{h.points}
+                  </Text>
+                ))}
+              </View>
+            )}
+            {!d.items?.length && !d.leaders?.length && (
+              <Text style={s.sub}>{t(district ? "noLeaders" : "empty")}</Text>
+            )}
+            {d.items?.map((item) => (
+              <View key={item.id ?? item.ref} style={s.card}>
+                <Text style={s.fieldLabel}>
+                  {categoryText(item.category, lang)} ·{" "}
+                  {item.issue ? t(item.issue) : statusLabel(item.state, lang)}
+                </Text>
+                <Text style={s.sub}>
+                  {item.ref} · {localDate(lang, item.at)}
+                </Text>
+                <Button
+                  disabled={f.busy || item.submitted}
+                  title={t(
+                    item.submitted ? "submitted" : citizen ? "flag" : "review",
+                  )}
+                  press={() => f.open(item)}
+                />
+              </View>
+            ))}
+            <View style={s.row}>
+              {f.offset > 0 && (
+                <Button
+                  title={t("previous")}
+                  disabled={f.busy}
+                  press={() => f.refresh(f.zone, f.offset - 10)}
+                />
+              )}
+              {d.more && (
+                <Button
+                  title={t("next")}
+                  disabled={f.busy}
+                  press={() => f.refresh(f.zone, f.offset + 10)}
+                />
+              )}
+            </View>
+          </>
+        )
+      )}
+    </>
+  );
+}
+
 function Tracking({
   c,
   r,
@@ -628,6 +914,11 @@ function Tracking({
       {r && !r.hidden && !r.restricted && steps.length > 0 && (
         <ShareTicket reference={r.ref} lang={lang} />
       )}
+      {c.auth?.role === "citizen" &&
+        steps.some((x) => x.stage === "Photo submitted for review") &&
+        ["Citizen confirmed", "Awaiting citizen confirmation"].includes(
+          steps.at(-1)?.stage ?? "",
+        ) && <Community c={c} lang={lang} reference={ref} />}
       {steps.length > 0 && <Text style={s.sub}>{j(lang, "trust")}</Text>}
       {steps.map((step) => (
         <View
@@ -2334,12 +2625,18 @@ function Connected({ endpoint }: { endpoint: string }) {
           · {j(lang, c.secure ? "secure" : "local")}
         </Text>
         {error}
-        {c.auth.role !== "citizen" ? (
+        {c.auth.role === "local_leader" ? (
+          <ScrollView contentContainerStyle={s.pad}>
+            <Text style={s.heading}>{communityText(lang)("recognition")}</Text>
+            <RepairPanel c={c} lang={lang} />
+          </ScrollView>
+        ) : c.auth.role !== "citizen" ? (
           <ScrollView
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={s.pad}
           >
             <Text style={s.heading}>{j(lang, "queue")}</Text>
+            <Community c={c} lang={lang} />
             {c.auth.role === "district" && (
               <Text style={s.sub}>{j(lang, "districtOffice")}</Text>
             )}
@@ -2876,6 +3173,7 @@ function Connected({ endpoint }: { endpoint: string }) {
         {sheet === "history" && (
           <Sheet close={() => show(null)}>
             <Text style={s.heading}>{t[12]}</Text>
+            <Community c={c} lang={lang} />
             <Tracking lang={lang} c={c} />
             {c.history.map((h) => (
               <Button

@@ -299,3 +299,32 @@ class TelegramOffset(Base):
     __tablename__ = "telegram_offsets"
     bot: M[str] = col(primary_key=True)
     position: M[int]
+
+
+class RepairCheck(Record, Base):
+    __tablename__ = "repair_checks"
+    ref: M[str] = col(ForeignKey("grievances.id"), index=True)
+    episode: M[int]
+    owner: M[str] = col(ForeignKey("accounts.id"), index=True)
+    zone: M[str]
+    issue: M[str]
+    encrypted: M[bytes]
+    digest: M[str] = col(unique=True)
+    result: M[str] = col(default="pending")
+    reviewer: M[str | None] = col(ForeignKey("accounts.id"))
+    decided: M[datetime | None]
+    award: M[str | None] = col(unique=True)
+    __table_args__ = (UniqueConstraint("ref", "episode", "owner"),)
+
+
+class Recognition(Record, Base):
+    __tablename__ = "local_recognition"
+    owner: M[str] = col(ForeignKey("accounts.id"))
+    zone: M[str]
+    pack: M[str] = col(ForeignKey("packs.id"))
+    opted: M[bool]
+    recognized: M[datetime | None]
+    leader: M[str | None] = col(ForeignKey("accounts.id"))
+    program: M[str | None]
+    rank: M[int | None]
+    __table_args__ = (UniqueConstraint("owner", "zone", "pack"),)

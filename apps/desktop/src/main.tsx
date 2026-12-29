@@ -16,6 +16,7 @@ import {
   risk,
   radarColor,
 } from "@civic/contracts";
+import { Community } from "./Community";
 import { createRoot } from "react-dom/client";
 import { useEffect, useRef, useState } from "react";
 import { MotionConfig, motion } from "motion/react";
@@ -306,6 +307,11 @@ function Timeline({
           {!c.cases.some(
             (t) => t.ref === ref && (t.hidden || t.restricted),
           ) && <ShareTracking key={ref} reference={ref} lang={lang} />}
+          {c.auth?.role === "citizen" &&
+            steps.some((x) => x.stage === "Photo submitted for review") &&
+            ["Citizen confirmed", "Awaiting citizen confirmation"].includes(
+              steps.at(-1)?.stage ?? "",
+            ) && <Community c={c} lang={lang} reference={ref} />}
           <p>{j(lang, "trust")}</p>
           <ol>
             {steps.map((step) => (
@@ -1324,6 +1330,14 @@ function Staff({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
         group(await c.request("supervisor/incidents"));
       });
   }, [c.cases]);
+  if (c.auth?.role === "local_leader")
+    return (
+      <div className="scroll">
+        <div className="content">
+          <Community c={c} lang={lang} />
+        </div>
+      </div>
+    );
   return (
     <div className="scroll">
       <div className="content">
@@ -1342,6 +1356,7 @@ function Staff({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
                   .join(" · ")}
           </small>
         </div>
+        <Community c={c} lang={lang} />
         <div className="queueTools">
           <input
             aria-label={j(lang, "query")}
@@ -2971,6 +2986,7 @@ function App() {
                         )}
                       </div>
                     )}
+                    <Community c={c} lang={lang} />
                     <small>{t[12]}</small>
                     <div className="grow scroll">
                       <Timeline lang={lang} c={c} />

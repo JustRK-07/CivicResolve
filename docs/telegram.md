@@ -31,3 +31,5 @@ Run `uv run pytest -q tests/test_telegram.py` to exercise the real case logic us
 ## Deadline notices
 
 For an eligible linked reporter, the bot labels the four-hour warning, breach, 24-hour department escalation, 48-hour district escalation, 72-hour review requirement, revised estimate and completed administrative review. Notices carry the reference and a public status command. They omit the reason, private thread and photos. Protected cases are excluded. The bot cannot approve a delay or close a grievance.
+
+Linked accounts can use `/points` to see their verified repair points by locality. Photo submission, supervision and recognition remain in the signed-in CivicResolve clients. Never send inspection evidence to Telegram.

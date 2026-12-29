@@ -21,6 +21,7 @@ COMMANDS = {
     "new": "Start a new draft",
     "confirm": "Submit reviewed draft",
     "status": "Public progress by CR reference",
+    "points": "Your verified repair points by locality",
     "stop": "Disconnect and stop notifications",
 }
 

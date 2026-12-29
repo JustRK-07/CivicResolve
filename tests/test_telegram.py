@@ -105,7 +105,8 @@ async def test_telegram_bridge(client, monkeypatch):
                     select(TelegramLink.owner).where(TelegramLink.peer.is_not(None))
                 )
             ).startswith("tg.")
-        await post(14, "/stop")
+        assert "Verified points" in await post(14, "/points")
+        await post(15, "/stop")
 
 
 async def test_nanded_telegram_demo(client):

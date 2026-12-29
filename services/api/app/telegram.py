@@ -14,8 +14,9 @@ from sqlalchemy import func, select
 
 from .api import AUTH, DB, confirm, key, start
 from .chat import Message, message
-from .db import Case, Category, Chat, Event, TelegramLink, User, now, utc
-from .domain import Confirm, require
+from .community import POINTS
+from .db import Case, Category, Chat, Event, RepairCheck, TelegramLink, User, now, utc
+from .domain import Confirm, current, require
 from .i18n import DEADLINE_NOTICES, category_label, state_label
 from .participation import timeline
 from .privacy import seal
@@ -29,6 +30,7 @@ Use fictional details only. Telegram receives your messages. Never send password
 /new — new draft
 /confirm — submit the reviewed draft
 /status CR-… — public progress
+/points — your verified repair points by locality
 /stop — disconnect and stop alerts"""
 READY = """Connected. Public-case alerts are on. Send a civic issue in English, मराठी or हिन्दी. Try “Water supply problem in Nanded normal 2 people”. Use fictional details only. Use /stop to disconnect."""
 PRIVATE = "Please use CivicResolve directly for sensitive reports. No submission made."
@@ -120,6 +122,26 @@ async def receive(db, peer_id, text):
         return HELP
     user = await db.get(User, link.owner)
     require(user and user.role == "citizen", 403)
+    if cmd == "/points":
+        rows = await db.execute(
+            select(RepairCheck.zone, func.count())
+            .join(Case, Case.id == RepairCheck.ref)
+            .where(
+                Case.pack == await current(db),
+                RepairCheck.owner == user.id,
+                RepairCheck.award.is_not(None),
+            )
+            .group_by(RepairCheck.zone)
+            .order_by(RepairCheck.zone)
+        )
+        label = {"mr": "पडताळलेले गुण", "hi": "सत्यापित अंक"}.get(
+            link.lang, "Verified points"
+        )
+        return (
+            label
+            + "\n"
+            + ("\n".join(f"{zone} · {count * POINTS}" for zone, count in rows) or "0")
+        )
     if cmd == "/new":
         link.chat = link.preview = None
         return "New draft. Describe the issue and area."

@@ -52,7 +52,7 @@ npm run desktop
 3. Select **Nanded** for water maintenance, **Bhokar** for a delayed repair or **Loha** for a completed streetlight job. Seeded estimates run from the time of first import.
 4. For a conversation with an officer, submit a water complaint in Nanded using category `C004`. Sign out and sign back in as `water` to reply. The development accounts share the generated password.
 
-The API binds to `127.0.0.1:8741`. Check [readiness](http://127.0.0.1:8741/health/ready) and the [development API explorer](http://127.0.0.1:8741/docs). Swagger, ReDoc and the live schema are disabled outside development. A [static OpenAPI snapshot](docs/openapi.json) covers 57 paths.
+The API binds to `127.0.0.1:8741`. Check [readiness](http://127.0.0.1:8741/health/ready) and the [development API explorer](http://127.0.0.1:8741/docs). Swagger, ReDoc and the live schema are disabled outside development. A [static OpenAPI snapshot](docs/openapi.json) covers 62 paths.
 
 ~~~sh
 docker compose -f compose.yaml -f compose.demo.yaml ps
@@ -110,6 +110,18 @@ The server considers up to 30 recent open candidates in the same policy pack, ta
 Use **Track a public case** on the sign-in screen or in history. Enter a full case reference. The timeline shows each public milestone with the time, department and role. Expand **Audit reference** for the individual record IDs. Restricted cases have no public timeline. In-app events update the owner and followers. No SMS, email or WhatsApp is sent.
 
 ![Officer milestones, work order and service targets in the case tracker](docs/images/timeline.jpg)
+
+### Check completed work and recognize local contributors
+
+1. Choose **Check completed work** in the web or desktop sidebar, or in mobile **History**. Choose a taluka and a repair. Any signed-in citizen can check eligible repairs, including closed work. A public reference also opens the matching timeline.
+2. Choose **Incomplete repair** or **Problem persists**. Describe what you observed and attach a clear new JPEG or PNG up to 5 MB. Consent to private review. Use fictional details without faces or private addresses.
+3. For Nanded water cases, sign in as `lead` and open **Verify repair reports**. Review evidence and attest to the field check. A confirmed defect reopens the case and earns ten points once per repair episode. Rejection earns zero.
+4. Return as the participant to see **My reports**. Choose **Join local ranking** to participate under a code. Linked Telegram accounts can use `/points`.
+5. Use `nanded_leader` for Nanded, `central_leader` for the Central fixture or `district` across talukas to record recognition. The participant sees the acknowledgment in the same panel.
+
+The top five enrolled accounts per taluka qualify by default. Set `CIVIC_RECOGNITION_LIMIT` to 5–10 on the API to change this. Leave `CIVIC_RECOGNITION_PROGRAM` blank unless an authorized partner supplies a program label. Recognition is internal to the demonstration. No external official or government scheme is contacted.
+
+Run `uv run pytest -q tests/test_community.py` for API checks. Run `npm run build -w desktop` followed by `node scripts/community-e2e.mjs` for a Chromium walkthrough on a disposable database.
 
 ### Review the officer queue
 

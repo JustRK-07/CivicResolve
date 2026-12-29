@@ -30,7 +30,7 @@ Migration `a761bea985d0` orders historic records by creation time and ID. Protec
 
 Corrections append events. The staff passport verifies chains and the intake link. Signed external heads detect truncation even when a shortened history looks internally consistent. An administrator with signing-key and database access could rewrite history. The assurance is tamper evidence. Protect the operator key separately, retain independently dated checkpoints and verify them with a pinned public key.
 
-[Public monitoring](monitoring.md) is limited to synthetic fixtures. The published run includes randomized case IDs, a structured decision record and simulated receipts. Raw complaints, media, identities, credentials and internal model reasoning are excluded. Account IDs used internally for authorization do not appear in public feedback. Rates restrict repeated voting, and participation has no reward or authority to close cases.
+[Public monitoring](monitoring.md) is limited to synthetic fixtures. The published run includes randomized case IDs, a structured decision record and simulated receipts. Raw complaints, media, identities, credentials and internal model reasoning are excluded. Account IDs used internally for authorization do not appear in public feedback. Rates restrict repeated voting, and Proof Circle voting has no reward or authority to close cases.
 
 ## Live events and public links
 
@@ -43,3 +43,11 @@ A tracking link carries only the CR reference and display language. Anyone with 
 Department heads see active non-protected records for their own department across the active district from 24 hours overdue. District administrators see limited records at 48 hours and can approve the latest plan from 72 hours. Neither role inherits access to the case thread, description, evidence, callback vault, unmasking, full passport or field completion. Restricted reports and their escalation events stay within reporter and scoped reviewer access. Only that reviewer may approve a protected delay plan. The demo can use the same reviewer for preparation and approval, so this is not independent two-person review.
 
 Delay reasons are selected from a fixed list. Public tracking shows stage names and revised estimates. It omits the reason, complaint text, contact data and reviewer identity. Queue events indicate internal routing and cannot prove delivery to a real official. Provision a staffed team for each scope before use. The local fixture accounts do not cover every role in every taluka.
+
+## Repair checks and recognition
+
+The inspection list exposes the public reference, service, locality, status and completion time to authenticated citizens. It excludes original descriptions, precise private locations, photos, messages and account names. Community evidence is separate from officer completion proof. The service re-encodes images and encrypts the new observation and photo together. A scoped supervisor can open it for review. The screen rejects detected private details in text. It cannot identify all sensitive content or verify when or where a photo was taken. Use fictional, non-identifying material.
+
+Submitting a report or casting a Proof Circle vote earns zero. There is one report per account and repair episode, at most five accepted submissions per rolling day per account and five per reference in ten minutes. Reused normalized report photos and exact completion images are blocked. One award per reference and episode prevents double scoring. The supervisor attests to field verification. The app cannot prove physical presence, prevent all collusion or establish that different accounts belong to different people.
+
+Enrollment in local recognition is voluntary and can be withdrawn. Citizen-facing rankings require at least three enrolled scoring accounts. Authorized recognition staff can see smaller lists. Codes are pseudonyms. Leadership access grants no inspection photo or contact access. Withdrawal hides the ranking entry and leaves previously recorded decisions intact. A configured program is a display label for internal recognition. There is no government integration, cash value or delivery of benefits.
