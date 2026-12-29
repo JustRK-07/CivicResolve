@@ -5,6 +5,7 @@ import {
   useQueue,
   useMatch,
   useTracker,
+  useTelegram,
   trackingTarget,
   trackingLink,
   trackingQR,
@@ -1768,6 +1769,7 @@ function Connected({ endpoint }: { endpoint: string }) {
         },
   );
   const queue = useQueue(c);
+  const tg = useTelegram(c);
   const [signup, register] = useState(false),
     [repeat, again] = useState("");
   useEffect(() => {
@@ -2641,6 +2643,39 @@ function Connected({ endpoint }: { endpoint: string }) {
         {sheet === "preferences" && (
           <Sheet close={() => show(null)}>
             {language}
+            {tg.bot && (
+              <>
+                <Button
+                  disabled={c.busy}
+                  title={j(
+                    lang,
+                    tg.connected
+                      ? "telegramStop"
+                      : tg.code
+                        ? "telegramCancel"
+                        : "telegramLink",
+                  )}
+                  press={tg.toggle}
+                />
+                {!!tg.code && (
+                  <View style={s.card}>
+                    <Text style={s.body}>@{tg.bot}</Text>
+                    <Text style={s.sub}>{j(lang, "telegramInfo")}</Text>
+                    <Text selectable style={s.body}>
+                      /link {tg.code}
+                    </Text>
+                    <Button
+                      title="Telegram"
+                      press={() =>
+                        void Linking.openURL("https://t.me/" + tg.bot).catch(
+                          () => c.fail("@" + tg.bot),
+                        )
+                      }
+                    />
+                  </View>
+                )}
+              </>
+            )}
             <Button
               title={voiceLabel("autoSpeak", lang) + (c.voiceOut ? " ✓" : "")}
               primary={c.voiceOut}

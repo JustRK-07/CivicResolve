@@ -1471,3 +1471,49 @@ export function usePassport(c: Client, r: Ticket) {
           }),
   };
 }
+
+// Pairing secrets stay in memory, outside the offline chat vault.
+export function useTelegram(c: Client) {
+  const [status, setStatus] = useState<{ bot: string; connected: boolean }>();
+  const [code, setCode] = useState("");
+  const account = c.auth;
+  useEffect(() => {
+    let active = true;
+    if (!account) {
+      setStatus(undefined);
+      setCode("");
+    }
+    if (account?.role === "citizen") {
+      const refresh = () =>
+        void c
+          .request<{ bot: string; connected: boolean }>("telegram")
+          .then((data) => {
+            if (!active) return;
+            setStatus(data);
+            if (data.connected) setCode("");
+          })
+          .catch(() => {});
+      refresh();
+      const poll = code ? setInterval(refresh, 4000) : undefined;
+      const expire = code ? setTimeout(() => setCode(""), 300000) : undefined;
+      return () => {
+        active = false;
+        clearInterval(poll);
+        clearTimeout(expire);
+      };
+    }
+  }, [account, code]);
+  function toggle() {
+    return c.run(async () => {
+      if (status?.connected || code) {
+        await c.request("telegram/unlink", {});
+        setStatus({ bot: status?.bot ?? "", connected: false });
+        setCode("");
+      } else {
+        const result = await c.request<{ code: string }>("telegram/code", {});
+        setCode(result.code);
+      }
+    });
+  }
+  return { bot: status?.bot, connected: status?.connected, code, toggle };
+}

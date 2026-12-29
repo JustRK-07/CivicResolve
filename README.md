@@ -31,6 +31,10 @@ Open a public case and choose **Share tracking link**. Desktop copies the link a
 
 The browser uses its current origin. Electron and mobile default to `http://127.0.0.1:4173/app/`, which only works on the device running the site. For another device, set `VITE_PUBLIC_SITE_URL` and `EXPO_PUBLIC_SITE_URL` to a reachable, trusted site origin before building. See [website configuration](docs/website.md).
 
+### Telegram chat and alerts
+
+With the [Telegram service](docs/telegram.md) running, open [@civic_resolve_nanded_bot](https://t.me/civic_resolve_nanded_bot). Use `/demo` for an isolated trial or **Connect Telegram** in the citizen sidebar or mobile preferences to link your account. Send only fictional text. Review the draft, use `/confirm` to submit and `/stop` to disconnect. The optional Telegram service sends real bot messages. Department actions remain simulated.
+
 ## Run the demo
 
 Use Node.js 24, npm, Python 3.12, uv, Make, Docker Compose v2 and a graphical desktop with a working Chromium sandbox. A fresh clone includes a small Nanded demo with 16 talukas, 15 example categories, seven department codes and six public advisories. It needs neither the challenge CSVs nor external provider credentials.

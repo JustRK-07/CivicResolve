@@ -280,3 +280,22 @@ class CircleVote(Record, Base):
 
 
 event.listen(Audit, "before_insert", append)
+
+
+class TelegramLink(Base):
+    __tablename__ = "telegram_links"
+    owner: M[str] = col(ForeignKey("accounts.id"), primary_key=True)
+    code: M[str | None] = col(unique=True)
+    expires: M[datetime | None]
+    peer: M[str | None] = col(unique=True)
+    address: M[bytes | None]
+    chat: M[str | None]
+    preview: M[int | None]
+    cursor: M[int] = col(default=0)
+    lang: M[str] = col(default="en")
+
+
+class TelegramOffset(Base):
+    __tablename__ = "telegram_offsets"
+    bot: M[str] = col(primary_key=True)
+    position: M[int]

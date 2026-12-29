@@ -23,3 +23,7 @@ pack:
 demo:
 	python3 scripts/configure.py
 	docker compose -f compose.yaml -f compose.demo.yaml up --build -d --wait
+
+telegram:
+	python3 scripts/configure.py
+	docker compose -f compose.yaml -f compose.demo.yaml -f compose.telegram.yaml up --build -d --wait

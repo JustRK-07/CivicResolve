@@ -5,6 +5,7 @@ import {
   useQueue,
   useMatch,
   useTracker,
+  useTelegram,
   trackingTarget,
   trackingLink,
   trackingQR,
@@ -2562,6 +2563,7 @@ function App() {
     uuid,
     window.vault,
   );
+  const tg = useTelegram(c);
   const [signup, register] = useState(false),
     [repeat, again] = useState("");
   useEffect(() => {
@@ -2851,6 +2853,28 @@ function App() {
                       {t[23]}
                       <kbd>Ctrl K</kbd>
                     </button>
+                    {tg.bot && (
+                      <div className="telegramSettings">
+                        <button disabled={c.busy} onClick={tg.toggle}>
+                          <MessagesSquare />
+                          {j(
+                            lang,
+                            tg.connected
+                              ? "telegramStop"
+                              : tg.code
+                                ? "telegramCancel"
+                                : "telegramLink",
+                          )}
+                        </button>
+                        {tg.code && (
+                          <div role="status">
+                            <strong>@{tg.bot}</strong>
+                            <p>{j(lang, "telegramInfo")}</p>
+                            <code dir="ltr">/link {tg.code}</code>
+                          </div>
+                        )}
+                      </div>
+                    )}
                     <small>{t[12]}</small>
                     <div className="grow scroll">
                       <Timeline lang={lang} c={c} />

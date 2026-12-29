@@ -377,7 +377,8 @@ def test_alembic_upgrade_downgrade(tmp_path):
     assert {"regional_advisories", "advisory_feedback", "events"} <= tables
     ver = con.execute("select version_num from alembic_version").fetchone()[0]
     assert {"incident_support", "completion_photos"} <= tables
-    assert ver == "a761bea985d0"
+    assert {"telegram_links", "telegram_offsets"} <= tables
+    assert ver == "17c53bf46d20"
     con.execute("""insert into audit(id,created,actor,trace,decision,seq,previous,checksum)
         values('a',CURRENT_TIMESTAMP,'staff','t','{}',1,'start','end')""")
     for stmt in (

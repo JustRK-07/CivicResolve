@@ -20,6 +20,7 @@ from .metrics import router as metrics_router
 from .participation import router as participation_router
 from .regions import router as regions_router
 from .sync import router as sync_router
+from .telegram import router as telegram_router
 from .thread import router as thread_router
 from .tools import router as tools_router
 
@@ -57,6 +58,7 @@ app.add_middleware(
 
 
 app.include_router(router)
+app.include_router(telegram_router)
 app.include_router(participation_router)
 app.include_router(metrics_router)
 limits = defaultdict(deque)

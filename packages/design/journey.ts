@@ -3,6 +3,15 @@ import type { Client, Ticket, PassportEntry } from "../contracts";
 import { radarPalette, rankedRisk } from "../contracts";
 import { talukaName } from "./nandedMap";
 const phrases = {
+  telegramLink: ["Connect Telegram", "Telegram जोडा", "Telegram जोड़ें"],
+  telegramStop: ["Disconnect Telegram", "Telegram बंद करा", "Telegram हटाएँ"],
+  telegramCancel: ["Cancel code", "कोड रद्द करा", "कोड रद्द करें"],
+  telegramInfo: [
+    "Send privately within 5 min to enable chat and case alerts. Use fictional details only.",
+    "चॅट व सूचनांसाठी ५ मिनिटांत खाजगी संदेश पाठवा. फक्त काल्पनिक माहिती वापरा.",
+    "चैट और सूचनाओं के लिए ५ मिनट में निजी संदेश भेजें। केवल काल्पनिक जानकारी दें।",
+  ],
+
   bell: ["Notifications", "सूचना", "सूचनाएँ"],
   unread: ["Unread", "न वाचलेल्या", "अपठित"],
   replied: ["Officer replied", "अधिकाऱ्यांचे उत्तर आले", "अधिकारी ने जवाब दिया"],
