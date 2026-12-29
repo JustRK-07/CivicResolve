@@ -1,4 +1,12 @@
-import { Copy } from "lucide-react";
+import {
+  BarChart3,
+  Copy,
+  List,
+  Map as MapIcon,
+  MapPin,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
 import { useState, useRef, useEffect, type ReactNode } from "react";
 import { useQueue, useProof, type Client, type Ticket } from "@civic/contracts";
 import {
@@ -91,6 +99,98 @@ export function Drawer({
     </dialog>
   );
 }
+function sevClass(r: Ticket) {
+  const late =
+    !["RESOLVED", "CLOSED"].includes(r.state) &&
+    Date.parse(r.deadline) < Date.now();
+  if (late) return "sev-overdue";
+  if (r.urgency === "high") return "sev-high";
+  if (r.urgency === "low" || r.state === "RESOLVED") return "sev-low";
+  return "sev-normal";
+}
+function TicketMeta({
+  r,
+  lang,
+  compact = false,
+}: {
+  r: Ticket;
+  lang: Locale;
+  compact?: boolean;
+}) {
+  const k = intakeLabelSet(lang);
+  const copy = (value: string) =>
+    void navigator.clipboard?.writeText(value).catch(() => {});
+  const deadline = r.deadline
+    ? new Date(r.deadline).toLocaleDateString(lang, {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+      })
+    : "—";
+  const coords = coordinates(r)
+    ? `${r.location!.lat!.toFixed(5)}, ${r.location!.lon!.toFixed(5)}`
+    : "";
+  return (
+    <div className="kvGroup">
+      <div className="kvCard">
+        <div className="kvRow">
+          <span>{k.category}</span>
+          <span className="kvChip">{categoryText(r.category, lang)}</span>
+        </div>
+        <div className="kvRow">
+          <span>{k.status}</span>
+          <span className="kvChip outline">{statusLabel(r.state, lang)}</span>
+        </div>
+        <div className="kvRow">
+          <span>{j(lang, "due")}</span>
+          <strong>{deadline}</strong>
+        </div>
+      </div>
+      <div className="kvCard">
+        <div className="kvRow">
+          <span>{k.locality}</span>
+          <span className="kvVal">
+            {r.location?.locality || zoneText(r.zone, lang)}
+            {!compact && (
+              <button
+                type="button"
+                className="iconBtn"
+                aria-label={`${k.copyValue} · ${k.locality}`}
+                onClick={() =>
+                  copy(r.location?.locality || zoneText(r.zone, lang))
+                }
+              >
+                <Copy />
+              </button>
+            )}
+          </span>
+        </div>
+        <div className="kvRow">
+          <span>{k.coordinates}</span>
+          <span className="kvVal">
+            {coords || k.unpinned}
+            {!compact && coords && (
+              <button
+                type="button"
+                className="iconBtn"
+                aria-label={`${k.copyValue} · ${k.coordinates}`}
+                onClick={() => copy(coords)}
+              >
+                <Copy />
+              </button>
+            )}
+          </span>
+        </div>
+        {!compact && (
+          <div className="kvRow">
+            <span>{k.area}</span>
+            <strong>{zoneText(r.zone, lang)}</strong>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
 export function OfficerMap({
   c,
   lang,
@@ -104,27 +204,64 @@ export function OfficerMap({
 }) {
   const q = useQueue(c),
     k = intakeLabelSet(lang),
-    wide = useMedia("(min-width:1100px)");
+    wide = useMedia("(min-width:1024px)");
   const [mode, change] = useState(""),
     [id, select] = useState(""),
+    [cat, setCat] = useState(""),
     [only, toggle] = useState(false),
-    [details, expand] = useState(false);
+    [details, expand] = useState(false),
+    [filterOpen, setFilterOpen] = useState(false);
   const view =
     mode === "split" && !wide ? "map" : mode || (wide ? "split" : "map");
-  const markers = caseMarkers(q.rows, lang, { includeZoneFallback: true }),
-    unpinned = q.rows.filter((r) => !coordinates(r)),
-    rows = only ? unpinned : q.rows;
+  const categories = Array.from(
+    new Set([...(cat ? [cat] : []), ...q.rows.map((r) => r.category)]),
+  ).slice(0, 8);
+  const visibleRows = cat ? q.rows.filter((r) => r.category === cat) : q.rows;
+  const markers = caseMarkers(visibleRows, lang, { includeZoneFallback: true }),
+    unpinned = visibleRows.filter((r) => !coordinates(r)),
+    rows = only ? unpinned : visibleRows;
   const ticket = rows.find((r) => r.ref === id);
+  useEffect(() => {
+    if ((!wide || !ticket) && !filterOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (filterOpen) setFilterOpen(false);
+      else if (wide && ticket) select("");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [wide, ticket, filterOpen]);
   function next(n: number) {
     if (ticket)
       select(rows[(rows.indexOf(ticket) + n + rows.length) % rows.length].ref);
   }
-  return (
-    <section className="officer">
-      <div className="officerTop">
-        <h2>
-          {j(lang, "queue")} · {q.rows.length}
-        </h2>
+  const late = (r: Ticket) =>
+    !["RESOLVED", "CLOSED"].includes(r.state) &&
+    Date.parse(r.deadline) < Date.now();
+  const topBar = (
+    <div className="floatingFilters">
+      <div className="catPills">
+        <button
+          type="button"
+          className={!cat ? "chip active" : "chip"}
+          aria-pressed={!cat}
+          onClick={() => setCat("")}
+        >
+          {j(lang, "all")} {q.rows.length}
+        </button>
+        {categories.map((code) => (
+          <button
+            type="button"
+            key={code}
+            className={cat === code ? "chip active" : "chip"}
+            aria-pressed={cat === code}
+            onClick={() => setCat(cat === code ? "" : code)}
+          >
+            {categoryText(code, lang)}
+          </button>
+        ))}
+      </div>
+      <div className="barActions">
         <input
           type="search"
           placeholder={j(lang, "query")}
@@ -132,125 +269,287 @@ export function OfficerMap({
           value={q.search}
           onChange={(e) => q.setSearch(e.target.value)}
         />
-        <select
-          aria-label={k.urgency}
-          value={q.urgency}
-          onChange={(e) => q.setUrgency(e.target.value)}
-        >
-          <option value="">{k.urgency}</option>
-          {["low", "normal", "high"].map((v) => (
-            <option key={v} value={v}>
-              {urgencyText(v, lang)}
-            </option>
-          ))}
-        </select>
-        <button aria-expanded={details} onClick={() => expand(!details)}>
-          {k.insights}
-        </button>
-        <div className="segment">
-          {(wide ? ["map", "split", "list"] : ["map", "list"]).map((v) => (
-            <button
-              key={v}
-              aria-pressed={view === v}
-              onClick={() => {
-                change(v);
-                toggle(false);
-              }}
-            >
-              {k[v]}
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className="segment queueFilters">
-        {q.tabs.map((tab) => (
-          <button
-            key={tab.key}
-            aria-pressed={q.filter === tab.key}
-            onClick={() => {
-              q.setFilter(tab.key);
-              toggle(false);
-            }}
-          >
-            {j(lang, tab.key)} · {tab.count}
-          </button>
-        ))}
         <button
-          aria-pressed={only}
+          type="button"
+          className="darkPill"
+          aria-pressed={view === "list"}
           onClick={() => {
-            const nextOnly = !only;
-            toggle(nextOnly);
-            if (nextOnly) change("list");
+            change(view === "list" ? (wide ? "split" : "map") : "list");
+            toggle(false);
           }}
         >
-          {k.unpinned} · {unpinned.length}
+          {view === "list" ? <MapIcon /> : <List />}
+          {view === "list" ? k.map : k.list}
         </button>
-        <span className="pinLegend" aria-label="Pin colors">
-          <i className="dot red" /> {k.legendHigh}
-          <i className="dot yellow" /> {k.legendNormal}
-          <i className="dot green" /> {k.legendLow}
-        </span>
-      </div>
-      {details && (
-        <Drawer lang={lang} title={k.insights} close={() => expand(false)}>
-          <QueueCharts c={c} lang={lang} rows={q.rows} />
-          {tools}
-        </Drawer>
-      )}
-      <div className={"caseViews " + view}>
-        {view !== "list" && (
-          <CivicMap
-            lang={lang}
-            online={c.online}
-            markers={markers}
-            selected={id}
-            onOpen={select}
-          />
-        )}
-        {view !== "map" && (
-          <div className="caseList">
-            {!rows.length && j(lang, "none")}
-            {rows.map((r) => (
-              <button
-                key={r.ref}
-                aria-pressed={r === ticket}
-                ref={(el) => {
-                  if (el && r === ticket)
-                    el.scrollIntoView({ block: "nearest" });
-                }}
-                onClick={() => select(r.ref)}
-              >
-                <small>
-                  {r.ref} · {zoneText(r.zone, lang)}
-                </small>
-                <strong>
-                  {categoryText(r.category, lang)} ·{" "}
-                  {urgencyText(r.urgency ?? "unknown", lang)}
-                </strong>
-                <span>{r.location?.locality || r.description}</span>
-                <small>
-                  {statusLabel(r.state, lang)}{" "}
-                  {!["CLOSED", "RESOLVED"].includes(r.state) &&
-                    Date.parse(r.deadline) < Date.now() &&
-                    " · " + j(lang, "delayed")}{" "}
-                  {!coordinates(r) && " · " + k.unpinned}
-                </small>
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-      {ticket && (
-        <Drawer
-          lang={lang}
-          title={ticket.ref}
-          close={() => select("")}
-          next={next}
+        <button
+          type="button"
+          className="iconSquare"
+          aria-label={k.urgency}
+          aria-expanded={filterOpen}
+          onClick={() => setFilterOpen(!filterOpen)}
         >
-          {c.error && <p role="alert">{c.error}</p>}
-          {children(ticket)}
-        </Drawer>
+          <SlidersHorizontal />
+        </button>
+      </div>
+      {filterOpen && (
+        <div className="filterPop">
+          <label>
+            {k.urgency}
+            <select
+              aria-label={k.urgency}
+              value={q.urgency}
+              onChange={(e) => q.setUrgency(e.target.value)}
+            >
+              <option value="">{j(lang, "all")}</option>
+              {["low", "normal", "high"].map((v) => (
+                <option key={v} value={v}>
+                  {urgencyText(v, lang)}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            onClick={() => {
+              setFilterOpen(false);
+              expand(true);
+            }}
+          >
+            <BarChart3 /> {k.insights}
+          </button>
+        </div>
       )}
+    </div>
+  );
+  const bottomBar = (
+    <div className="mapStatusBar">
+      {q.tabs.map((tab) => (
+        <button
+          type="button"
+          key={tab.key}
+          aria-pressed={q.filter === tab.key && !only}
+          onClick={() => {
+            q.setFilter(tab.key);
+            toggle(false);
+          }}
+        >
+          <i className={"statusDot " + tab.key} />
+          {j(lang, tab.key)} {tab.count}
+        </button>
+      ))}
+      <button
+        type="button"
+        title={k.unpinned}
+        aria-pressed={only}
+        onClick={() => {
+          const nextOnly = !only;
+          toggle(nextOnly);
+          if (nextOnly) change("list");
+        }}
+      >
+        <i className="statusDot approx" />
+        {k.unpinnedShort} {unpinned.length}
+      </button>
+    </div>
+  );
+  const popover = ticket ? (
+    <>
+      <div className="popHead">
+        <div>
+          <strong>{ticket.ref}</strong>
+          <div className="pillRow">
+            <span className={"sevPill " + sevClass(ticket)}>
+              {late(ticket)
+                ? j(lang, "delayed")
+                : urgencyText(ticket.urgency ?? "unknown", lang)}
+            </span>
+            <span className="kvChip outline">
+              {statusLabel(ticket.state, lang)}
+            </span>
+          </div>
+        </div>
+        <button
+          type="button"
+          className="iconBtn"
+          aria-label={k.dismiss}
+          onClick={() => select("")}
+        >
+          <X />
+        </button>
+      </div>
+      <TicketMeta r={ticket} lang={lang} compact />
+    </>
+  ) : undefined;
+  return (
+    <section className="officerShell">
+      <nav className="officerRail" aria-label={j(lang, "queue")}>
+        <button
+          type="button"
+          aria-pressed={view === "list" && !only}
+          onClick={() => {
+            change("list");
+            toggle(false);
+          }}
+        >
+          <List />
+          <span>{k.list}</span>
+        </button>
+        <button
+          type="button"
+          aria-pressed={view !== "list"}
+          onClick={() => {
+            change(wide ? "split" : "map");
+            toggle(false);
+          }}
+        >
+          <MapIcon />
+          <span>{k.map}</span>
+        </button>
+        <button
+          type="button"
+          aria-pressed={only}
+          title={`${k.unpinned} (${unpinned.length})`}
+          onClick={() => {
+            toggle(!only);
+            if (!only) change("list");
+          }}
+        >
+          <MapPin />
+          <span>{k.unpinnedShort}</span>
+          {unpinned.length > 0 && (
+            <b className="railBadge">{unpinned.length}</b>
+          )}
+        </button>
+        <button
+          type="button"
+          aria-expanded={details}
+          onClick={() => expand(!details)}
+        >
+          <BarChart3 />
+          <span>{k.insightsShort}</span>
+        </button>
+      </nav>
+      <div className="officerStage">
+        {details && (
+          <Drawer lang={lang} title={k.insights} close={() => expand(false)}>
+            <QueueCharts c={c} lang={lang} rows={q.rows} />
+            {tools}
+          </Drawer>
+        )}
+        <div
+          className={"caseViews " + view + (ticket && wide ? " hasTicket" : "")}
+        >
+          {ticket && wide && (
+            <aside role="dialog" aria-label={ticket.ref} className="smartCard">
+              <div className="smartHead">
+                <div>
+                  <h2>{ticket.ref}</h2>
+                  <div className="pillRow">
+                    <span className={"sevPill " + sevClass(ticket)}>
+                      {late(ticket)
+                        ? j(lang, "delayed")
+                        : urgencyText(ticket.urgency ?? "unknown", lang)}
+                    </span>
+                    <span className="kvChip outline">
+                      {statusLabel(ticket.state, lang)}
+                    </span>
+                  </div>
+                </div>
+                <div className="row">
+                  <button
+                    type="button"
+                    className="iconBtn"
+                    aria-label={k.previousCase}
+                    onClick={() => next(-1)}
+                  >
+                    ↑
+                  </button>
+                  <button
+                    type="button"
+                    className="iconBtn"
+                    aria-label={k.nextCase}
+                    onClick={() => next(1)}
+                  >
+                    ↓
+                  </button>
+                  <button
+                    type="button"
+                    className="iconBtn"
+                    aria-label={k.dismiss}
+                    onClick={() => select("")}
+                  >
+                    <X />
+                  </button>
+                </div>
+              </div>
+              <div className="smartScroll">
+                {c.error && <p role="alert">{c.error}</p>}
+                <TicketMeta r={ticket} lang={lang} />
+                <div className="smartBody">{children(ticket)}</div>
+              </div>
+            </aside>
+          )}
+          {view !== "list" && (
+            <CivicMap
+              lang={lang}
+              online={c.online}
+              markers={markers}
+              selected={id}
+              onOpen={select}
+              topBar={topBar}
+              bottomBar={bottomBar}
+              popover={wide && view !== "list" ? popover : undefined}
+            />
+          )}
+          {(view === "list" || (view === "split" && !ticket)) && (
+            <div className="caseList">
+              {view === "list" && topBar}
+              {!rows.length && <p className="emptyNote">{j(lang, "none")}</p>}
+              {rows.map((r) => (
+                <button
+                  key={r.ref}
+                  aria-pressed={r === ticket}
+                  ref={(el) => {
+                    if (el && r === ticket)
+                      el.scrollIntoView({ block: "nearest" });
+                  }}
+                  onClick={() => select(r.ref)}
+                >
+                  <div className="row wrap">
+                    <span className={"sevPill " + sevClass(r)}>
+                      {late(r)
+                        ? j(lang, "delayed")
+                        : urgencyText(r.urgency ?? "unknown", lang)}
+                    </span>
+                    <small>
+                      {r.ref} · {zoneText(r.zone, lang)}
+                    </small>
+                  </div>
+                  <strong>{categoryText(r.category, lang)}</strong>
+                  <span>{r.location?.locality || r.description}</span>
+                  <small>
+                    {statusLabel(r.state, lang)}
+                    {!coordinates(r) && " · " + k.unpinned}
+                  </small>
+                </button>
+              ))}
+              {view === "list" && bottomBar}
+            </div>
+          )}
+        </div>
+        {ticket && !wide && (
+          <Drawer
+            lang={lang}
+            title={ticket.ref}
+            close={() => select("")}
+            next={next}
+          >
+            {c.error && <p role="alert">{c.error}</p>}
+            <TicketMeta r={ticket} lang={lang} />
+            {children(ticket)}
+          </Drawer>
+        )}
+      </div>
     </section>
   );
 }

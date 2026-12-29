@@ -1,4 +1,5 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
+import { Crosshair, Layers, Minus, Plus, RotateCcw } from "lucide-react";
 import {
   attribution,
   mapCopy,
@@ -15,7 +16,13 @@ declare const __MAP_TILES__: {
   maxZoom: number;
 };
 
-export function CivicMap(props: MapProps) {
+export function CivicMap(
+  props: MapProps & {
+    topBar?: ReactNode;
+    bottomBar?: ReactNode;
+    popover?: ReactNode;
+  },
+) {
   const m = useMap(props, locate, __MAP_TILES__),
     { view, unit, px } = m;
   const svg = useRef<SVGSVGElement>(null),
@@ -30,6 +37,9 @@ export function CivicMap(props: MapProps) {
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
+  const selectedGroup = props.selected
+    ? m.groups.find((g) => g.items.some((i) => i.id === props.selected))
+    : undefined;
   return (
     <section className="civicMap">
       <svg
@@ -83,8 +93,8 @@ export function CivicMap(props: MapProps) {
             <path
               key={t.zone}
               d={m.satellite ? projectPath(t.path) : t.path}
-              fill={m.satellite ? "none" : "#f7f6eb"}
-              stroke={m.satellite ? "white" : "#688983"}
+              fill={m.satellite ? "none" : "#f7f7f4"}
+              stroke={m.satellite ? "white" : "#cbd5d2"}
               strokeWidth={unit}
             />
           ))}
@@ -103,7 +113,7 @@ export function CivicMap(props: MapProps) {
                 cx={m.mx}
                 cy={m.my}
                 r={m.radius}
-                fill="#106adc33"
+                fill="#106adc26"
                 stroke="#12509d"
                 strokeWidth={unit}
               />
@@ -119,6 +129,7 @@ export function CivicMap(props: MapProps) {
           )}
         </svg>
       </svg>
+      {props.topBar && <div className="mapTopBar">{props.topBar}</div>}
       {m.groups.map(({ items, x, y }) => {
         const pin = clusterTone(items),
           approx = Boolean(items[0].approximate),
@@ -131,13 +142,17 @@ export function CivicMap(props: MapProps) {
               Math.hypot(g.x - x, g.y - y) / unit < 42,
           );
         const leftPx =
-          (x - view.left) / unit - px / 2 + (overlapsExact ? 44 : 0);
+          (x - view.left) / unit - px / 2 + (overlapsExact ? 46 : 0);
         const topPx = (y - view.top) / unit - px / 2;
         return (
           <button
             type="button"
             key={pin.id}
-            className={"mapPoint" + (approx ? " approx" : "")}
+            className={
+              "mapPoint" +
+              (approx ? " approx" : "") +
+              (active ? " teardrop" : "")
+            }
             aria-label={pin.label}
             title={
               items.length > 1 ? `${items.length} · ${pin.label}` : pin.label
@@ -147,64 +162,102 @@ export function CivicMap(props: MapProps) {
             disabled={!props.onOpen}
             style={{
               pointerEvents: props.onOpen ? "auto" : "none",
-              zIndex: approx ? 1 : 3,
+              zIndex: active ? 5 : approx ? 1 : 3,
               left: "calc(50% + " + leftPx + "px)",
               top: "calc(50% + " + topPx + "px)",
-              background: active ? "#13262d" : pin.color,
-              color: active ? "#ffffff" : (pin.ink ?? "#ffffff"),
+              background: pin.color,
+              color: pin.ink ?? "#ffffff",
+              boxShadow: active
+                ? `0 0 0 7px color-mix(in srgb, ${pin.color} 28%, transparent), 0 8px 20px #0f172a45`
+                : `0 0 0 5px color-mix(in srgb, ${pin.color} 22%, transparent), 0 2px 6px #0f172a2e`,
             }}
             onClick={() => m.open(items)}
           >
-            {items.length > 1 ? items.length : pin.symbol}
+            <span>{items.length > 1 ? items.length : pin.symbol}</span>
           </button>
         );
       })}
-      <div className="mapDock">
-        {m.enabled &&
-          [copy[1], copy[0], k.hybrid].map((title, i) => (
-            <button
-              type="button"
-              key={title}
-              aria-pressed={i === m.layer}
-              onClick={() => m.change(i)}
-            >
-              {title}
-            </button>
-          ))}
-        <button type="button" aria-label={copy[3]} onClick={() => m.zoom(0.5)}>
-          +
+      {props.popover && selectedGroup && (
+        <div
+          className="pinPopover"
+          role="region"
+          aria-label={props.selected}
+          style={{
+            left: `clamp(12px, calc(50% + ${(selectedGroup.x - view.left) / unit - px / 2 + 28}px), calc(100% - 348px))`,
+            top: `clamp(72px, calc(50% + ${(selectedGroup.y - view.top) / unit - px / 2 + 12}px), calc(100% - 290px))`,
+          }}
+        >
+          {props.popover}
+        </div>
+      )}
+      <div className="mapDock" aria-label={k.map}>
+        {m.enabled && (
+          <button
+            type="button"
+            aria-label={
+              m.layer === 0 ? copy[0] : m.layer === 1 ? k.hybrid : copy[1]
+            }
+            title={m.layer === 0 ? copy[0] : m.layer === 1 ? k.hybrid : copy[1]}
+            aria-pressed={m.layer > 0}
+            onClick={() => m.change((m.layer + 1) % 3)}
+          >
+            <Layers />
+          </button>
+        )}
+        <button
+          type="button"
+          aria-label={copy[3]}
+          title={copy[3]}
+          onClick={() => m.zoom(0.5)}
+        >
+          <Plus />
         </button>
-        <button type="button" aria-label={copy[4]} onClick={() => m.zoom(2)}>
-          −
+        <button
+          type="button"
+          aria-label={copy[4]}
+          title={copy[4]}
+          onClick={() => m.zoom(2)}
+        >
+          <Minus />
         </button>
-        <button type="button" aria-label={copy[5]} onClick={m.reset}>
-          ↺
+        <button
+          type="button"
+          aria-label={copy[5]}
+          title={copy[5]}
+          onClick={m.reset}
+        >
+          <RotateCcw />
         </button>
         <button
           type="button"
           aria-label={m.gps.error ? k.retry + " · " + k.useGps : k.useGps}
+          title={m.gps.error ? k.retry : k.useGps}
           disabled={m.gps.busy}
           onClick={m.locateMe}
         >
-          {m.gps.error ? k.retry : k.useGps}
+          <Crosshair />
         </button>
       </div>
-      <small className="mapCredit">
-        {m.gps.error || "↑ N"} ·{" "}
-        <span
-          style={{
-            display: "inline-block",
-            width: px * 0.2,
-            borderBottom: "2px solid",
-          }}
-        >
-          {m.scale}
-        </span>{" "}
-        {m.satellite && __MAP_TILES__.attribution
-          ? __MAP_TILES__.attribution + " · "
-          : ""}
-        {attribution}
-      </small>
+      <div className="mapFooter">
+        {props.bottomBar}
+        <small className="mapCredit">
+          {m.gps.error || "▲ N"} ·{" "}
+          <span
+            style={{
+              display: "inline-block",
+              minWidth: Math.min(90, Math.max(40, px * 0.14)),
+              textAlign: "center",
+              borderBottom: "2px solid",
+            }}
+          >
+            {m.scale}
+          </span>{" "}
+          {m.satellite && __MAP_TILES__.attribution
+            ? __MAP_TILES__.attribution + " · "
+            : ""}
+          {attribution}
+        </small>
+      </div>
       {!!m.stack.length && (
         <div className="mapStack">
           <button onClick={() => m.show([])}>{k.dismiss}</button>

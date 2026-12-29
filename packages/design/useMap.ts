@@ -239,14 +239,16 @@ export function coordinates(r: Ticket) {
     : undefined;
 }
 function pinTone(r: Ticket, late: boolean) {
-  // High-contrast traffic-light scheme: red = overdue/high, yellow = normal/pending,
-  // green = low/resolved, slate = closed.
+  // Reference-inspired severity rings: red = overdue, orange = high urgency,
+  // yellow = normal/pending, green = low/resolved, slate = closed.
   if (r.state === "CLOSED")
-    return { color: "#475569", ink: "#ffffff", symbol: "✓", priority: 0 };
+    return { color: "#64748b", ink: "#ffffff", symbol: "✓", priority: 0 };
   if (r.state === "RESOLVED")
     return { color: "#15803d", ink: "#ffffff", symbol: "?", priority: 1 };
-  if (late || r.urgency === "high")
-    return { color: "#c62828", ink: "#ffffff", symbol: "!", priority: 3 };
+  if (late)
+    return { color: "#dc2626", ink: "#ffffff", symbol: "!", priority: 4 };
+  if (r.urgency === "high")
+    return { color: "#ea580c", ink: "#ffffff", symbol: "!", priority: 3 };
   if (r.urgency === "low")
     return {
       color: "#15803d",
@@ -255,7 +257,7 @@ function pinTone(r: Ticket, late: boolean) {
       priority: 1,
     };
   return {
-    color: "#f59e0b",
+    color: "#eab308",
     ink: "#1b1f23",
     symbol: r.state === "IN_PROGRESS" ? "→" : "•",
     priority: 2,

@@ -3070,3 +3070,624 @@ textarea::placeholder {
     height: 44px;
   }
 }
+
+/* Reference-inspired Officer Map Workspace (CivicResolve fonts & tokens) */
+.officerShell {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  background: var(--bg);
+}
+.officerRail {
+  width: 68px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 6px;
+  background: var(--paper);
+  border-right: 1px solid var(--edge);
+}
+.officerRail button {
+  position: relative;
+  width: 54px;
+  min-height: 52px;
+  padding: 6px 4px;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  border-radius: 12px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--mute);
+  text-align: center;
+}
+.officerRail button[aria-pressed="true"],
+.officerRail button[aria-expanded="true"] {
+  color: var(--ink);
+  background: var(--soft);
+}
+.officerRail button[aria-pressed="true"]::before {
+  content: "";
+  position: absolute;
+  left: -6px;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--t);
+}
+.officerRail svg {
+  width: 19px;
+  height: 19px;
+}
+.railBadge {
+  position: absolute;
+  top: 4px;
+  right: 5px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #eab308;
+  color: #1b1f23;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 16px;
+  text-align: center;
+}
+.officerStage {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 10px;
+}
+.officerStage .caseViews {
+  flex: 1;
+  min-height: 0;
+  gap: 10px;
+}
+.officerStage .caseViews.split.hasTicket {
+  grid-template-columns: minmax(340px, 390px) minmax(0, 1fr);
+}
+.officerStage .caseViews.split:not(.hasTicket) {
+  grid-template-columns: minmax(0, 1.85fr) minmax(260px, 1fr);
+}
+.officerStage .caseViews > .civicMap {
+  border-radius: 18px;
+  box-shadow: 0 2px 14px #0f172a0f;
+}
+.officerStage .caseViews > .civicMap > svg {
+  background: #f0f2ef;
+}
+.dark .officerStage .caseViews > .civicMap > svg {
+  background: #dce3e0;
+}
+.smartCard .civicMap,
+.smartCard .completion .civicMap {
+  height: 260px;
+  min-height: 260px;
+  flex-shrink: 0;
+  border-radius: 14px;
+}
+.smartCard .civicMap > svg {
+  background: #f0f2ef;
+}
+.smartCard .civicMap .mapDock {
+  top: 8px;
+  left: auto;
+  right: 8px;
+  bottom: auto;
+  flex-direction: row;
+  gap: 4px;
+  padding: 3px;
+}
+.smartCard .civicMap .mapDock button {
+  width: 34px;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  justify-content: center;
+}
+.smartCard .civicMap .mapFooter {
+  bottom: 6px;
+  left: 6px;
+  right: 6px;
+  flex-direction: row;
+  align-items: center;
+}
+
+/* Floating top category filter bar */
+.mapTopBar {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  right: 12px;
+  z-index: 6;
+  pointer-events: none;
+}
+.floatingFilters {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  pointer-events: auto;
+}
+.catPills {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 6px;
+  padding: 5px;
+  border-radius: 14px;
+  background: var(--paper);
+  border: 1px solid var(--edge);
+  box-shadow: 0 4px 16px #0f172a14;
+  overflow: auto;
+  white-space: nowrap;
+}
+.catPills .chip {
+  min-height: 34px;
+  padding: 5px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--mute);
+  background: transparent;
+  border: 1px solid transparent;
+  flex-shrink: 0;
+}
+.catPills .chip.active {
+  color: var(--ink);
+  background: var(--soft);
+  border-color: var(--ink);
+}
+.barActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px;
+  border-radius: 14px;
+  background: var(--paper);
+  border: 1px solid var(--edge);
+  box-shadow: 0 4px 16px #0f172a14;
+}
+.barActions input[type="search"] {
+  min-height: 34px;
+  height: 34px;
+  width: clamp(130px, 16vw, 220px);
+  padding: 4px 10px;
+  border-radius: 9px;
+  font-size: 13px;
+}
+.darkPill {
+  min-height: 34px;
+  padding: 5px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  background: #182e32;
+  color: #ffffff;
+  white-space: nowrap;
+}
+.dark .darkPill {
+  background: var(--t);
+  color: #0e1c1f;
+}
+.darkPill:hover {
+  opacity: 0.92;
+  background: #182e32;
+}
+.dark .darkPill:hover {
+  background: var(--t);
+}
+.iconSquare {
+  min-height: 34px;
+  width: 34px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 10px;
+  border: 1px solid var(--edge);
+  background: var(--paper);
+  color: var(--ink);
+}
+.filterPop {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 12;
+  display: grid;
+  gap: 8px;
+  min-width: 210px;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--paper);
+  border: 1px solid var(--edge);
+  box-shadow: 0 10px 28px #0f172a24;
+}
+.filterPop label {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--mute);
+}
+
+/* Circular severity pins & active teardrop */
+.officerStage .civicMap .mapPoint {
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  border: 2.5px solid #ffffff;
+  font-size: 13px;
+  font-weight: 800;
+}
+.officerStage .civicMap .mapPoint.approx {
+  border-style: dashed;
+  border-color: #1b1f23;
+}
+.officerStage .civicMap .mapPoint.teardrop {
+  width: 38px;
+  height: 38px;
+  min-height: 38px;
+  border-radius: 50% 50% 50% 0;
+  transform: translate(-50%, -88%) rotate(-45deg);
+  outline: none;
+}
+.officerStage .civicMap .mapPoint.teardrop > span {
+  transform: rotate(45deg);
+  display: inline-block;
+}
+
+/* Vertical floating map control dock (bottom-right of main map only) */
+.officerStage .caseViews > .civicMap > .mapDock {
+  top: auto;
+  left: auto;
+  right: 12px;
+  bottom: 86px;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 4px 16px #0f172a1c;
+}
+.officerStage .caseViews > .civicMap > .mapDock button {
+  width: 38px;
+  min-width: 38px;
+  min-height: 38px;
+  padding: 0;
+  border-radius: 0;
+  justify-content: center;
+  border-bottom: 1px solid var(--edge);
+  background: var(--paper);
+  color: var(--ink);
+}
+.officerStage .caseViews > .civicMap > .mapDock button:last-child {
+  border-bottom: 0;
+}
+.officerStage .caseViews > .civicMap > .mapDock button[aria-pressed="true"] {
+  background: var(--soft);
+  color: var(--t);
+}
+
+/* Bottom status strip & attribution (SmartRoad stacked footer) */
+.mapFooter {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  z-index: 6;
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: flex-end;
+  gap: 6px;
+  pointer-events: none;
+}
+.mapFooter > * {
+  pointer-events: auto;
+}
+.mapFooter .mapCredit {
+  position: static;
+  margin-left: auto;
+  max-width: calc(100% - 12px);
+  padding: 4px 10px;
+  font-size: 11px;
+  border-radius: 999px;
+  box-shadow: 0 2px 10px #0f172a12;
+}
+.mapStatusBar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 5px;
+  border-radius: 999px;
+  background: var(--paper);
+  border: 1px solid var(--edge);
+  box-shadow: 0 4px 16px #0f172a14;
+  max-width: 100%;
+  overflow-x: auto;
+  white-space: nowrap;
+  align-self: flex-end;
+}
+.mapStatusBar button {
+  min-height: 26px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--mute);
+  gap: 4px;
+  flex-shrink: 0;
+}
+.mapStatusBar button[aria-pressed="true"] {
+  background: var(--soft);
+  color: var(--ink);
+}
+.statusDot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #64748b;
+}
+.statusDot.all {
+  background: var(--ink);
+}
+.statusDot.delayed {
+  background: #dc2626;
+}
+.statusDot.working {
+  background: #ea580c;
+}
+.statusDot.open {
+  background: #eab308;
+}
+.statusDot.waiting {
+  background: #15803d;
+}
+.statusDot.closed {
+  background: #64748b;
+}
+.statusDot.approx {
+  background: transparent;
+  border: 1.5px dashed var(--ink);
+}
+
+/* Floating pin popover inside map */
+.pinPopover {
+  position: absolute;
+  z-index: 8;
+  width: 286px;
+  max-width: calc(100% - 24px);
+  padding: 14px;
+  border-radius: 16px;
+  background: var(--paper);
+  border: 1px solid var(--edge);
+  box-shadow: 0 12px 32px #0f172a26;
+  display: grid;
+  gap: 10px;
+}
+.popHead,
+.smartHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.smartHead h2 {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  margin: 0;
+}
+.pillRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+.sevPill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.sevPill.sev-overdue {
+  background: #fee2e2;
+  color: #991b1b;
+}
+.sevPill.sev-high {
+  background: #ffedd5;
+  color: #9a3412;
+}
+.sevPill.sev-normal {
+  background: #fef9c3;
+  color: #854d0e;
+}
+.sevPill.sev-low {
+  background: #dcfce7;
+  color: #166534;
+}
+.dark .sevPill.sev-overdue {
+  background: #450a0a;
+  color: #fca5a5;
+}
+.dark .sevPill.sev-high {
+  background: #431407;
+  color: #fdba74;
+}
+.dark .sevPill.sev-normal {
+  background: #422006;
+  color: #fde047;
+}
+.dark .sevPill.sev-low {
+  background: #052e16;
+  color: #86efac;
+}
+
+/* Docked left ticket card */
+.smartCard {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--paper);
+  border: 1px solid var(--edge);
+  border-radius: 18px;
+  box-shadow: 0 6px 24px #0f172a12;
+  overflow: hidden;
+}
+.smartHead {
+  padding: 16px 16px 12px;
+  border-bottom: 1px solid var(--edge);
+}
+.smartScroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 14px 16px 20px;
+  display: grid;
+  gap: 14px;
+  align-content: start;
+}
+.kvGroup {
+  display: grid;
+  gap: 10px;
+}
+.kvCard {
+  background: var(--soft);
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  padding: 10px 12px;
+  display: grid;
+  gap: 8px;
+}
+.kvRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+}
+.kvRow > span:first-child {
+  color: var(--mute);
+  flex-shrink: 0;
+}
+.kvVal {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.kvChip {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--paper);
+  color: var(--ink);
+  border: 1px solid var(--edge);
+}
+.kvChip.outline {
+  border-color: color-mix(in srgb, var(--ink) 45%, transparent);
+}
+.iconBtn {
+  min-height: 28px;
+  width: 28px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 8px;
+  color: var(--mute);
+}
+.iconBtn svg {
+  width: 15px;
+  height: 15px;
+}
+.smartBody {
+  display: grid;
+  gap: 12px;
+}
+.smartBody .staffCase {
+  border: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+.smartBody details {
+  border-top: 1px solid var(--edge);
+  padding-top: 10px;
+}
+.smartBody summary {
+  color: var(--t);
+  font-weight: 600;
+  cursor: pointer;
+}
+.officerStage .caseList {
+  padding: 12px;
+  border-radius: 18px;
+  display: grid;
+  gap: 8px;
+  align-content: start;
+}
+.officerStage .caseList .floatingFilters {
+  margin-bottom: 4px;
+}
+.officerStage .caseList .mapStatusBar {
+  margin-top: 4px;
+  width: fit-content;
+}
+.officerStage .caseList > button {
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  padding: 12px 14px;
+  background: var(--paper);
+}
+.officerStage .caseList > button[aria-pressed="true"] {
+  background: var(--soft);
+  color: var(--ink);
+  border-color: var(--t);
+}
+.officerStage .caseList > button[aria-pressed="true"] small {
+  color: var(--mute);
+}
+.emptyNote {
+  padding: 16px;
+  color: var(--mute);
+}
+@media (max-width: 1023px) {
+  .officerRail {
+    display: none;
+  }
+  .officerStage {
+    padding: 6px;
+  }
+  .officerStage .caseViews > .civicMap > .mapDock {
+    bottom: 84px;
+  }
+  .officerStage .mapFooter {
+    gap: 4px;
+  }
+  .officerStage .mapStatusBar {
+    width: 100%;
+    align-self: stretch;
+  }
+  .officerStage .civicMap .mapPoint {
+    width: 38px;
+    height: 38px;
+    min-height: 38px;
+  }
+}

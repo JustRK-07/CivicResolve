@@ -133,6 +133,9 @@ try {
       await shot("dark");
       await page.getByRole("button", { name: "Theme" }).click();
       if (process.env.TEST_TILES) {
+        await page
+          .getByRole("button", { name: "Satellite", exact: true })
+          .click();
         await page.getByRole("button", { name: "Hybrid", exact: true }).click();
         await page.locator(".civicMap image").first().waitFor();
         await page.waitForTimeout(300);
@@ -153,9 +156,11 @@ try {
           .getByRole("button", { name: "Reset map", exact: true })
           .click();
       }
+      const png = await page.locator(".caseList").screenshot();
       await page.locator('.mapPoint[aria-label^="CR-1045"]').click();
       const drawer = page.getByRole("dialog");
-      const png = await page.locator(".caseList").screenshot();
+      assert.equal(await drawer.count(), 1);
+      await page.locator(".pinPopover").waitFor();
       await drawer.locator("input[type=file]").setInputFiles({
         name: "proof.png",
         mimeType: "image/png",
