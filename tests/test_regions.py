@@ -366,10 +366,26 @@ def test_alembic_upgrade_downgrade(tmp_path):
         assert r.returncode == 0, r.stderr
 
     run("upgrade", "head")
-    run("downgrade", "-1")
-    run("upgrade", "head")
     import sqlite3
 
+    def location_columns():
+        with sqlite3.connect(db) as conn:
+            assert not conn.execute("pragma foreign_key_check").fetchall()
+            return {r[1] for r in conn.execute("pragma table_info(completion_photos)")}
+
+    fields = {
+        "lat",
+        "lon",
+        "accuracy_m",
+        "location_source",
+        "captured_at",
+        "distance_to_case_m",
+        "geotag_mismatch",
+    }
+    assert fields <= location_columns()
+    run("downgrade", "-1")
+    assert not fields & location_columns()
+    run("upgrade", "head")
     con = sqlite3.connect(db)
     tables = {
         r[0] for r in con.execute("select name from sqlite_master where type='table'")
@@ -379,7 +395,7 @@ def test_alembic_upgrade_downgrade(tmp_path):
     assert {"incident_support", "completion_photos"} <= tables
     assert {"telegram_links", "telegram_offsets"} <= tables
     assert {"repair_checks", "local_recognition"} <= tables
-    assert ver == "36f735ac91c2"
+    assert ver == "ab289ce42a71"
     con.execute("""insert into audit(id,created,actor,trace,decision,seq,previous,checksum)
         values('a',CURRENT_TIMESTAMP,'staff','t','{}',1,'start','end')""")
     for stmt in (
@@ -466,4 +482,5 @@ async def test_unknown_catalogue_service_routes_from_imported_data(client, tmp_p
     assert reply.status_code == 200
     draft = reply.json()["draft"]
     assert draft["category"] == code and draft["zone"] == "Riverbend"
-    assert set(draft["missing"]) == {"urgency", "affected"}
+    assert draft["missing"] == ["affected"]
+    assert draft["urgency"] == "normal"

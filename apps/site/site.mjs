@@ -1,3 +1,4 @@
+import { areaPreview } from "./area-preview.mjs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
@@ -159,6 +160,7 @@ export function render(locale, files) {
        `<article>${icon(ic)}<h3>${title}</h3><p>${desc}</p></article>`,
    )
    .join("")}</div></div></section>
+ ${areaPreview(lang)}
  <section class="wrap section" id="downloads"><div class="kicker">${get}</div><h2>${t("Choose your device", "तुमचे उपकरण निवडा", "अपना डिवाइस चुनें")}</h2>
  <p>${t("CivicResolve is a demo. Use sample data only. Reports do not reach municipal services.", "ही चाचणी आवृत्ती आहे. नमुना माहितीच वापरा. तक्रारी नगरपालिकेला पाठवल्या जात नाहीत.", "यह डेमो है। केवल नमूना डेटा इस्तेमाल करें। शिकायतें नगरपालिका को नहीं भेजी जातीं।")}</p>
  <div class="grid downloads">

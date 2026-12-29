@@ -18,6 +18,7 @@ from .db import Audit, Current, database, now, sessions, utc
 from .domain import RateLimited
 from .metrics import latency, requests
 from .metrics import router as metrics_router
+from .news import router as news_router
 from .participation import router as participation_router
 from .regions import router as regions_router
 from .sync import router as sync_router
@@ -146,3 +147,4 @@ app.include_router(tools_router)
 app.include_router(sync_router)
 app.include_router(thread_router)
 app.include_router(regions_router)
+app.include_router(news_router)

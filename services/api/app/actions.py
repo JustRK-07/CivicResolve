@@ -398,7 +398,7 @@ async def escalate_due(db, c, at):
             )
 
 
-async def reopen(db, c, cat, reason, actor):
+async def reopen(db, c, cat, reason, actor, *, preserve_deadline=False):
     _, dept = await mapping(db, c.pack, c.details)
 
     await db.execute(
@@ -411,7 +411,8 @@ async def reopen(db, c, cat, reason, actor):
         .values(result="superseded", decided=now())
     )
     c.episode += 1
-    c.deadline = now() + timedelta(hours=cat.hours)
+    if not preserve_deadline:
+        c.deadline = now() + timedelta(hours=cat.hours)
     await status(db, c, "REOPENED", actor)
     role = "reviewer" if c.restricted else "supervisor"
     await record(db, c, "closure_alert", dict(reason=reason, role=role, simulated=True))

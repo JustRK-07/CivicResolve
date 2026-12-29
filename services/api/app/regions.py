@@ -41,6 +41,7 @@ from .domain import (
     previous,
     require,
 )
+from .geo import ZONE_ALIASES, snap_pin
 from .privacy import mask
 
 router = APIRouter(prefix="/api/v1")
@@ -50,27 +51,6 @@ SEVERITY_RANK = {s: i for i, s in enumerate(SEVERITIES)}
 STATUSES = ("SCHEDULED", "IN_PROGRESS", "DELAYED", "RESOLVED", "CANCELLED")
 CLOSED_STATES = ("RESOLVED", "CLOSED")
 K_ANONYMITY = 3
-
-# Approximate Marathi/Hindi transliterations for the 16 Nanded talukas.
-# Display-only aliases; canonical zone strings come from the active pack.
-ZONE_ALIASES = {
-    "Nanded": ("नांदेड",),
-    "Ardhapur": ("अर्धापूर", "अर्धापुर"),
-    "Mudkhed": ("मुदखेड",),
-    "Bhokar": ("भोकर",),
-    "Biloli": ("बिलोली",),
-    "Degloor": ("देगलूर", "देगळूर"),
-    "Kandhar": ("कंधार",),
-    "Loha": ("लोहा",),
-    "Naigaon": ("नायगाव", "नायगांव"),
-    "Hadgaon": ("हदगाव", "हदगांव"),
-    "Kinwat": ("किनवट",),
-    "Mahur": ("महूर",),
-    "Dharmabad": ("धर्माबाद",),
-    "Umri": ("उमरी",),
-    "Himayatnagar": ("हिमायतनगर",),
-    "Mukhed": ("मुखेड",),
-}
 
 REGION_INTENT = re.compile(
     r"(?:what(?:'s| is| are)? (?:going on|happening|happened)|\bnews\b|"
@@ -291,6 +271,77 @@ async def _verifiers(db, ids):
     return {u.id: u for u in await db.scalars(select(User).where(User.id.in_(ids)))}
 
 
+async def _pin_clusters(db, pack):
+    """Public pin clusters: snapped grid cells, k>=3, protected cases excluded."""
+    rows = (
+        await db.execute(
+            select(
+                Department.zone,
+                Category.code,
+                Category.policy_data,
+                Case.state,
+                Case.owner,
+                Case.lat,
+                Case.lon,
+            )
+            .select_from(Case)
+            .join(Category, Case.category == Category.id)
+            .join(Department, Category.department == Department.id)
+            .where(
+                Department.pack == pack,
+                Case.pack == pack,
+                ~Category.sensitive,
+                ~Category.hidden,
+                ~Case.restricted,
+                Case.state.notin_(list(CLOSED_STATES)),
+                Case.lat.is_not(None),
+                Case.lon.is_not(None),
+            )
+        )
+    ).all()
+    buckets: dict[tuple, dict] = {}
+    for zone, code, pd, state, owner, lat, lon in rows:
+        slat, slon = snap_pin(float(lat), float(lon))
+        key = (zone, code, slat, slon)
+        bucket = buckets.setdefault(
+            key,
+            dict(
+                zone=zone,
+                category=code,
+                label=(pd or {}).get("subcategory") or code,
+                owners=set(),
+                lat=slat,
+                lon=slon,
+                count=0,
+                states=Counter(),
+            ),
+        )
+        bucket["owners"].add(owner)
+        bucket["count"] += 1
+        bucket["states"][state] += 1
+    out, suppressed = {}, set()
+    for (zone, *_), bucket in sorted(
+        buckets.items(), key=lambda kv: (-kv[1]["count"], kv[0])
+    ):
+        if len(bucket["owners"]) < K_ANONYMITY:
+            suppressed.add(zone)
+            continue
+        out.setdefault(zone, []).append(
+            dict(
+                zone=bucket["zone"],
+                category=bucket["category"],
+                label=bucket["label"],
+                lat=bucket["lat"],
+                lon=bucket["lon"],
+                count=bucket["count"],
+                status_summary=bucket["states"].most_common(1)[0][0],
+                precision="snapped",
+                suppressed_below_k=False,
+            )
+        )
+    return out, suppressed
+
+
 async def region_detail(db, zone, lang="en", viewer_id=None):
     pack = await current(db)
     require(zone in await active_zones(db, pack), 404, "unknown area")
@@ -308,6 +359,7 @@ async def region_detail(db, zone, lang="en", viewer_id=None):
     )
     stats = (await _zone_cluster_stats(db, pack)).get(zone, {})
     clusters, below = _clusters(stats)
+    pin_map, pins_below = await _pin_clusters(db, pack)
     counts, mine = await _vote_maps(db, [a.id for a in rows], viewer_id)
     users = await _verifiers(db, [a.verified_by for a in rows])
     advisories = [
@@ -337,6 +389,8 @@ async def region_detail(db, zone, lang="en", viewer_id=None):
         next_eta=min(upcoming).isoformat() if upcoming else None,
         verified_count=sum(1 for a in rows if a.verified_by),
         suppressed_below_k=below,
+        pins=pin_map.get(zone, []),
+        suppressed_pins_below_k=zone in pins_below,
         data_origin="SYNTHETIC_DEMO",
     )
 
@@ -653,7 +707,7 @@ async def verify(zone: str, id: str, body: Verify, db=DB, u=AUTH):
 async def feedback(zone: str, id: str, body: Feedback, db=DB, u=AUTH):
     require(u.role == "citizen", 403, "citizen feedback only")
     pack = await current(db)
-    a = await db.get(RegionalAdvisory, id)
+    a = await db.get(RegionalAdvisory, id, with_for_update=True)
     require(a and a.pack == pack and a.zone == zone and a.published, 404, "not found")
     fp = fingerprint(["advisory_feedback", id, body.vote])
     if saved := await previous(db, u, body.operation, fp):

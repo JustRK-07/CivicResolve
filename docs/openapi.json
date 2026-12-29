@@ -1128,6 +1128,59 @@
         }
       }
     },
+    "/api/v1/officer/{ref}/reopen": {
+      "post": {
+        "summary": "Withdraw Completion",
+        "description": "Withdraw pending proof. A closed decision or a running SLA cannot be reset.",
+        "operationId": "withdraw_completion_api_v1_officer__ref__reopen_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ref",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ref"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Confirm"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/grievances/{ref}/proof": {
       "get": {
         "summary": "Proof",
@@ -1302,6 +1355,154 @@
         }
       }
     },
+    "/api/v1/intake/sessions/{id}/candidates": {
+      "get": {
+        "summary": "Match Candidates",
+        "operationId": "match_candidates_api_v1_intake_sessions__id__candidates_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/grievances/{ref}/append": {
+      "post": {
+        "summary": "Append Own",
+        "description": "Append a masked observation to the citizen's own open case.",
+        "operationId": "append_own_api_v1_grievances__ref__append_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "ref",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Ref"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppendOwn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/intake/sessions/{id}/append": {
+      "post": {
+        "summary": "Append Public",
+        "description": "Follow a public case/advisory and append a masked observation.",
+        "operationId": "append_public_api_v1_intake_sessions__id__append_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppendPublic"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/health/models": {
       "get": {
         "summary": "Models",
@@ -1316,6 +1517,88 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/helpline/preview": {
+      "post": {
+        "summary": "Preview Call",
+        "operationId": "preview_call_api_v1_helpline_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HelplineProblem"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/helpline/draft": {
+      "post": {
+        "summary": "Call Draft",
+        "operationId": "call_draft_api_v1_helpline_draft_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HelplineDraft"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/api/v1/intake/sessions/{id}/messages": {
@@ -1535,6 +1818,90 @@
             "multipart/form-data": {
               "schema": {
                 "$ref": "#/components/schemas/Body_audio_api_v1_intake_sessions__id__audio_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/helpline/audio": {
+      "post": {
+        "summary": "Call Audio",
+        "operationId": "call_audio_api_v1_helpline_audio_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "consent",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Consent"
+            }
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "en",
+                    "mr",
+                    "hi"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lang"
+            }
+          },
+          {
+            "name": "problem",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Problem"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_call_audio_api_v1_helpline_audio_post"
               }
             }
           }
@@ -2046,18 +2413,87 @@
               "type": "string",
               "title": "Upload"
             }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Analyze"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/intake/sessions/{id}/evidence/{upload}/analyze": {
+      "post": {
+        "summary": "Analyze Evidence",
+        "description": "Optional photo analysis (off | ocr_space | gemini | auto).\n\nExplicit consent is required in the body. The database transaction is\ncommitted and closed before any external HTTPS request, then a new\ntransaction stores the masked, schema-validated suggestion.",
+        "operationId": "analyze_evidence_api_v1_intake_sessions__id__evidence__upload__analyze_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Id"
+            }
           },
           {
-            "name": "consent",
-            "in": "query",
-            "required": false,
+            "name": "upload",
+            "in": "path",
+            "required": true,
             "schema": {
-              "type": "boolean",
-              "default": false,
-              "title": "Consent"
+              "type": "string",
+              "title": "Upload"
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Analyze"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -2760,10 +3196,205 @@
           }
         }
       }
+    },
+    "/api/v1/regions/{zone}/news": {
+      "get": {
+        "summary": "Zone News",
+        "operationId": "zone_news_api_v1_regions__zone__news_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "zone",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Zone"
+            }
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "en",
+              "title": "Lang"
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 20,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "source_kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "local_news",
+                    "advisory"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source Kind"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "Analyze": {
+        "properties": {
+          "consent": {
+            "type": "boolean",
+            "const": true,
+            "title": "Consent"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "consent"
+        ],
+        "title": "Analyze"
+      },
+      "AppendOwn": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 2,
+            "title": "Text"
+          },
+          "operation": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Operation"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "text",
+          "operation"
+        ],
+        "title": "AppendOwn"
+      },
+      "AppendPublic": {
+        "properties": {
+          "target_kind": {
+            "type": "string",
+            "enum": [
+              "case",
+              "advisory"
+            ],
+            "title": "Target Kind"
+          },
+          "target_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 4,
+            "title": "Target Id"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 2,
+            "title": "Text"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Version"
+          },
+          "confirm": {
+            "type": "boolean",
+            "const": true,
+            "title": "Confirm"
+          },
+          "operation": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Operation"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "target_kind",
+          "target_id",
+          "text",
+          "version",
+          "confirm",
+          "operation"
+        ],
+        "title": "AppendPublic"
+      },
       "Body_audio_api_v1_intake_sessions__id__audio_post": {
         "properties": {
           "file": {
@@ -2778,6 +3409,21 @@
           "file"
         ],
         "title": "Body_audio_api_v1_intake_sessions__id__audio_post"
+      },
+      "Body_call_audio_api_v1_helpline_audio_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "format": "binary",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_call_audio_api_v1_helpline_audio_post"
       },
       "CallbackConsent": {
         "properties": {
@@ -3111,6 +3757,60 @@
             "type": "boolean",
             "title": "Consent",
             "default": false
+          },
+          "lat": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 90.0,
+                "minimum": -90.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lat"
+          },
+          "lon": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 180.0,
+                "minimum": -180.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lon"
+          },
+          "locality": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locality"
+          },
+          "location_precision": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "pin",
+                  "taluka",
+                  "gps"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location Precision"
           }
         },
         "additionalProperties": false,
@@ -3238,6 +3938,68 @@
             "const": true,
             "title": "Confirm"
           },
+          "lat": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lat"
+          },
+          "lon": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lon"
+          },
+          "accuracy_m": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accuracy M"
+          },
+          "location_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "gps",
+                  "pin",
+                  "exif"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location Source"
+          },
+          "captured_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Captured At"
+          },
           "photo": {
             "type": "string",
             "maxLength": 7000000,
@@ -3266,6 +4028,123 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "HelplineDraft": {
+        "properties": {
+          "problem": {
+            "type": "string",
+            "maxLength": 1500,
+            "minLength": 2,
+            "title": "Problem"
+          },
+          "locality": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 2,
+            "title": "Locality"
+          },
+          "lang": {
+            "type": "string",
+            "enum": [
+              "en",
+              "mr",
+              "hi"
+            ],
+            "title": "Lang"
+          },
+          "zone": {
+            "type": "string",
+            "title": "Zone"
+          },
+          "affected": {
+            "type": "integer",
+            "maximum": 1000000.0,
+            "minimum": 1.0,
+            "title": "Affected"
+          },
+          "urgency": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "high"
+            ],
+            "title": "Urgency"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "volunteer",
+                  "anganwadi",
+                  "neighbour"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          },
+          "on_behalf_of": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "On Behalf Of"
+          },
+          "owner_account": {
+            "type": "string",
+            "title": "Owner Account"
+          },
+          "read_back": {
+            "type": "boolean",
+            "const": true,
+            "title": "Read Back"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "problem",
+          "locality",
+          "lang",
+          "zone",
+          "affected",
+          "urgency",
+          "owner_account",
+          "read_back"
+        ],
+        "title": "HelplineDraft"
+      },
+      "HelplineProblem": {
+        "properties": {
+          "problem": {
+            "type": "string",
+            "maxLength": 1500,
+            "minLength": 2,
+            "title": "Problem"
+          },
+          "locality": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 2,
+            "title": "Locality"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "problem",
+          "locality"
+        ],
+        "title": "HelplineProblem"
       },
       "Join": {
         "properties": {
@@ -3363,13 +4242,67 @@
           "text": {
             "type": "string",
             "maxLength": 2000,
-            "minLength": 2,
+            "minLength": 1,
             "title": "Text"
           },
           "version": {
             "type": "integer",
             "minimum": 0.0,
             "title": "Version"
+          },
+          "lat": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 90.0,
+                "minimum": -90.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lat"
+          },
+          "lon": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 180.0,
+                "minimum": -180.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lon"
+          },
+          "locality": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locality"
+          },
+          "location_precision": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "pin",
+                  "taluka",
+                  "gps"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location Precision"
           }
         },
         "additionalProperties": false,

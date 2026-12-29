@@ -1,0 +1,68 @@
+[
+  {
+    "zone": "Nanded",
+    "category": "C004",
+    "lang": "en",
+    "source_name": "Nanded Synthetic Civic Bulletin",
+    "source_url": "https://demo.civicresolve.example/news/nanded-water-drive",
+    "title": "Synthetic demo: Nanded water supply maintenance window",
+    "summary": "Synthetic demo bulletin. A fictional maintenance window is listed for the Nanded water network in this demonstration data; verify all details with the officer-verified advisory.",
+    "days_ago": 2,
+    "expires_days": 14
+  },
+  {
+    "zone": "Nanded",
+    "category": "C004",
+    "lang": "mr",
+    "source_name": "नांदेड संकल्पित नागरी बुलेटिन",
+    "source_url": "https://demo.civicresolve.example/news/nanded-water-drive-mr",
+    "title": "संकल्पित नमुना: नांदेड पाणीपुरवठा देखभाल वेळ",
+    "summary": "संकल्पित नमुना बातमी. या प्रात्यक्षिक माहितीत नांदेड पाणी यंत्रणेसाठी काल्पनिक देखभाल वेळ दिला आहे; अधिकृत अद्यतनासाठी अधिकाऱ्याने पडताळलेला सल्ला पाहा.",
+    "days_ago": 2,
+    "expires_days": 14
+  },
+  {
+    "zone": "Bhokar",
+    "category": "C001",
+    "lang": "en",
+    "source_name": "Nanded Synthetic Civic Bulletin",
+    "source_url": "https://demo.civicresolve.example/news/bhokar-road-repair",
+    "title": "Synthetic demo: Bhokar road repair scheduling note",
+    "summary": "Synthetic demo bulletin. A fictional repair schedule is shown for Bhokar roads in this demonstration data; confirm the current stage on the verified update.",
+    "days_ago": 3,
+    "expires_days": 14
+  },
+  {
+    "zone": "Loha",
+    "category": "C009",
+    "lang": "hi",
+    "source_name": "नांदेड सिंथेटिक नागरिक बुलेटिन",
+    "source_url": "https://demo.civicresolve.example/news/loha-streetlight",
+    "title": "सिंथेटिक डेमो: लोहा स्ट्रीट लाइट जाँच सूचना",
+    "summary": "सिंथेटिक डेमो बुलेटिन। इस प्रदर्शन डेटा में लोहा की स्ट्रीट लाइट जाँच के लिए काल्पनिक सूचना दी गई है; वर्तमान स्थिति सत्यापित अपडेट में देखें।",
+    "days_ago": 1,
+    "expires_days": 10
+  },
+  {
+    "zone": "Degloor",
+    "category": "C006",
+    "lang": "mr",
+    "source_name": "नांदेड संकल्पित नागरी बुलेटिन",
+    "source_url": "https://demo.civicresolve.example/news/degloor-waste",
+    "title": "संकल्पित नमुना: देगळूर कचरा संकलन वेळापत्रक",
+    "summary": "संकल्पित नमुना बातमी. देगळूरमधील कचरा संकलनासाठी काल्पनिक वेळापत्रक या प्रात्यक्षिक माहितीत आहे; अधिकृत माहितीसाठी पडताळलेला सल्ला पाहा.",
+    "days_ago": 4,
+    "expires_days": 12
+  },
+  {
+    "zone": null,
+    "category": null,
+    "lang": "en",
+    "source_name": "Nanded Synthetic Civic Bulletin",
+    "source_url": "https://demo.civicresolve.example/news/district-guidance",
+    "title": "Synthetic demo: district-wide civic reporting guidance",
+    "summary": "Synthetic demo bulletin. This fictional district-wide article explains how to view officer-verified updates; it is not an official announcement.",
+    "days_ago": 5,
+    "expires_days": 20
+  }
+]

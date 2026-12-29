@@ -1,8 +1,18 @@
 /// <reference types="vite/client" />
 import {
+  OfficerMap,
+  CaseLocation,
+  CompletionCard,
+  StaffProof,
+  useMedia,
+  Drawer,
+} from "./OfficerMap";
+import { tagLabel } from "@civic/design/useMap";
+import { CivicMap } from "./CivicMap";
+import { StreetLayer } from "./StreetLayer";
+import {
   useProof,
   usePassport,
-  useQueue,
   useDelay,
   delayReasons,
   useMatch,
@@ -12,11 +22,19 @@ import {
   trackingLink,
   trackingQR,
   notificationKind,
+  type StaffPhoto,
   type Proof,
   risk,
   radarColor,
 } from "@civic/contracts";
+import { AreaChart } from "./Charts";
 import { Community } from "./Community";
+import {
+  ChatLocation,
+  IntakeSidebar,
+  NewsStrip,
+  DraftContents,
+} from "./Intake";
 import { createRoot } from "react-dom/client";
 import { useEffect, useRef, useState } from "react";
 import { MotionConfig, motion } from "motion/react";
@@ -25,7 +43,7 @@ import {
   journey as j,
   delayText,
   reviewNotes,
-  passportText,
+  passportView,
   radarText,
   legend,
   signInError,
@@ -35,6 +53,9 @@ import {
   Locale,
   homeActions,
   mapFrame,
+  pinControls,
+  needsAreaPin,
+  attribution,
   mapCopy,
   pinPath,
   nandedTalukas,
@@ -48,6 +69,8 @@ import {
   categoryText,
   urgencyText,
   zoneText,
+  intakeLabelSet,
+  draftCompletion,
 } from "@civic/design";
 import {
   Client,
@@ -65,6 +88,7 @@ import {
   Activity,
   Bell,
   ArrowUp,
+  Sparkles,
   ArrowRight,
   Check,
   ChevronRight,
@@ -139,6 +163,7 @@ function QuickChips({ c, lang }: { c: Client; lang: Locale }) {
   const chips = quickChips(c.current?.draft, c.catalog?.items ?? [], chipLang);
   if (
     !c.current?.draft?.missing?.length ||
+    needsAreaPin(c.current?.draft, c.catalog?.items) ||
     !chips.length ||
     c.ticket ||
     c.pending.some((p) => p.op.local === c.chat)
@@ -349,7 +374,7 @@ function Comparison({ photos, lang }: { photos: Proof; lang: Locale }) {
           <figcaption>{j(lang, key)}</figcaption>
           {photos[key] ? (
             <img
-              alt={key === "after" ? "Officer completion" : "Original evidence"}
+              alt={j(lang, key)}
               src={"data:image/jpeg;base64," + photos[key]}
             />
           ) : (
@@ -357,16 +382,17 @@ function Comparison({ photos, lang }: { photos: Proof; lang: Locale }) {
           )}
         </figure>
       ))}
+      {photos.geotag && <small>{tagLabel(photos.geotag, lang)}</small>}
     </div>
   );
 }
-function Finish({ c, r }: { c: Client; r: Ticket }) {
+function Finish({ c, r, lang }: { c: Client; r: Ticket; lang: Locale }) {
   const [eta, setEta] = useState("");
-  const [photo, set] = useState<File>();
+  const k = intakeLabelSet(lang);
   return (
     <div className="notice">
       <label>
-        Estimated completion
+        {labels[lang][59]}
         {r.estimate ? (
           <span>{new Date(r.estimate).toLocaleString()}</span>
         ) : (
@@ -382,86 +408,58 @@ function Finish({ c, r }: { c: Client; r: Ticket }) {
           disabled={!eta || c.busy}
           onClick={() => c.estimate(r, new Date(eta))}
         >
-          Share ETA
+          {k.shareEta}
         </button>
       )}
-      <label>
-        After photo · JPEG or PNG
-        <input
-          type="file"
-          accept="image/jpeg,image/png"
-          onChange={(e) => set(e.target.files?.[0])}
-        />
-      </label>
-      <button
-        className="primary"
-        disabled={c.busy || !photo}
-        onClick={() =>
-          c.run(async () => {
-            if (!photo || photo.size > 5000000)
-              throw Error("Select a photo up to 5 MB");
-            const data = await new Promise<string>((ok, fail) => {
-              const reader = new FileReader();
-              reader.onerror = () => fail(Error("Could not read photo"));
-              reader.onload = () => ok(String(reader.result).split(",")[1]);
-              reader.readAsDataURL(photo);
-            });
-            await c.complete(r, data);
-          })
-        }
-      >
-        Request citizen confirmation
-      </button>
+      <CompletionCard c={c} r={r} lang={lang} />
     </div>
   );
 }
 function DraftCard({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
   const h = c.current!;
-  const [d, set] = useState(fields(h.draft));
-  const dirty = JSON.stringify(fields(h.draft)) !== JSON.stringify(d);
-  const match = useMatch(c, !dirty);
+  const d = fields(h.draft);
   const [editing, edit] = useState(false);
-  const [search, filter] = useState("");
+  const match = useMatch(c, !editing);
+  const k = intakeLabelSet(lang);
   const pending = c.pending.find((p) => p.op.local === h.chat);
-  const items = c.catalog?.items ?? [];
   if (pending)
     return (
       <article>
-        {t[14]} · {pending.status}
-        <p>{pending.op.local}</p>
+        {pending.status === "pending"
+          ? t[14]
+          : j(
+              lang,
+              pending.status === "conflict"
+                ? "syncConflict"
+                : pending.status === "failed"
+                  ? "syncFailed"
+                  : "syncing",
+            )}
         {pending.status === "conflict" && (
           <button onClick={() => c.resolveConflict(h.chat)}>{t[16]}</button>
         )}
       </article>
     );
+  if (editing)
+    return (
+      <Drawer lang={lang} title={t[16]} close={() => edit(false)}>
+        <DraftContents c={c} lang={lang} t={t} onCollapse={() => edit(false)} />
+      </Drawer>
+    );
+  const items = c.catalog?.items ?? [];
   const valid =
     d.description.trim().length >= 2 &&
     items.some((i) => i.code === d.category && i.zone === d.zone) &&
     !!d.affected &&
     d.urgency !== "unknown";
   return (
-    <article
-      className={
-        "draftCard" +
-        (editing || dirty ? " expanded" : "") +
-        (valid ? " ready" : "") +
-        (dirty ? " dirty" : "")
-      }
-    >
-      <h3>
+    <article className="draftCard ready">
+      <button className="row" onClick={() => edit(true)}>
         <FileCheck2 />
-        {c.isLocal ? t[18] : t[16]}
-      </h3>
-      <button
-        className="draftToggle"
-        aria-expanded={editing || dirty}
-        onClick={() => edit(!editing)}
-      >
-        <FileCheck2 />
-        {c.isLocal ? t[18] : t[16]}
+        {valid ? k.ready : t[16]} · {draftCompletion(d).filled}/5
         <ChevronRight />
       </button>
-      {!editing && !dirty && valid && (
+      {valid && (
         <dl className="draftSummary">
           <div className="draftMessage">
             <dt>{t[9]}</dt>
@@ -487,106 +485,6 @@ function DraftCard({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
           ))}
         </dl>
       )}
-      <div className="draftFields">
-        <label>
-          {t[9]}
-          <textarea
-            value={d.description}
-            onChange={(e) => set({ ...d, description: e.target.value })}
-          />
-        </label>
-        <div className="grid2">
-          <label>
-            {t[6]}
-            <input
-              aria-label={j(lang, "service")}
-              placeholder={j(lang, "service")}
-              value={search}
-              onChange={(e) => filter(e.target.value)}
-            />
-            <select
-              aria-label={t[6]}
-              value={d.category}
-              onChange={(e) => set({ ...d, category: e.target.value })}
-            >
-              <option value="">—</option>
-              {Array.from(
-                new Map(
-                  items
-                    .filter(
-                      (i) =>
-                        i.code === d.category ||
-                        [i.code, i.label, ...(i.aliases ?? [])]
-                          .join(" ")
-                          .toLowerCase()
-                          .includes(search.toLowerCase()),
-                    )
-                    .map((i) => [i.code, categoryText(i.code, lang, i.label)]),
-                ),
-                ([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ),
-              )}
-            </select>
-          </label>
-          <label>
-            {t[5]}
-            <select
-              value={d.zone}
-              onChange={(e) => set({ ...d, zone: e.target.value })}
-            >
-              <option value="">—</option>
-              {Array.from(new Set(items.map((i) => i.zone)), (k) => (
-                <option key={k} value={k}>
-                  {zoneText(k, lang)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            {t[7]}
-            <select
-              value={d.urgency}
-              onChange={(e) => set({ ...d, urgency: e.target.value })}
-            >
-              {["unknown", "normal", "high", "low"].map((x) => (
-                <option key={x} value={x}>
-                  {urgencyText(x, lang)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            {t[8]}
-            <input
-              type="number"
-              min="1"
-              value={d.affected || ""}
-              onChange={(e) =>
-                set({ ...d, affected: Number(e.target.value) || null })
-              }
-            />
-          </label>
-        </div>
-      </div>
-      <small>
-        <ShieldCheck />
-        {c.isLocal
-          ? "Local · " + h.chat
-          : t[26] + " " + (h.draft.entities ?? []).join(" ")}
-      </small>
-      {!c.isLocal && (h.draft.entities ?? []).length > 0 && (
-        <label className="row">
-          <input
-            type="checkbox"
-            checked={!!d.consent}
-            onChange={(e) => set({ ...d, consent: e.target.checked })}
-          />
-          {t[31]}
-        </label>
-      )}
       {match && (
         <div className="notice">
           <b>
@@ -595,7 +493,8 @@ function DraftCard({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
               : j(lang, "similar")}
           </b>
           <small>
-            {d.zone} · {d.category} · {new Date(match.created).toLocaleString()}
+            {zoneText(d.zone, lang)} · {categoryText(d.category, lang)} ·{" "}
+            {new Date(match.created).toLocaleString()}
           </small>
           <p>{j(lang, "follow")}</p>
           <button
@@ -607,14 +506,8 @@ function DraftCard({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
           </button>
         </div>
       )}
-      <button
-        className="primary"
-        disabled={!valid || c.busy}
-        onClick={() =>
-          dirty || h.pack !== c.catalog?.pack ? c.save(d) : c.confirm()
-        }
-      >
-        {dirty || h.pack !== c.catalog?.pack ? t[2] : t[3]} <ArrowRight />
+      <button className="primary" onClick={() => edit(true)}>
+        {t[16]} <ArrowRight />
       </button>
     </article>
   );
@@ -941,6 +834,7 @@ function CaseThread({
   const [note, setNote] = useState("");
   const [contact, setContact] = useState("");
   const [consent, setConsent] = useState(false);
+  const [askContact, ask] = useState(false);
   const [revealed, setRevealed] = useState<CallbackContact | null>(null);
   const [nowMs, setNowMs] = useState(Date.now());
   const caseEvents = c.events.filter((e) => e.kind.startsWith("case.")).length;
@@ -1238,15 +1132,30 @@ function CaseThread({
                     </small>
                     <button
                       disabled={!c.online || c.busy}
-                      onClick={() => {
-                        if (!confirm(tl.accessConfirm)) return;
-                        void c.run(async () => {
-                          setRevealed(await c.viewCallback(r.ref));
-                        });
-                      }}
+                      onClick={() => ask(true)}
                     >
                       {tl.viewContact}
                     </button>
+                    {askContact && (
+                      <Drawer
+                        lang={lang}
+                        title={tl.viewContact}
+                        close={() => ask(false)}
+                      >
+                        <p>{tl.accessConfirm}</p>
+                        <button
+                          className="primary"
+                          onClick={() => {
+                            ask(false);
+                            void c.run(async () =>
+                              setRevealed(await c.viewCallback(r.ref)),
+                            );
+                          }}
+                        >
+                          {tl.viewContact}
+                        </button>
+                      </Drawer>
+                    )}
                     {revealed && (
                       <div className="callbackReveal">
                         <strong>
@@ -1273,18 +1182,19 @@ function CaseThread({
     </div>
   );
 }
-function Correction({ c, r }: { c: Client; r: Ticket }) {
+function Correction({ c, r, lang }: { c: Client; r: Ticket; lang: Locale }) {
+  const k = intakeLabelSet(lang);
   const [code, set] = useState("");
   if (r.restricted) return null;
   return (
     <details>
-      <summary>Suggest a training correction</summary>
+      <summary>{k.correction}</summary>
       <select
-        aria-label="Correct category"
+        aria-label={k.category}
         value={code}
         onChange={(e) => set(e.target.value)}
       >
-        <option value="">Select category</option>
+        <option value="">{k.category}</option>
         {c.catalog?.items
           .filter((i) => i.zone === r.zone && i.code !== r.category)
           .map((i) => (
@@ -1296,11 +1206,7 @@ function Correction({ c, r }: { c: Client; r: Ticket }) {
       <button
         disabled={!code}
         onClick={() => {
-          if (
-            confirm(
-              "Allow this redacted synthetic example to enter the supervisor review dataset?",
-            )
-          )
+          if (confirm(k.correctionHint))
             void c.run(async () => {
               await c.request("officer/" + r.ref + "/correction", {
                 category: code,
@@ -1314,22 +1220,35 @@ function Correction({ c, r }: { c: Client; r: Ticket }) {
             });
         }}
       >
-        Save suggestion
+        {k.accept}
       </button>
     </details>
   );
 }
 function Staff({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
-  const queue = useQueue(c);
+  const k = intakeLabelSet(lang);
+  const [reveal, setReveal] = useState<{ ref: string; body: string }>();
   const [groups, group] = useState<
     { category: string; zone: string; incidents: number }[]
   >([]);
   useEffect(() => {
-    if (c.auth?.role === "supervisor")
-      void c.run(async () => {
-        group(await c.request("supervisor/incidents"));
-      });
-  }, [c.cases]);
+    if (c.auth?.role !== "supervisor") {
+      group([]);
+      return;
+    }
+    let alive = true;
+    void c
+      .request<{ category: string; zone: string; incidents: number }[]>(
+        "supervisor/incidents",
+      )
+      .then((rows) => {
+        if (alive) group(rows);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [c.auth?.role, c.stamp]);
   if (c.auth?.role === "local_leader")
     return (
       <div className="scroll">
@@ -1339,173 +1258,172 @@ function Staff({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
       </div>
     );
   return (
-    <div className="scroll">
-      <div className="content">
-        <div className="queueTitle">
-          <h1>{j(lang, "queue")}</h1>
-          <small>
-            {c.auth?.role === "district"
-              ? j(lang, "districtOffice")
-              : [
-                  c.auth?.dept,
-                  c.auth?.role === "department_head"
-                    ? j(lang, "departmentHead")
-                    : c.auth?.zone,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-          </small>
-        </div>
-        <Community c={c} lang={lang} />
-        <div className="queueTools">
-          <input
-            aria-label={j(lang, "query")}
-            placeholder={j(lang, "query")}
-            type="search"
-            value={queue.search}
-            onChange={(e) => queue.setSearch(e.target.value)}
-          />
+    <OfficerMap
+      key={c.auth?.account}
+      c={c}
+      lang={lang}
+      tools={
+        <>
+          <Community c={c} lang={lang} />
+          {["officer", "supervisor"].includes(c.auth?.role ?? "") && (
+            <AreaUpdates c={c} t={t} lang={lang} />
+          )}
+          {groups.map((r) => (
+            <p key={`${r.zone}:${r.category}`}>
+              {zoneText(r.zone, lang)} · {categoryText(r.category, lang)} ·{" "}
+              {r.incidents} {k.incidents}
+            </p>
+          ))}
+        </>
+      }
+    >
+      {(r) => (
+        <article className="staffCase" key={r.ref}>
           <div className="row wrap">
-            {queue.tabs.map((tab) => (
-              <button
-                key={tab.key}
-                aria-pressed={tab.key === queue.filter}
-                onClick={() => queue.setFilter(tab.key)}
-              >
-                {j(lang, tab.key)} <span>{tab.count}</span>
-              </button>
-            ))}
+            <span className="stage">{statusLabel(r.state, lang)}</span>
+            <small>
+              {zoneText(r.zone, lang)} · {categoryText(r.category, lang)} ·{" "}
+              {urgencyText(r.urgency ?? "unknown", lang)}
+            </small>
           </div>
-        </div>
-        {["officer", "supervisor"].includes(c.auth?.role ?? "") && (
-          <AreaUpdates c={c} t={t} lang={lang} />
-        )}
-        {groups.map((r) => (
-          <p key={r.category}>
-            {r.zone} · {r.category} · {r.incidents} incidents
-          </p>
-        ))}
-        {!queue.rows.length && <p role="status">{j(lang, "none")}</p>}
-        {queue.rows.map((r) => (
-          <article className="staffCase" key={r.ref}>
-            <div className="row wrap">
-              <span className="stage">{statusLabel(r.state, lang)}</span>
-              <small>
-                {r.ref} · {r.zone} · {r.category}
-              </small>
-            </div>
-            {r.sla && (
-              <DeadlineCard
-                key={r.ref + r.episode + r.sla.step + r.version}
-                c={c}
-                r={r}
-                lang={lang}
-              />
-            )}
-            {r.oversight ? (
-              <small>
-                {j(lang, "due")} · {localDate(lang, r.deadline)}
-              </small>
-            ) : (
-              <>
-                <h2>{r.description}</h2>
-                <div className="row wrap facts">
-                  <b>
-                    {r.supporters ?? 1}{" "}
-                    {j(lang, (r.supporters ?? 1) === 1 ? "report" : "reports")}
-                  </b>
-                  <span>
-                    {j(lang, "priority")} {r.priority ?? j(lang, "pending")}
-                  </span>
-                  {!["RESOLVED", "CLOSED"].includes(r.state) && (
-                    <span
-                      className={
-                        Date.parse(r.deadline) < Date.now() ? "late" : ""
-                      }
-                    >
-                      {j(
-                        lang,
-                        Date.parse(r.deadline) < Date.now() ? "overdue" : "due",
-                      )}{" "}
-                      · {localDate(lang, r.deadline)}
-                    </span>
-                  )}
-                </div>
-                {r.state === "REOPENED" && r.closure_alert && (
-                  <p role="alert">Closure rejected · {r.closure_alert}</p>
-                )}
-                {r.state === "IN_PROGRESS" &&
-                  !r.sla?.needs_update &&
-                  !r.sla?.needs_review && <Finish c={c} r={r} />}
-                <details>
-                  <summary>Evidence & trace</summary>
-                  <p>
-                    {[r.reason, r.sentiment, r.last_action]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </p>
-                  <small>{r.trace}</small>
-                  <p>{r.evidence?.join(" · ")}</p>
-                  <Evidence c={c} r={r} />
-                </details>
-                <Correction c={c} r={r} />
-                {r.unmask && (
-                  <button
-                    onClick={() =>
-                      c.run(async () => {
-                        const details = await c.request<
-                          Record<string, [string, number]>
-                        >("officer/" + r.ref + "/unmask", {});
-                        alert(
-                          Object.entries(details)
-                            .map(([tag, value]) => tag + ": " + value[0])
-                            .join("\n"),
-                        );
-                      })
+          {r.sla && (
+            <DeadlineCard
+              key={r.ref + r.episode + r.sla.step + r.version}
+              c={c}
+              r={r}
+              lang={lang}
+            />
+          )}
+          {r.oversight ? (
+            <small>
+              {j(lang, "due")} · {localDate(lang, r.deadline)}
+            </small>
+          ) : (
+            <>
+              <h2>{r.description}</h2>
+              <CaseLocation c={c} r={r} lang={lang} />
+              <div className="row wrap facts">
+                <b>
+                  {r.supporters ?? 1}{" "}
+                  {j(lang, (r.supporters ?? 1) === 1 ? "report" : "reports")}
+                </b>
+                <span>
+                  {j(lang, "priority")} {r.priority ?? j(lang, "pending")}
+                </span>
+                {!["RESOLVED", "CLOSED"].includes(r.state) && (
+                  <span
+                    className={
+                      Date.parse(r.deadline) < Date.now() ? "late" : ""
                     }
                   >
-                    {t[33]}
-                  </button>
+                    {j(
+                      lang,
+                      Date.parse(r.deadline) < Date.now() ? "overdue" : "due",
+                    )}{" "}
+                    · {localDate(lang, r.deadline)}
+                  </span>
                 )}
-                <Passport c={c} r={r} lang={lang} />
-                <CaseThread c={c} lang={lang} r={r} role="staff" />
-                {r.duplicate && !r.incident && r.state === "HUMAN_REVIEW" && (
-                  <button onClick={() => c.action(r, "link")}>
-                    {j(lang, "approveGroup")} · {r.duplicate.score}
-                  </button>
-                )}
-                {["HUMAN_REVIEW", "ASSIGNED", "REOPENED"].includes(r.state) && (
+              </div>
+              {r.state === "REOPENED" && r.closure_alert && (
+                <p role="alert">{statusLabel(r.state, lang)}</p>
+              )}
+              <h3>{k.actions}</h3>{" "}
+              {["HUMAN_REVIEW", "ASSIGNED", "REOPENED"].includes(r.state) && (
+                <button
+                  className="primary"
+                  onClick={() => c.action(r, "review")}
+                >
+                  {j(lang, "start")}
+                </button>
+              )}
+              {r.state === "RESOLVED" && (
+                <details>
+                  <summary>{k.withdraw}</summary>
+                  <p>{k.withdrawHint}</p>
                   <button
-                    className="primary"
-                    onClick={() => c.action(r, "review")}
+                    onClick={() => c.action(r, "reopen")}
+                    disabled={c.busy}
                   >
-                    {j(lang, "start")}
+                    {k.withdraw}
                   </button>
-                )}
-              </>
-            )}
-          </article>
-        ))}
-      </div>
-    </div>
+                </details>
+              )}
+              {r.state === "IN_PROGRESS" &&
+                !r.sla?.needs_update &&
+                !r.sla?.needs_review && <Finish c={c} r={r} lang={lang} />}
+              <details>
+                <summary>{k.evidence}</summary>
+                <StaffProof c={c} r={r}>
+                  {(photos) => <Comparison photos={photos} lang={lang} />}
+                </StaffProof>
+                <p>{reviewNotes(r, lang)}</p>
+                <small>{r.trace}</small>
+                <p>{r.evidence?.join(" · ")}</p>
+                <Evidence c={c} r={r} lang={lang} />
+              </details>
+              <Correction c={c} r={r} lang={lang} />
+              {r.unmask && (
+                <button
+                  onClick={() =>
+                    c.run(async () => {
+                      const details = await c.request<
+                        Record<string, [string, number]>
+                      >("officer/" + r.ref + "/unmask", {});
+                      setReveal({
+                        ref: r.ref,
+                        body: Object.entries(details)
+                          .map(([tag, value]) => tag + ": " + value[0])
+                          .join("\n"),
+                      });
+                    })
+                  }
+                >
+                  {t[33]}
+                </button>
+              )}
+              {reveal?.ref === r.ref && (
+                <Drawer
+                  lang={lang}
+                  title={t[33]}
+                  close={() => setReveal(undefined)}
+                >
+                  <pre>{reveal.body}</pre>
+                </Drawer>
+              )}
+              <Passport c={c} r={r} lang={lang} />
+              <CaseThread c={c} lang={lang} r={r} role="staff" />
+              {r.duplicate && !r.incident && r.state === "HUMAN_REVIEW" && (
+                <button onClick={() => c.action(r, "link")}>
+                  {j(lang, "approveGroup")} · {r.duplicate.score}
+                </button>
+              )}
+            </>
+          )}
+        </article>
+      )}
+    </OfficerMap>
   );
 }
-function Evidence({ c, r }: { c: Client; r: Ticket }) {
-  const [photos, set] =
-    useState<{ id: string; jpeg: string; ocr?: string | null }[]>();
+function Evidence({ c, r, lang }: { c: Client; r: Ticket; lang: Locale }) {
+  const [photos, set] = useState<StaffPhoto[]>();
   return photos ? (
     photos.length ? (
       photos.map((p) => (
         <div key={p.id}>
           <img
             src={"data:image/jpeg;base64," + p.jpeg}
-            alt="Unverified evidence"
+            alt={j(lang, "before")}
           />
           {p.ocr && <small>{p.ocr}</small>}
+          {p.hazard_flags?.map((flag) => (
+            <span className="badge" key={flag}>
+              {flag.replaceAll("_", " ")}
+            </span>
+          ))}
         </div>
       ))
     ) : (
-      "No photos"
+      j(lang, "absent")
     )
   ) : (
     <button
@@ -1515,7 +1433,7 @@ function Evidence({ c, r }: { c: Client; r: Ticket }) {
         )
       }
     >
-      View unverified photos
+      {intakeLabelSet(lang).evidencePhotos}
     </button>
   );
 }
@@ -1536,7 +1454,25 @@ function Composer({
     [url, src] = useState("");
   const cancel = useRef(false);
   const [uploadId, setUploadId] = useState<{ id: string; chat: string }>();
+  const [consentOpen, setConsentOpen] = useState(false);
+  const [consent, setConsent] = useState(false);
+  const [analysis, setAnalysis] = useState<{
+    status: "idle" | "analyzing" | "failed" | "done";
+    upload?: { id: string; chat: string };
+  }>({ status: "idle" });
+  const k = intakeLabelSet(lang);
+  const visionOn = c.online && !!c.models && c.models.vision_active !== "off";
 
+  useEffect(() => {
+    setPhotoState();
+  }, [c.chat]);
+  function setPhotoState() {
+    preview(undefined);
+    setUploadId(undefined);
+    setConsentOpen(false);
+    setConsent(false);
+    setAnalysis({ status: "idle" });
+  }
   useEffect(() => {
     if (!photo) return;
     const u = URL.createObjectURL(photo);
@@ -1596,46 +1532,166 @@ function Composer({
     m.start();
     set(m);
   }
-  async function attach(smart = false) {
-    if (!photo) return;
-    if (photo.size > 5000000) throw Error("5 MB maximum");
+  async function uploadPhoto() {
+    if (!photo) return uploadId;
+    if (
+      photo.size <= 0 ||
+      photo.size > 5000000 ||
+      !["image/jpeg", "image/png"].includes(photo.type)
+    )
+      throw Error("JPEG / PNG · 5 MB");
     const bytes = await photo.arrayBuffer();
     const hash = Array.from(
       new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)),
       (n) => n.toString(16).padStart(2, "0"),
     ).join("");
-    const raw = await new Promise<string>((resolve) => {
+    const raw = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result).split(",")[1]);
+      reader.onerror = () => reject(Error("Could not read this photo"));
       reader.readAsDataURL(photo);
     });
     const done = await c.upload(raw, hash, photo.type, photo.size);
+    c.setThumbnail({
+      id: done.id,
+      uri: "data:" + photo.type + ";base64," + raw,
+    });
     setUploadId(done);
     preview(undefined);
-    if (smart) {
-      await c.photoReport(done.chat, done.id);
+    setConsentOpen(false);
+    setConsent(false);
+    return done;
+  }
+  async function analyzeUploaded(upload: { id: string; chat: string }) {
+    setAnalysis({ status: "analyzing", upload });
+    try {
+      const result = await c.analyzePhoto(upload.chat, upload.id);
+      if (result.provider === "off") {
+        setAnalysis({ status: "idle", upload });
+        c.fail(k.photoPrivateOff);
+        return;
+      }
+      if (result.suggestion) {
+        c.setVision({
+          chat: upload.chat,
+          upload: upload.id,
+          provider: result.provider,
+          model: result.model,
+          suggestion: result.suggestion,
+        });
+      }
+      setAnalysis({ status: "done", upload });
       setUploadId(undefined);
+    } catch (e) {
+      setAnalysis({ status: "failed", upload });
+      throw e;
     }
+  }
+  async function attach(mode: "private" | "analyze") {
+    const done = photo ? await uploadPhoto() : uploadId;
+    if (!done) throw Error("Choose a photo first");
+    if (mode === "analyze") await analyzeUploaded(done);
   }
   return (
     <footer>
       <div className="composer">
         {snow && <Snow />}
         {photo && (
-          <div className="row wrap">
-            <img width="90" src={url} />
+          <div className="photoPanel">
+            <div className="row wrap">
+              <img width="90" src={url} alt="Selected evidence preview" />
+              <button
+                className="primary"
+                disabled={!c.online || c.busy}
+                onClick={() => c.run(() => attach("private"))}
+              >
+                {visionOn ? k.photoPrivate : k.photoPrivateOff}
+              </button>
+              {visionOn && (
+                <button
+                  type="button"
+                  className="secondary"
+                  disabled={!c.online || c.busy}
+                  onClick={() => {
+                    setConsent(false);
+                    setConsentOpen(true);
+                  }}
+                >
+                  <Sparkles />
+                  {k.photoAnalyze}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  preview(undefined);
+                  setConsentOpen(false);
+                }}
+              >
+                {t[15]}
+              </button>
+            </div>
+            {!visionOn && c.models && (
+              <small className="muted">{k.photoPrivateOff}</small>
+            )}
+          </div>
+        )}
+        {consentOpen && (photo || uploadId) && (
+          <div
+            className="photoConsent"
+            role="dialog"
+            aria-label={k.photoConsentTitle}
+          >
+            <b>{k.photoConsentTitle}</b>
+            <p>{k.photoConsentBody}</p>
+            <label className="row">
+              <input
+                type="checkbox"
+                checked={consent}
+                onChange={(e) => setConsent(e.target.checked)}
+              />
+              {k.photoConsentCheck}
+            </label>
+            <div className="row wrap">
+              <button
+                className="primary"
+                disabled={!consent || !c.online || c.busy}
+                onClick={() =>
+                  c.run(async () => {
+                    setConsentOpen(false);
+                    setConsent(false);
+                    await attach("analyze");
+                  })
+                }
+              >
+                {k.photoAnalyze}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setConsentOpen(false);
+                  setConsent(false);
+                }}
+              >
+                {t[15]}
+              </button>
+            </div>
+          </div>
+        )}
+        {analysis.status === "analyzing" && (
+          <small role="status">{k.photoAnalyzing}</small>
+        )}
+        {analysis.status === "failed" && analysis.upload && (
+          <div className="analysisError" role="alert">
+            <TriangleAlert />
+            <span>{k.photoFailed}</span>
             <button
-              className="primary"
-              onClick={() =>
-                confirm(
-                  "Upload evidence and send this photo to OCR.space to draft a report?",
-                ) && c.run(() => attach(true))
-              }
+              type="button"
+              disabled={c.busy}
+              onClick={() => c.run(() => analyzeUploaded(analysis.upload!))}
             >
-              {j(lang, "smart")}
+              {k.retry}
             </button>
-            <button onClick={() => c.run(() => attach())}>{t[20]}</button>
-            <button onClick={() => preview(undefined)}>{t[15]}</button>
           </div>
         )}
         {c.audio && (
@@ -1657,21 +1713,27 @@ function Composer({
             Transcribe saved recording
           </button>
         )}
-        {uploadId && uploadId.chat === c.chat && !c.ticket && (
-          <button
-            onClick={() =>
-              c.run(async () => {
-                if (!confirm(t[32] + "?")) return;
-                await c.photoReport(uploadId.chat, uploadId.id);
-                setUploadId(undefined);
-              })
-            }
-          >
-            {t[32]}
-          </button>
-        )}
+        {visionOn &&
+          uploadId &&
+          uploadId.chat === c.chat &&
+          !c.ticket &&
+          !consentOpen &&
+          analysis.status !== "failed" &&
+          analysis.status !== "analyzing" && (
+            <button
+              type="button"
+              disabled={!c.online || c.busy}
+              onClick={() => {
+                setConsent(false);
+                setConsentOpen(true);
+              }}
+            >
+              {k.photoAnalyze}
+            </button>
+          )}
         <textarea
           id="composer"
+          rows={2}
           aria-label={t[9]}
           placeholder={j(lang, "message")}
           value={c.text}
@@ -1687,7 +1749,7 @@ function Composer({
             }
           }}
         />
-        <div className="row">
+        <div className="row composerTools">
           <button
             title={t[20]}
             aria-label={t[20]}
@@ -1703,14 +1765,21 @@ function Composer({
             type="file"
             accept="image/jpeg,image/png"
             onChange={(e) => {
-              preview(e.target.files?.[0]);
+              const file = e.target.files?.[0];
               e.target.value = "";
+              if (!file) return;
+              if (
+                !["image/jpeg", "image/png"].includes(file.type) ||
+                file.size <= 0 ||
+                file.size > 5000000
+              ) {
+                c.fail("JPEG / PNG · 5 MB");
+                return;
+              }
+              setAnalysis({ status: "idle" });
+              preview(file);
             }}
           />
-          <small className="cacheLabel">
-            {j(lang, c.secure ? "secure" : "local")}
-          </small>
-          <div className="grow" />
           {rec && (
             <>
               <meter max={255} value={level} />
@@ -1733,6 +1802,7 @@ function Composer({
             <span className="mediaLabel">{rec ? t[29] : j(lang, "voice")}</span>
           </button>
           <button
+            title={t[1]}
             className="primary send"
             aria-label={t[1]}
             disabled={!c.text.trim() || c.busy}
@@ -1743,6 +1813,9 @@ function Composer({
         </div>
       </div>
       <small className="note">
+        <span className="cacheLabel">
+          {j(lang, c.secure ? "secure" : "local")} ·{" "}
+        </span>
         {c.online
           ? j(lang, "demo")
           : t[18] + " · " + new Date(c.stamp).toLocaleString()}
@@ -1837,20 +1910,31 @@ function AdvisoryCard({
           )}
         </div>
       )}
-      <div className="row wrap">
-        <button
-          aria-pressed={a.my_vote === "STILL_ACTIVE"}
-          onClick={() => c.voteAdvisory(zone, a.id, "STILL_ACTIVE")}
-        >
-          {t[40]} ({a.confirm_active_count})
-        </button>
-        <button
-          aria-pressed={a.my_vote === "FIXED_CONFIRMED"}
-          onClick={() => c.voteAdvisory(zone, a.id, "FIXED_CONFIRMED")}
-        >
-          {t[41]} ({a.confirm_fixed_count})
-        </button>
-      </div>
+      {c.auth?.role === "citizen" ? (
+        <div className="row wrap">
+          <button
+            aria-pressed={a.my_vote === "STILL_ACTIVE"}
+            disabled={!c.online || c.busy}
+            onClick={() => c.voteAdvisory(zone, a.id, "STILL_ACTIVE")}
+          >
+            {t[40]} ({a.confirm_active_count})
+          </button>
+          <button
+            aria-pressed={a.my_vote === "FIXED_CONFIRMED"}
+            disabled={!c.online || c.busy}
+            onClick={() => c.voteAdvisory(zone, a.id, "FIXED_CONFIRMED")}
+          >
+            {t[41]} ({a.confirm_fixed_count})
+          </button>
+        </div>
+      ) : (
+        <div className="row wrap">
+          <small className="muted">
+            {t[40]} ({a.confirm_active_count}) · {t[41]} (
+            {a.confirm_fixed_count})
+          </small>
+        </div>
+      )}
     </article>
   );
 }
@@ -1917,7 +2001,7 @@ function RegionPanel({
                     <span>{cl.count}</span>
                   </div>
                   <small>
-                    {cl.status_summary} · {t[59]}{" "}
+                    {statusLabel(cl.status_summary, lang)} · {t[59]}{" "}
                     {cl.earliest_demo_sla
                       ? new Date(cl.earliest_demo_sla).toLocaleString()
                       : "—"}
@@ -1945,6 +2029,8 @@ function RegionPanel({
               </button>
             </div>
           )}
+          <NewsStrip c={c} lang={lang} zone={detail.zone} />
+          <AreaChart detail={detail} lang={lang} />
         </>
       ) : (
         <p className="muted">…</p>
@@ -1972,11 +2058,22 @@ function MapView({
   onReport: (z: string) => void;
   canReport: boolean;
 }) {
+  const [explore, setExplore] = useState(false);
   const [heat, showHeat] = useState(false);
-  const [satellite, setSatellite] = useState(true);
+  const [satellite, setSatellite] = useState(false);
   const [zoom, setZoom] = useState(1);
   const copy = mapCopy[lang];
-  const { viewBox, markers } = mapFrame(zone, zoom);
+  const [center, pan] = useState<[number, number]>();
+  useEffect(() => pan(undefined), [zone]);
+  const { viewBox, markers, frame } = mapFrame(zone, zoom, center);
+  const directions = pinControls(frame, lang, null).filter((a) =>
+    ["←", "→", "↑", "↓"].includes(a.icon),
+  );
+  function resetMap() {
+    pan(undefined);
+    setZoom(1);
+  }
+
   const town = nandedTalukas.find((t) => t.zone === zone);
   const [filter, setFilter] = useState<MapFilter>("all");
   useEffect(() => {
@@ -2073,6 +2170,30 @@ function MapView({
             ))}
           </select>
         </div>
+        <button onClick={() => setExplore(true)}>
+          <MapPinned />
+          {intakeLabelSet(lang).openMap} · {intakeLabelSet(lang).useGps}
+        </button>
+        {explore && (
+          <Drawer lang={lang} title={t[52]} close={() => setExplore(false)}>
+            <CivicMap
+              lang={lang}
+              online={c.online}
+              selected={zone}
+              markers={nandedTalukas.map((t) => ({
+                ...t,
+                id: t.zone,
+                label: t.names[lang],
+                color: "#006258",
+                symbol: "•",
+              }))}
+              onOpen={(id) => {
+                setZone(id);
+                setExplore(false);
+              }}
+            />
+          </Drawer>
+        )}
         <div className="mapGrid">
           <div className="mapBox">
             <div className="row mapTools">
@@ -2081,7 +2202,10 @@ function MapView({
                   <button
                     key={i}
                     aria-pressed={sat === satellite}
-                    onClick={() => setSatellite(sat)}
+                    onClick={() => {
+                      setSatellite(sat);
+                      if (sat) setZoom(Math.min(zoom, 8));
+                    }}
                   >
                     {copy[i]}
                   </button>
@@ -2091,18 +2215,18 @@ function MapView({
               <button
                 aria-label={copy[4]}
                 disabled={zoom === 1}
-                onClick={() => setZoom(zoom - 1)}
+                onClick={() => (zoom === 2 ? resetMap() : setZoom(zoom / 2))}
               >
                 <Minus />
               </button>
               <button
                 aria-label={copy[3]}
-                disabled={zoom === 3}
-                onClick={() => setZoom(zoom + 1)}
+                disabled={zoom >= (satellite ? 8 : 512)}
+                onClick={() => setZoom(zoom * 2)}
               >
                 <Plus />
               </button>
-              <button aria-label={copy[5]} onClick={() => setZoom(1)}>
+              <button aria-label={copy[5]} onClick={resetMap}>
                 <Maximize />
               </button>
             </div>
@@ -2140,6 +2264,7 @@ function MapView({
                   onClick={() => setZone(tk.zone)}
                 />
               ))}
+              {!satellite && <StreetLayer frame={frame} lang={lang} px={570} />}
               {markers.map((tk) => {
                 const s = summary(tk.zone);
                 const active = s?.active_advisories ?? 0;
@@ -2213,6 +2338,21 @@ function MapView({
                 );
               })}
             </svg>
+            {!!directions.length && (
+              <div className="row" style={{ justifyContent: "center" }}>
+                {directions.map(({ icon, label, next }) => (
+                  <button
+                    key={icon}
+                    aria-label={label}
+                    onClick={() =>
+                      pan([next.left + next.size / 2, next.top + next.size / 2])
+                    }
+                  >
+                    {icon}
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="mapCaption">
               <strong>
                 {town
@@ -2223,8 +2363,10 @@ function MapView({
                 {copy[2]} · {t[58]}
               </small>
               <small>
-                {satellite ? "NASA Terra MODIS · 2025-01-20 · " : ""}GeoNames ·
-                geoBoundaries / LGD
+                {satellite
+                  ? "NASA Terra MODIS · 2025-01-20 · "
+                  : attribution + " · "}
+                GeoNames · geoBoundaries / LGD
               </small>
             </div>
           </div>
@@ -2668,7 +2810,8 @@ function Snow() {
   );
 }
 function App() {
-  const [winter, setWinter] = useState(() => innerWidth > 650);
+  const narrow = useMedia("(max-width:759px)");
+  const [winter, setWinter] = useState(false);
   const c = useChat(
     location.protocol === "file:" ? "http://127.0.0.1:8741" : location.origin,
     uuid,
@@ -2694,7 +2837,8 @@ function App() {
     [q, query] = useState(""),
     [reduce, reduceMotion] = useState(false),
     [view, setView] = useState<"chat" | "map">("chat"),
-    [zone, setZone] = useState("");
+    [zone, setZone] = useState(""),
+    [intakeOpen, setIntakeOpen] = useState(true);
   const t = labels[lang],
     tl = threadLabels[lang],
     events = c.events.filter((e) => e.chat === c.chat),
@@ -3057,6 +3201,22 @@ function App() {
                     {latest && <span>{c.unread.length}</span>}
                   </button>
                 )}
+                {!staff && !c.ticket && c.current && (
+                  <button
+                    className="intakeToggle"
+                    aria-pressed={intakeOpen}
+                    aria-label={intakeLabelSet(lang).draftTitle}
+                    title={
+                      intakeLabelSet(lang)[
+                        intakeOpen ? "hideDraft" : "showDraft"
+                      ]
+                    }
+                    onClick={() => setIntakeOpen(!intakeOpen)}
+                  >
+                    <FileCheck2 />
+                    <span>{draftCompletion(c.current.draft).percent}%</span>
+                  </button>
+                )}
                 <small className="connection">
                   {c.online ? "● " + j(lang, "online") : t[28]}
                 </small>
@@ -3130,146 +3290,173 @@ function App() {
               ) : staff ? (
                 <Staff c={c} t={t} lang={lang} />
               ) : (
-                <>
-                  <div className="scroll flow" key={c.ticket?.ref ?? "intake"}>
-                    <div className="content">
-                      {!c.chat ? (
-                        <div className="empty">
-                          <div className="phoneBanner">
-                            <Brand />
+                <div className="chatWorkspace">
+                  <div className="chatCol">
+                    <div
+                      className="scroll flow"
+                      key={c.ticket?.ref ?? "intake"}
+                    >
+                      <div className="content">
+                        {!c.chat ? (
+                          <div className="empty">
+                            <div className="phoneBanner">
+                              <Brand />
+                            </div>
+                            <Orb active={c.busy} />
+                            <h1>{welcome[lang]}</h1>
+                            <div className="suggestions">
+                              {homeActions(c, lang, openMap, choose).map(
+                                (action) => {
+                                  const Icon = {
+                                    map: MapPinned,
+                                    case: MessagesSquare,
+                                    news: Waypoints,
+                                    policy: FileCheck2,
+                                  }[action.kind];
+                                  return (
+                                    <button
+                                      key={action.kind}
+                                      data-action={action.kind}
+                                      disabled={
+                                        c.busy ||
+                                        (action.kind === "policy" &&
+                                          !!c.text.trim())
+                                      }
+                                      onClick={action.run}
+                                    >
+                                      <Icon />
+                                      <strong>{action.title}</strong>
+                                      <span>{action.detail}</span>
+                                      <ChevronRight className="actionArrow" />
+                                    </button>
+                                  );
+                                },
+                              )}
+                            </div>
                           </div>
-                          <Orb active={c.busy} />
-                          <h1>{welcome[lang]}</h1>
-                          <div className="suggestions">
-                            {homeActions(c, lang, openMap, choose).map(
-                              (action) => {
-                                const Icon = {
-                                  map: MapPinned,
-                                  case: MessagesSquare,
-                                  news: Waypoints,
-                                  policy: FileCheck2,
-                                }[action.kind];
-                                return (
-                                  <button
-                                    key={action.kind}
-                                    data-action={action.kind}
-                                    disabled={
-                                      c.busy ||
-                                      (action.kind === "policy" &&
-                                        !!c.text.trim())
-                                    }
-                                    onClick={action.run}
-                                  >
-                                    <Icon />
-                                    <strong>{action.title}</strong>
-                                    <span>{action.detail}</span>
-                                    <ChevronRight className="actionArrow" />
-                                  </button>
-                                );
-                              },
+                        ) : (
+                          <>
+                            {c.ticket && (
+                              <Receipt
+                                key={c.ticket.ref}
+                                lang={lang}
+                                c={c}
+                                t={t}
+                                r={c.ticket}
+                              />
                             )}
-                          </div>
-                        </div>
-                      ) : (
-                        <>
-                          {c.ticket && (
-                            <Receipt
-                              key={c.ticket.ref}
-                              lang={lang}
-                              c={c}
-                              t={t}
-                              r={c.ticket}
-                            />
-                          )}
-                          <div className={c.ticket ? "pastMessages" : ""}>
-                            {c.ticket &&
-                              events.some((e) =>
+                            <div className={c.ticket ? "pastMessages" : ""}>
+                              {c.ticket &&
+                                events.some((e) =>
+                                  [
+                                    "message",
+                                    "message.delta",
+                                    "case.message",
+                                  ].includes(e.kind),
+                                ) && (
+                                  <h3>
+                                    <MessagesSquare />
+                                    {j(lang, "conversation")}
+                                  </h3>
+                                )}
+                              {events.slice(-200).map((e) =>
                                 [
                                   "message",
                                   "message.delta",
                                   "case.message",
-                                ].includes(e.kind),
-                              ) && (
-                                <h3>
-                                  <MessagesSquare />
-                                  {j(lang, "conversation")}
-                                </h3>
+                                ].includes(e.kind) ? (
+                                  <ConversationMessage
+                                    key={e.seq}
+                                    event={e}
+                                    lang={lang}
+                                    submitted={!!c.ticket}
+                                  />
+                                ) : e.kind === "region_status" ? (
+                                  <RegionStatusCard
+                                    key={e.seq}
+                                    t={t}
+                                    lang={lang}
+                                    payload={e.payload}
+                                    onMap={openMap}
+                                    onReport={reportZone}
+                                  />
+                                ) : e.kind === "case.callback_request" ? (
+                                  <small className="threadEvent" key={e.seq}>
+                                    <ShieldCheck /> {tl.requestSent}:{" "}
+                                    {e.payload.text}
+                                  </small>
+                                ) : e.kind === "case.callback_shared" ? (
+                                  <small className="threadEvent" key={e.seq}>
+                                    <ShieldCheck /> {tl.contactShared} ·{" "}
+                                    {tl.expiry}
+                                  </small>
+                                ) : e.kind === "case.callback_revoked" ? (
+                                  <small className="threadEvent" key={e.seq}>
+                                    <ShieldCheck /> {tl.contactRevoked}
+                                  </small>
+                                ) : e.kind === "case.escalated" ? (
+                                  <small className="threadEvent" key={e.seq}>
+                                    <ShieldCheck /> {tl.escalated}:{" "}
+                                    {e.payload.text}
+                                  </small>
+                                ) : e.kind === "evidence" ? (
+                                  <small key={e.seq}>
+                                    Photo · {e.payload.id} · unverified
+                                  </small>
+                                ) : null,
                               )}
-                            {events.slice(-200).map((e) =>
-                              [
-                                "message",
-                                "message.delta",
-                                "case.message",
-                              ].includes(e.kind) ? (
-                                <ConversationMessage
-                                  key={e.seq}
-                                  event={e}
+                            </div>
+                            {!c.ticket &&
+                            c.current &&
+                            needsAreaPin(c.current.draft, c.catalog?.items) &&
+                            !c.pending.some((p) => p.op.local === c.chat) ? (
+                              <ChatLocation
+                                key={c.chat}
+                                c={c}
+                                lang={c.current.draft.lang || lang}
+                              />
+                            ) : narrow && !c.ticket && c.current?.version ? (
+                              <div className="narrowDraft">
+                                <DraftCard
                                   lang={lang}
-                                  submitted={!!c.ticket}
-                                />
-                              ) : e.kind === "region_status" ? (
-                                <RegionStatusCard
-                                  key={e.seq}
+                                  key={c.chat}
+                                  c={c}
                                   t={t}
-                                  lang={lang}
-                                  payload={e.payload}
-                                  onMap={openMap}
-                                  onReport={reportZone}
                                 />
-                              ) : e.kind === "case.callback_request" ? (
-                                <small className="threadEvent" key={e.seq}>
-                                  <ShieldCheck /> {tl.requestSent}:{" "}
-                                  {e.payload.text}
-                                </small>
-                              ) : e.kind === "case.callback_shared" ? (
-                                <small className="threadEvent" key={e.seq}>
-                                  <ShieldCheck /> {tl.contactShared} ·{" "}
-                                  {tl.expiry}
-                                </small>
-                              ) : e.kind === "case.callback_revoked" ? (
-                                <small className="threadEvent" key={e.seq}>
-                                  <ShieldCheck /> {tl.contactRevoked}
-                                </small>
-                              ) : e.kind === "case.escalated" ? (
-                                <small className="threadEvent" key={e.seq}>
-                                  <ShieldCheck /> {tl.escalated}:{" "}
-                                  {e.payload.text}
-                                </small>
-                              ) : e.kind === "evidence" ? (
-                                <small key={e.seq}>
-                                  Photo · {e.payload.id} · unverified
-                                </small>
-                              ) : null,
-                            )}
-                          </div>
-                          {!c.ticket && c.current?.version ? (
-                            <DraftCard
-                              lang={lang}
-                              key={c.chat + c.current.version}
-                              c={c}
-                              t={t}
-                            />
-                          ) : null}
-                          {c.busy && <Orb active />}
-                          <div ref={end} />
-                        </>
-                      )}
+                              </div>
+                            ) : null}
+                            {c.busy && <Orb active />}
+                            <div ref={end} />
+                          </>
+                        )}
+                      </div>
                     </div>
+                    {c.ticket ? (
+                      <footer className="caseFooter">
+                        <button
+                          className="secondary"
+                          onClick={() => choose("")}
+                        >
+                          <Plus />
+                          {t[0]}
+                        </button>
+                      </footer>
+                    ) : (
+                      <>
+                        <QuickChips c={c} lang={lang} />
+                        <Composer c={c} t={t} snow={winter} lang={lang} />
+                      </>
+                    )}
                   </div>
-                  {c.ticket ? (
-                    <footer className="caseFooter">
-                      <button className="secondary" onClick={() => choose("")}>
-                        <Plus />
-                        {t[0]}
-                      </button>
-                    </footer>
-                  ) : (
-                    <>
-                      <QuickChips c={c} lang={lang} />
-                      <Composer c={c} t={t} snow={winter} lang={lang} />
-                    </>
+                  {!narrow && !c.ticket && c.current && intakeOpen && (
+                    <IntakeSidebar
+                      c={c}
+                      t={t}
+                      lang={lang}
+                      onCollapse={() => setIntakeOpen(false)}
+                    />
                   )}
-                </>
+                </div>
               )}
             </main>
             {panel && (
@@ -3327,16 +3514,56 @@ function Passport({ c, r, lang }: { c: Client; r: Ticket; lang: Locale }) {
   const { rows, toggle } = usePassport(c, r);
   const notes = reviewNotes(r, lang);
   return (
-    <div
-      style={{ whiteSpace: "pre-line", overflowWrap: "anywhere", minWidth: 0 }}
-    >
-      {notes && <p>{notes}</p>}
-      <button type="button" aria-expanded={!!rows} onClick={toggle}>
-        Decision Passport {rows ? "−" : "+"}
+    <div className="passport">
+      {notes && <p className="passportNotes">{notes}</p>}
+      <button
+        className="passportToggle"
+        type="button"
+        aria-expanded={!!rows}
+        onClick={toggle}
+      >
+        <ShieldCheck aria-hidden /> Decision Passport
+        {rows ? <Minus aria-hidden /> : <Plus aria-hidden />}
       </button>
-      {rows?.map((e) => (
-        <p key={e.id}>{passportText(e, lang)}</p>
-      ))}
+      {!!rows?.length && (
+        <ol className="decisionLog">
+          {rows.map((e) => {
+            const view = passportView(e, lang);
+            return (
+              <li key={e.id}>
+                <span className="decisionNumber">#{e.seq}</span>
+                <div>
+                  <div className="decisionTitle">
+                    <strong>{view.title}</strong>
+                    {view.outcome && <span>{view.outcome}</span>}
+                    {view.flags.map((flag) => (
+                      <span className="decisionFlag" key={flag}>
+                        {flag}
+                      </span>
+                    ))}
+                  </div>
+                  <div className="decisionMeta">
+                    {view.actor} ·{" "}
+                    <time dateTime={e.at}>{localDate(lang, e.at)}</time>
+                  </div>
+                  {view.rationale && <p>{view.rationale}</p>}
+                  <details>
+                    <summary>{j(lang, "activity")}</summary>
+                    <dl>
+                      {view.fields.map(([key, value]) => (
+                        <div key={key}>
+                          <dt>{key}</dt>
+                          <dd>{value}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </details>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      )}
     </div>
   );
 }

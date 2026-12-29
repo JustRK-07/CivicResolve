@@ -33,6 +33,7 @@ from .domain import (
     Input,
     audit,
     can_review,
+    completion_distance_limit,
     current,
     edit,
     emit,
@@ -195,7 +196,7 @@ async def draft(id: str, body: Draft, db=DB, u=AUTH):
 
 @router.post("/intake/sessions/{id}/confirm")
 async def confirm(id: str, body: Confirm, db=DB, u=AUTH):
-    await db.get(User, u.id, with_for_update={"key_share": True})
+    await db.get(User, u.id, with_for_update=True)
     try:
         return await submit(db, u, await scoped_chat(db, u, id, finalize=True), body)
     except IntegrityError:
@@ -362,6 +363,8 @@ async def queue(db=DB, u=AUTH):
             **view(c),
             **info.get(c.id, {}),
             sla=alerts.get(c.id),
+            completion_max_distance_m=completion_distance_limit(),
+            urgency=c.details.get("urgency", "unknown"),
             hidden=cat.hidden,
             description=c.details["description"],
             confidence=c.details["confidence"],

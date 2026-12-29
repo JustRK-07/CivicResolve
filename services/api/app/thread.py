@@ -294,7 +294,10 @@ async def _message_counts(db, c, u):
     rows = list(
         await db.scalars(
             select(CaseMessage)
-            .where(CaseMessage.ref == c.id, CaseMessage.kind == "message")
+            .where(
+                CaseMessage.ref == c.id,
+                CaseMessage.kind.in_(("message", "append")),
+            )
             .order_by(CaseMessage.created.asc(), CaseMessage.id.asc())
         )
     )
@@ -306,7 +309,7 @@ async def _message_counts(db, c, u):
             .where(
                 Case.owner == u.id,
                 CaseMessage.sender == "citizen",
-                CaseMessage.kind == "message",
+                CaseMessage.kind.in_(("message", "append")),
             )
             .order_by(CaseMessage.created.asc())
         )
@@ -564,9 +567,9 @@ async def _list_thread(db, c, cat, viewer_is_staff=False, owner=None):
                 body=m.body,
                 at=utc(m.created).isoformat(),
                 audit=m.audit_id,
-                mine=(m.sender != "citizen")
+                mine=(m.sender not in ("citizen", "supporter"))
                 if viewer_is_staff
-                else (m.sender == "citizen"),
+                else (m.actor == owner.id if owner is not None else False),
             )
             for m in rows
         ],

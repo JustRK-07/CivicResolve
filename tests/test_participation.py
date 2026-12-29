@@ -212,10 +212,13 @@ async def test_missing_proof_reopens_and_alerts(client):
         )
     await login(client, "officer")
     path = "officer/" + a["ref"]
-    v = (await client.post(path + "/review", json=intent(c.version))).json()["version"]
-    assert (await client.post(path + "/complete", json=intent(v))).json()[
-        "state"
-    ] == "REOPENED"
+    review = (await client.post(path + "/review", json=intent(c.version))).json()
+    body = dict(**intent(review["version"]), photo="")
+    reopened = (await client.post(path + "/complete", json=body)).json()
+    assert (
+        reopened["state"] == "REOPENED" and reopened["deadline"] == review["deadline"]
+    )
+    assert (await client.post(path + "/complete", json=body)).json() == reopened
 
 
 def test_radar():
@@ -272,3 +275,68 @@ async def test_smart_ambiguity_and_local_model(client, monkeypatch):
     d = r.json()["draft"]
     assert d["category"] == "water" and d["missing"] == ["zone"]
     assert (await client.post(path + "confirm", json=intent())).status_code == 409
+
+
+async def test_completion_geotag_privacy_and_retry(client):
+    path = await draft(client, "water", "Central", "pipeline near station")
+    ref = (await client.post(path + "confirm", json=intent())).json()["ref"]
+    await drain()
+    async with sessions.begin() as db:
+        case = await db.get(Case, ref)
+        case.lat, case.lon = 19.16, 77.31
+        version = case.version
+    await login(client, "officer")
+    url = "officer/" + ref
+    version = (await client.post(url + "/review", json=intent(version))).json()[
+        "version"
+    ]
+    eta = dict(**intent(version), target=(now() + timedelta(hours=2)).isoformat())
+    saved = await client.post(url + "/eta", json=eta)
+    assert saved.status_code == 200
+    assert (await client.post(url + "/eta", json=eta)).json() == saved.json()
+    buf = io.BytesIO()
+    exif = Image.Exif()
+    exif[270] = "private GPS"
+    Image.new("RGB", (32, 32), "red").save(buf, "JPEG", exif=exif)
+    payload = dict(
+        **intent(saved.json()["version"]),
+        photo=base64.b64encode(buf.getvalue()).decode(),
+        lat=19.17,
+        lon=77.31,
+        location_source="gps",
+        accuracy_m=12,
+        captured_at=now().isoformat(),
+    )
+    for bad in [
+        dict(lat=None),
+        dict(lon=10),
+        dict(captured_at="2025-01-01T12:00:00"),
+        dict(captured_at=(now() + timedelta(days=1)).isoformat()),
+    ]:
+        assert (
+            await client.post(url + "/complete", json=payload | bad)
+        ).status_code == 422
+    done = await client.post(url + "/complete", json=payload)
+    assert done.status_code == 200
+    assert (await client.post(url + "/complete", json=payload)).json() == done.json()
+    proof = "grievances/" + ref + "/proof"
+    data = (await client.get(proof)).json()
+    assert data["geotag"]["geotag_mismatch"]
+    assert 1111 < data["geotag"]["distance_to_case_m"] < 1113
+    assert not Image.open(io.BytesIO(base64.b64decode(data["after"]))).getexif()
+    await login(client, "second")
+    assert (await client.get(proof)).status_code == 404
+    await login(client)
+    assert (await client.get(proof)).json()["geotag"]["lat"] == 19.17
+    assert "19.17" not in (await client.get("public/timeline/" + ref)).text
+
+    await login(client, "officer")
+    withdrawal = intent(done.json()["version"])
+    reopened = await client.post(url + "/reopen", json=withdrawal)
+    assert reopened.json()["state"] == "REOPENED"
+    assert (
+        await client.post(url + "/reopen", json=withdrawal)
+    ).json() == reopened.json()
+    assert (
+        await client.post(url + "/reopen", json=intent(reopened.json()["version"]))
+    ).status_code == 409

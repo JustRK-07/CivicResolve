@@ -6,8 +6,9 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from . import news
 from .advisories import seed_demo
-from .db import engine
+from .db import engine, sessions
 from .importer import FIX, activate
 from .regions import ZONE_ALIASES
 
@@ -45,6 +46,8 @@ async def run():
     try:
         await activate_demo()
         await seed_demo()
+        async with sessions.begin() as db:
+            await news.seed_demo(db)
     finally:
         await engine.dispose()
 

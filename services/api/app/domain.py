@@ -1,5 +1,7 @@
 import hashlib
 import json
+import math
+import os
 from datetime import timedelta
 from typing import Literal
 from uuid import UUID
@@ -8,7 +10,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
 
-from . import i18n
+from . import i18n, urgency
 from .db import (
     Audit,
     Case,
@@ -20,11 +22,13 @@ from .db import (
     Operation,
     Outbox,
     Support,
+    User,
     Vault,
     now,
     uid,
     utc,
 )
+from .geo import nearest_zone, protect_terms, valid_pin
 from .lexicon import suggest
 from .privacy import mask, seal
 
@@ -41,6 +45,10 @@ class Draft(Input):
     affected: int | None = Field(default=None, ge=1, le=1000000)
     version: int = Field(ge=0)
     consent: bool = False
+    lat: float | None = Field(default=None, ge=-90, le=90)
+    lon: float | None = Field(default=None, ge=-180, le=180)
+    locality: str | None = Field(default=None, max_length=120)
+    location_precision: Literal["pin", "taluka", "gps"] | None = None
 
 
 class Confirm(Input):
@@ -123,6 +131,8 @@ def policy(cat, d, verified=False):
 
 async def scoped_chat(db, u, id, *, finalize=False):
     require(u.role == "citizen")
+    if finalize:
+        await db.get(User, u.id, with_for_update=True)
     # A join and a submission consume the same draft but write different tables.
     # SQLite ignores FOR UPDATE. Acquire its writer lock before checking either.
     if finalize and db.bind.dialect.name == "sqlite":
@@ -131,7 +141,7 @@ async def scoped_chat(db, u, id, *, finalize=False):
             .where(Chat.id == id, Chat.owner == u.id)
             .values(version=Chat.version)
         )
-    c = await db.get(Chat, id, with_for_update={"key_share": True})
+    c = await db.get(Chat, id, with_for_update=True)
     require(c and c.owner == u.id, 404)
     return c
 
@@ -206,8 +216,16 @@ def audit(db, c, actor, reason, **fields):
     )
 
 
+def completion_distance_limit():
+    try:
+        value = float(os.getenv("COMPLETION_MAX_DISTANCE_M", "250"))
+    except ValueError:
+        return 250.0
+    return value if math.isfinite(value) and value >= 0 else 250.0
+
+
 def view(c):
-    return dict(
+    data = dict(
         ref=c.id,
         chat=c.chat,
         category=c.details["category"],
@@ -219,24 +237,86 @@ def view(c):
         trace=c.trace,
         restricted=c.restricted,
     )
+    # Exact coordinates stay with the owner and scoped staff only; never in
+    # public feeds and never for restricted cases.
+    if not c.restricted and (c.lat is not None or c.locality):
+        data["location"] = dict(
+            lat=c.lat,
+            lon=c.lon,
+            locality=c.locality,
+            precision=c.location_precision,
+        )
+    return data
+
+
+def intake_context(draft, *, private=False):
+    """Server-set provenance stays attached through ordinary draft edits."""
+    return {
+        key: draft[key]
+        for key in (
+            ("channel", "filed_by", "on_behalf_of")
+            if private
+            else ("channel", "filed_by")
+        )
+        if key in draft
+    }
+
+
+def visible_draft(draft):
+    return {k: v for k, v in draft.items() if k != "on_behalf_of"}
 
 
 def snapshot(chat):
-    return dict(chat=chat.id, version=chat.version, pack=chat.pack, draft=chat.draft)
+    return dict(
+        chat=chat.id,
+        version=chat.version,
+        pack=chat.pack,
+        draft=visible_draft(chat.draft),
+    )
 
 
-async def edit(db, u, chat, d):
+async def pack_zones(db, pack):
+    return set(await db.scalars(select(Department.zone).where(Department.pack == pack)))
+
+
+def apply_location(data: dict, zones):
+    """Validate an optional pin and derive the authoritative zone server-side."""
+    has_lat = data.get("lat") is not None
+    has_lon = data.get("lon") is not None
+    if has_lat != has_lon:
+        require(False, 422, "Both latitude and longitude are required")
+    if has_lat:
+        require(valid_pin(data["lat"], data["lon"]), 422, "Location outside district")
+        zone = nearest_zone(data["lat"], data["lon"], zones)
+        require(zone, 409, "unmapped location")
+        data["zone"] = zone
+        data["location_precision"] = data.get("location_precision") or "pin"
+    elif data.get("location_precision") == "pin":
+        data["location_precision"] = "taluka"
+    return data
+
+
+async def edit(db, u, chat, d, *, estimate=None):
     require(
         chat.version == d.version
         and not await db.scalar(select(Support.id).where(Support.chat == chat.id))
-        and not await db.scalar(select(Case).where(Case.chat == chat.id)),
+        and not await db.scalar(select(Case.id).where(Case.chat == chat.id)),
         409,
         "draft changed",
     )
     pack = await current(db)
     data = d.model_dump(exclude={"version", "consent"})
+    data.update(intake_context(chat.draft, private=True))
+    zones = await pack_zones(db, pack)
+    apply_location(data, zones)
     cat, _ = await mapping(db, pack, data)
-    protected = mask(d.description)
+    protect = protect_terms(zones)
+    protected = mask(d.description, protect=protect)
+    locality_risky = False
+    if data.get("locality"):
+        place = mask(data["locality"], protect=protect)
+        data["locality"] = place.text[:120]
+        locality_risky = place.risky
     exact = protected.text.lower().strip(" .।") in {
         "get digital receipt",
         "digital receipt",
@@ -256,8 +336,9 @@ async def edit(db, u, chat, d):
         .limit(1)
     )
     data.update(
-        description=protected.text,
+        description=protected.text[:2000],
         risk=protected.risky
+        or locality_risky
         or bool(chat.draft.get("risk"))
         or bool(flagged)
         or cat.hidden
@@ -276,6 +357,21 @@ async def edit(db, u, chat, d):
         )
         else 0.0,
     )
+    if estimate is None and (
+        d.urgency == "unknown"
+        or (
+            chat.draft.get("urgency_estimate")
+            and chat.draft.get("urgency") == d.urgency
+        )
+    ):
+        masked = d.model_copy(
+            update={"description": data["description"], "zone": data["zone"]}
+        )
+        data["urgency"], estimate = await urgency.estimate(
+            db, pack, masked, data["risk"]
+        )
+    if estimate:
+        data["urgency_estimate"] = estimate
     if d.consent and protected.entities and not cat.hidden:
         v = Vault(
             owner=u.id,
@@ -297,6 +393,7 @@ async def edit(db, u, chat, d):
             trace=chat.id,
             decision=dict(
                 reason="draft saved",
+                **intake_context(chat.draft),
                 rule=pack,
                 version=chat.version,
                 outcome="Ready for confirmation",
@@ -347,6 +444,10 @@ async def submit(db, u, chat, d, sync_fp=None):
         state="HUMAN_REVIEW" if rule in ("RESTRICTED", "MANUAL") else "SUBMITTED",
         restricted=rule == "RESTRICTED",
         details=chat.draft,
+        lat=chat.draft.get("lat"),
+        lon=chat.draft.get("lon"),
+        locality=chat.draft.get("locality"),
+        location_precision=chat.draft.get("location_precision"),
         deadline=now() + timedelta(hours=cat.hours),
     )
     db.add(c)
@@ -363,6 +464,7 @@ async def submit(db, u, chat, d, sync_fp=None):
         u.id,
         "confirmed",
         intake=chat.id,
+        **intake_context(chat.draft),
         intake_head=intake.checksum if intake else None,
     )
     audit(db, c, "AI_SYSTEM", rule)

@@ -356,6 +356,16 @@ REPLIES: dict[str, dict[str, str]] = {
         "mr": "किती लोक प्रभावित आहेत?",
         "hi": "कितने लोग प्रभावित हैं?",
     },
+    "ask_zone_news": {
+        "en": "Which area should I check local news and updates for?",
+        "mr": "स्थानिक बातम्या आणि अद्यतने कोणत्या परिसरासाठी पाहू?",
+        "hi": "स्थानीय समाचार और अपडेट किस क्षेत्र के लिए देखूँ?",
+    },
+    "append_hint": {
+        "en": "You can append a short masked observation to the existing report or advisory, or keep filing a separate complaint.",
+        "mr": "तुम्ही विद्यमान तक्रारीत किंवा सल्ल्यात लहान लपवलेली नोंद जोडू शकता, किंवा स्वतंत्र तक्रार दाखल करू शकता.",
+        "hi": "आप मौजूदा शिकायत या सलाह में छोटी छिपी टिप्पणी जोड़ सकते हैं, या अलग शिकायत दर्ज कर सकते हैं।",
+    },
     "check_draft": {
         "en": "Check the masked draft before confirming.",
         "mr": "पुष्टी करण्यापूर्वी मसुदा तपासा.",

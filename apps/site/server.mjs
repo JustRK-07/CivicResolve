@@ -1,3 +1,7 @@
+import { tileOrigin } from "../../packages/design/tileOrigin.mjs";
+const tileHost = tileOrigin(
+  process.env.VITE_MAP_TILE_URL ?? process.env.MAP_TILE_URL,
+);
 import { createServer, request } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -142,7 +146,24 @@ async function contact(req, res) {
   ).run(id, email, data.topic, message);
   reply(201, { id });
 }
-function api(req, res) {
+function isSafeApiUrl(raw) {
+  if (!raw || raw.includes("\\")) return false;
+  let decoded = raw;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    return false;
+  }
+  if (
+    decoded.includes("\\") ||
+    decoded.includes("\0") ||
+    /(?:^|\/)\.\.(?:\/|$|\?)/.test(decoded) ||
+    /%2e|%2f|%5c/i.test(raw)
+  )
+    return false;
+  return true;
+}
+function api(req, res, targetPath = req.url) {
   const headers = {};
   for (const name of [
     "content-type",
@@ -151,9 +172,17 @@ function api(req, res) {
     "accept",
   ])
     if (req.headers[name]) headers[name] = req.headers[name];
+  const isStream = targetPath.startsWith("/api/v1/events/stream");
   const upstream = request(
-    { host, port: Number(process.env.SITE_API_PORT || 8741), method: req.method, path: req.url, headers },
+    {
+      host,
+      port: Number(process.env.SITE_API_PORT || 8741),
+      method: req.method,
+      path: targetPath,
+      headers,
+    },
     (response) => {
+      response.on("error", () => res.destroy());
       res.writeHead(response.statusCode, {
         "Content-Type": response.headers["content-type"] || "application/json",
         "Cache-Control": "no-store",
@@ -164,11 +193,18 @@ function api(req, res) {
       response.pipe(res);
     },
   );
+  upstream.setTimeout(isStream ? 90000 : 30000, () => {
+    upstream.destroy(new Error("upstream timeout"));
+  });
   upstream.on("error", () => {
-    if (!res.headersSent)
-      res.writeHead(502, { "Content-Type": "application/json" });
+    if (res.headersSent) {
+      res.destroy();
+      return;
+    }
+    res.writeHead(502, { "Content-Type": "application/json" });
     res.end('{"detail":"CivicResolve API unavailable"}');
   });
+  req.on("error", () => upstream.destroy());
   res.on("close", () => upstream.destroy());
   req.pipe(upstream);
 }
@@ -183,8 +219,15 @@ const server = createServer(async (req, res) => {
       path.startsWith("/api/v1/") &&
       req.url.startsWith("/api/v1/") &&
       ["GET", "POST", "PUT"].includes(req.method)
-    )
-      return api(req, res);
+    ) {
+      if (!isSafeApiUrl(req.url)) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        return res.end('{"detail":"invalid path"}');
+      }
+      return api(req, res, path + url.search);
+    }
+    if (req.method === "GET" && path === "/health/models" && !url.search)
+      return api(req, res, "/health/models");
     if (path === "/contact" && req.method === "POST")
       return await contact(req, res);
     if (!["GET", "HEAD"].includes(req.method)) {
@@ -199,6 +242,13 @@ const server = createServer(async (req, res) => {
       });
       return res.end(render(url.searchParams.get("lang"), downloads));
     }
+    if (path.startsWith("/app/"))
+      res.setHeader(
+        "Content-Security-Policy",
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' blob: data:" +
+          (tileHost ? " " + tileHost : "") +
+          "; object-src 'none'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'",
+      );
     if (path === "/app") {
       res.writeHead(308, { Location: "/app/" });
       return res.end();

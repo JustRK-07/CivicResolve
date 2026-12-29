@@ -1,10 +1,14 @@
 import asyncio
+import base64
 import io
 import json
 import os
 import re
-from functools import lru_cache
+import threading
+import unicodedata
+from contextlib import asynccontextmanager
 from typing import Literal
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
@@ -14,25 +18,39 @@ from sqlalchemy import func, select
 from ml.pipeline import predict
 
 from . import i18n, sla
-from .api import AUTH, DB, catalog
+from . import matches as matches_module
+from . import news as news_module
+from . import urgency as triage
+from .api import AUTH, DB, catalog, start
 from .db import Audit, Case, Category, Chat, Department, Event, Support, sessions, utc
 from .domain import (
     Draft,
     Input,
+    current,
     edit,
     emit,
+    intake_context,
     mapping,
     owned,
     require,
     scoped_chat,
     snapshot,
     view,
+    visible_draft,
 )
-from .lexicon import keywords, suggest
-from .privacy import mask
+from .geo import (
+    TOWNS,
+    ZONE_ALIASES,
+    detect_zone,
+    nearest_zone,
+    protect_terms,
+    valid_pin,
+    zones_in_text,
+)
+from .lexicon import suggest
+from .privacy import mask, seal
 from .regions import (
     REGION_INTENT,
-    ZONE_ALIASES,
     detect_region_question,
     region_detail,
     region_list,
@@ -60,8 +78,12 @@ class Message(Input):
     smart: Literal["photo", "voice"] | None = None
     area: str = Field(default="", max_length=64)
     lang: Literal["en", "mr", "hi"] | None = None
-    text: str = Field(min_length=2, max_length=2000)
+    text: str = Field(min_length=1, max_length=2000)
     version: int = Field(ge=0)
+    lat: float | None = Field(default=None, ge=-90, le=90)
+    lon: float | None = Field(default=None, ge=-180, le=180)
+    locality: str | None = Field(default=None, max_length=120)
+    location_precision: Literal["pin", "taluka", "gps"] | None = None
 
 
 class Suggestion(Input):
@@ -120,6 +142,8 @@ async def phrase_reply(text, lang, facts, session_id):
                         },
                     )
                 else:
+                    if not safe_llm_url(os.environ["ORCH_LLM_URL"]):
+                        continue
                     model = os.getenv("ORCH_LLM_MODEL", "deepseek/deepseek-v4-flash")
                     r = await client.post(
                         os.environ["ORCH_LLM_URL"],
@@ -190,6 +214,7 @@ async def commandcode_classify(text, labels, session_id):
     import httpx
 
     catalog_lines = "\n".join(f"- {k}: {v}" for k, v in sorted(labels.items()))
+    require(safe_llm_url(os.environ["ORCH_LLM_URL"]), 503)
     async with httpx.AsyncClient(timeout=8, trust_env=False) as client:
         r = await client.post(
             os.environ["ORCH_LLM_URL"],
@@ -242,9 +267,7 @@ async def sarvam_transcribe(blob, content_type):
         )
         r.raise_for_status()
         data = r.json()
-        return mask(
-            (data.get("transcript") or "")[:2000], protect=keywords()
-        ).text, data.get("language_code")
+        return (data.get("transcript") or "")[:2000], data.get("language_code")
 
 
 def validate_audio_duration(blob):
@@ -269,9 +292,11 @@ async def provider(text, codes):
     # Optional loopback structured extraction. No general tool interface.
     import httpx
 
+    url = os.getenv("LOCAL_LLM_URL", "http://127.0.0.1:11434/api/chat")
+    require(safe_llm_url(url) and url.startswith("http://"), 503, "unsafe LLM url")
     async with httpx.AsyncClient(timeout=4, trust_env=False) as client:
         r = await client.post(
-            "http://127.0.0.1:11434/api/chat",
+            url,
             json={
                 "model": os.environ["LOCAL_LLM"],
                 "messages": [
@@ -286,29 +311,206 @@ async def provider(text, codes):
                 "stream": False,
             },
         )
+        r.raise_for_status()
         return Suggestion.model_validate_json(r.json()["message"]["content"]).category
+
+
+class HelplineProblem(Input):
+    problem: str = Field(min_length=2, max_length=1500)
+    locality: str = Field(min_length=2, max_length=120)
+
+
+class HelplineDraft(HelplineProblem):
+    lang: Literal["en", "mr", "hi"]
+    zone: str
+    affected: int = Field(ge=1, le=1000000)
+    urgency: Literal["normal", "high"]
+    role: Literal["volunteer", "anganwadi", "neighbour"] | None = None
+    on_behalf_of: str | None = Field(default=None, min_length=1, max_length=40)
+    owner_account: str
+    read_back: Literal[True]
+
+
+def protect_text(text, zones):
+    # Keep civic terms and every zone/localized alias after first-person pronouns.
+    return mask(text, protect=protect_terms(zones))
+
+
+def safe_llm_url(url: str, *, allow_loopback_http: bool = True) -> bool:
+    """External provider URLs must be HTTPS without private/literal IPs."""
+    from .news import _blocked_host
+
+    try:
+        parsed = urlsplit(url)
+        if (
+            not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.query
+            or parsed.fragment
+            or parsed.port == 0
+            or "\\" in url
+            or any(c.isspace() for c in url)
+        ):
+            return False
+        if parsed.scheme == "http":
+            return allow_loopback_http and parsed.hostname in {
+                "localhost",
+                "127.0.0.1",
+                "::1",
+            }
+        return parsed.scheme == "https" and (
+            allow_loopback_http or not _blocked_host(parsed.hostname)
+        )
+    except (ValueError, TypeError, AttributeError):
+        return False
+
+
+@asynccontextmanager
+async def provider_window(db, u, chat, pack, enabled):
+    """Persist the masked turn, release locks, then reject stale provider results."""
+    if not enabled:
+        yield
+        return
+    version, original = chat.version, chat.draft.copy()
+    await db.commit()
+    yield
+    fresh = await scoped_chat(db, u, chat.id)
+    require(
+        fresh.version == version
+        and fresh.draft == original
+        and await current(db) == pack,
+        409,
+    )
+    require(not await db.scalar(select(Case.id).where(Case.chat == chat.id)), 409)
+    require(not await db.scalar(select(Support.id).where(Support.chat == chat.id)), 409)
+
+
+DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
+
+
+def affected_count(text: str) -> int | None:
+    """Parse an affected-people count from raw text before masking removes 4+ digits."""
+    raw = (text or "").translate(DEVANAGARI_DIGITS)
+    units = r"(?:people|persons?|famil(?:y|ies)|individuals|लोक|लोकांना|लोग|परिवार|व्यक्ति|लोगों)"
+    match = re.search(
+        r"(?<![\d])(\d{1,3}(?:,\d{2,3})+|\d{1,7})\s*\+?\s*" + units + r"(?![\wऀ-ॿ])",
+        raw,
+        re.I,
+    )
+    if not match:
+        match = re.search(
+            units + r"[^\d]{0,6}(\d{1,3}(?:,\d{2,3})+|\d{1,7})\s*\+?",
+            raw,
+            re.I,
+        )
+    if not match:
+        return None
+    try:
+        value = int(match[1].replace(",", ""))
+    except ValueError:
+        return None
+    return value if 1 <= value <= 1_000_000 else None
+
+
+async def external_labels(db, pack, items):
+    """Category labels offered to external LLM adapters: hidden/sensitive excluded."""
+    hidden = set(
+        await db.scalars(
+            select(Category.code)
+            .join(Department, Category.department == Department.id)
+            .where(
+                Department.pack == pack,
+                Category.hidden | Category.sensitive,
+            )
+        )
+    )
+    return {i["code"]: i["label"] for i in items if i["code"] not in hidden}
+
+
+@router.post("/helpline/preview")
+async def preview_call(body: HelplineProblem, u=AUTH):
+    require(u.role == "citizen")
+    return dict(
+        problem=protect_text(body.problem, ZONE_ALIASES).text,
+        locality=protect_text(body.locality, ZONE_ALIASES).text,
+    )
+
+
+@router.post("/helpline/draft")
+async def call_draft(body: HelplineDraft, db=DB, u=AUTH):
+    # A helper operates the beneficiary's signed-in session. Never resolve
+    # a first name to an account or allow an ownership transfer by payload.
+    require(u.role == "citizen" and body.owner_account == u.id)
+    require(
+        body.zone in ZONE_ALIASES and bool(body.role) == bool(body.on_behalf_of), 422
+    )
+    name = body.on_behalf_of
+    if name:
+        require(
+            name[0].isalpha()
+            and all(
+                ch.isalpha() or unicodedata.category(ch).startswith("M") for ch in name
+            ),
+            422,
+            "First name only",
+        )
+    session = await start(db, u)
+    return await intake_message(
+        session["chat"],
+        Message(
+            smart="voice", lang=body.lang, text=body.problem, area=body.zone, version=0
+        ),
+        db,
+        u,
+        body,
+    )
 
 
 @router.post("/intake/sessions/{id}/messages")
 async def message(id: str, body: Message, db=DB, u=AUTH):
+    return await intake_message(id, body, db, u)
+
+
+async def intake_message(id, body, db, u, call: HelplineDraft | None = None):
     chat = await scoped_chat(db, u, id)
     require(body.version == chat.version, 409)
     cat = await catalog(db, u)
     codes = sorted(set(i["code"] for i in cat["items"]))
     zones = {i["zone"] for i in cat["items"]}
-    # Zone names and civic keywords must survive masking; otherwise the bare
-    # pronoun PERSON rule eats the complaint subject ("मी पाणी येत नाही").
-    protect = frozenset(
-        {z.casefold() for z in {i["zone"] for i in cat["items"]}} | keywords()
+    p = protect_text(body.text, zones)
+    require(
+        len(p.text.strip()) >= 2
+        or (body.text.isdecimal() and chat.draft.get("description")),
+        422,
     )
-    p = mask(body.text, protect=protect)
+    external = bool(
+        os.getenv("SARVAM_API_KEY")
+        or (os.getenv("CMD_API_KEY") and os.getenv("ORCH_LLM_URL"))
+    )
+    safe = not body.smart and not p.risky and not chat.draft.get("risk")
+    if call:
+        require(call.zone in zones, 422, "Select the Nanded policy pack")
+        chat.draft = dict(
+            channel="helpline_sim",
+            filed_by=dict(helper=bool(call.role), role=call.role),
+            on_behalf_of=base64.b64encode(
+                seal(call.on_behalf_of.encode(), "helpline:name:" + id)
+            ).decode()
+            if call.on_behalf_of
+            else None,
+        )
     # Always auto-detect per message; neutral text (numbers, refs) keeps the
     # caller's voice hint or the conversation's previous language.
     ref = re.search(r"CR-[0-9A-F]{16}", body.text, re.I)
-    lang = i18n.detect_lang(
-        body.text if ref else p.text,
-        fallback=chat.draft.get("lang") or "en",
-        hint=body.lang,
+    lang = (
+        call.lang
+        if call
+        else i18n.detect_lang(
+            body.text if ref else p.text,
+            fallback=chat.draft.get("lang") or "en",
+            hint=body.lang,
+        )
     )
     if chat.draft.get("lang") != lang:
         chat.draft = dict(chat.draft, lang=lang)
@@ -320,13 +522,14 @@ async def message(id: str, body: Message, db=DB, u=AUTH):
                 reason="intake",
                 rule=cat["pack"],
                 language=lang,
-                outcome=body.smart or "text",
+                outcome="helpline_sim" if call else body.smart or "text",
+                **intake_context(chat.draft),
             ),
         )
     )
     await emit(db, chat, "message", {"text": p.text, "lang": lang})
     await emit(db, chat, "node.completed", {"node": "privacy", "language": lang})
-    if not body.smart and ref:
+    if safe and ref:
         c = await owned(db, u, ref[0].upper())
         if PROOF_RE.search(p.text):
             reply = i18n.t("proof_hint_ref", lang, ref=c.id)
@@ -385,7 +588,7 @@ async def message(id: str, body: Message, db=DB, u=AUTH):
             {"text": reply, "mode": "case", "lang": lang},
         )
         return view(c)
-    if not body.smart and re.search(r"\btimeline\b|घटनाक्रम|समयरेखा", p.text, re.I):
+    if safe and re.search(r"\btimeline\b|घटनाक्रम|समयरेखा", p.text, re.I):
         await emit(
             db,
             chat,
@@ -393,7 +596,7 @@ async def message(id: str, body: Message, db=DB, u=AUTH):
             dict(text=i18n.t("timeline", lang), mode="timeline", lang=lang),
         )
         return dict(snapshot(chat), timeline=True)
-    if not body.smart and p.text.strip().lower().strip("?.।") in (
+    if safe and p.text.strip().lower().strip("?.।") in (
         "policy",
         "धोरण",
         "नीति",
@@ -416,7 +619,59 @@ async def message(id: str, body: Message, db=DB, u=AUTH):
             {"text": reply, "mode": "policy", "lang": lang},
         )
         return cat
-    question_zone = None if body.smart else detect_region_question(p.text, zones)
+    news_query = p.text if safe and news_module.NEWS_RE.search(p.text) else None
+    if safe and not news_query and (area := detect_zone(p.text, zones)):
+        aliases = {area.casefold(), *ZONE_ALIASES.get(area, ())}
+        if p.text.strip(" .?।").casefold() in aliases:
+            previous = await db.scalar(
+                select(Event.payload)
+                .where(
+                    Event.chat == id, Event.owner == u.id, Event.kind == "message.delta"
+                )
+                .order_by(Event.seq.desc())
+                .limit(1)
+            )
+            news_query = (previous or {}).get("pending_news")
+    if news_query:
+        news_zone = detect_zone(p.text, zones) or chat.draft.get("zone") or ""
+        if news_zone not in zones:
+            await emit(
+                db,
+                chat,
+                "message.delta",
+                dict(
+                    text=i18n.t("ask_zone_news", lang),
+                    mode="news",
+                    lang=lang,
+                    pending_news=news_query[:500],
+                ),
+            )
+            return dict(snapshot(chat), news=None)
+        cat_hint = suggest(news_query, codes)
+        cat_hint = cat_hint if cat_hint in codes else None
+        items = await news_module.retrieve(db, news_zone, cat_hint, news_query, lang)
+        async with provider_window(db, u, chat, cat["pack"], external and bool(items)):
+            answer = await news_module.summarize(items, lang, id)
+        payload = dict(
+            zone=news_zone,
+            items=answer["items"],
+            citations=answer["citations"],
+            data_origin=news_module.origin(items),
+        )
+        await emit(db, chat, "news_items", payload)
+        await emit(
+            db,
+            chat,
+            "message.delta",
+            dict(
+                text=answer["reply"],
+                mode="news",
+                lang=lang,
+                method=answer["method"],
+            ),
+        )
+        return dict(snapshot(chat), news=payload)
+    question_zone = None if not safe else detect_region_question(p.text, zones)
     if (
         question_zone
         and "zone" in (chat.draft.get("missing") or [])
@@ -446,7 +701,7 @@ async def message(id: str, body: Message, db=DB, u=AUTH):
             dict(text=regional_summary(detail, lang), mode="region", lang=lang),
         )
         return dict(snapshot(chat), region=payload)
-    if not body.smart and RADAR_RE.search(p.text):
+    if safe and RADAR_RE.search(p.text):
         ranked = []
         for row in await region_list(db, u):
             risk = row.get("staff_radar") or row.get("radar")
@@ -481,7 +736,7 @@ async def message(id: str, body: Message, db=DB, u=AUTH):
             {"text": reply, "mode": "radar", "lang": lang},
         )
         return dict(snapshot(chat), radar=True)
-    if not body.smart and PROOF_RE.search(p.text):
+    if safe and PROOF_RE.search(p.text):
         own = await db.scalar(
             select(Case)
             .where(Case.owner == u.id)
@@ -500,7 +755,7 @@ async def message(id: str, body: Message, db=DB, u=AUTH):
             {"text": reply, "mode": "proof", "lang": lang},
         )
         return dict(snapshot(chat), proof=True)
-    if not body.smart and JOIN_RE.search(p.text):
+    if safe and JOIN_RE.search(p.text):
         matched = None
         try:
             from .participation import candidates as join_candidates
@@ -524,8 +779,15 @@ async def message(id: str, body: Message, db=DB, u=AUTH):
         except HTTPException as exc:
             if exc.status_code != 409:
                 raise
+        candidates = await matches_module.candidates(db, u, chat)
+        if matched or candidates:
+            await emit(
+                db,
+                chat,
+                "join_matches",
+                {**(matched or {}), "version": chat.version, "matches": candidates},
+            )
         if matched:
-            await emit(db, chat, "join_matches", matched)
             reply = (
                 i18n.t("join_hint", lang, count=matched["count"])
                 if matched["count"]
@@ -539,7 +801,7 @@ async def message(id: str, body: Message, db=DB, u=AUTH):
             "message.delta",
             {"text": reply, "mode": "join", "lang": lang},
         )
-        return dict(snapshot(chat), match=matched)
+        return dict(snapshot(chat), match=matched, matches=candidates)
     require(
         not await db.scalar(select(Case.id).where(Case.chat == id)),
         409,
@@ -605,63 +867,64 @@ async def message(id: str, body: Message, db=DB, u=AUTH):
                 ml_top3=result.get("top3", []),
             )
             code = result["category"]
-        if not body.smart and not code and os.getenv("LOCAL_LLM"):
-            try:
-                code = await asyncio.wait_for(provider(text, codes), 5)
-                model = "local-llm"
-            except Exception:
-                pass
-        elif not body.smart and not code and os.getenv("SARVAM_API_KEY"):
-            try:
-                label_map = {i["code"]: i["label"] for i in cat["items"]}
-                code = await asyncio.wait_for(sarvam_classify(text, label_map), 7)
-                if code:
-                    model = os.getenv("SARVAM_CHAT_MODEL", "sarvam-105b-conversations")
-                    ml_meta["fallback_provider"] = model
-            except Exception:
-                pass
-        elif (
-            not body.smart
-            and not code
-            and os.getenv("CMD_API_KEY")
-            and os.getenv("ORCH_LLM_URL")
-        ):
-            try:
-                label_map = {i["code"]: i["label"] for i in cat["items"]}
-                code = await asyncio.wait_for(
-                    commandcode_classify(text, label_map, id), 9
-                )
-                if code:
-                    model = os.getenv("ORCH_LLM_MODEL", "deepseek/deepseek-v4-flash")
-                    ml_meta["fallback_provider"] = model
-            except Exception:
-                pass
-    zones = {i["zone"] for i in cat["items"]}
-    zone = next(
-        (z for z in sorted(zones) if z.casefold() in text.casefold()),
-        data.get("zone", ""),
-    )
-    if not zone or body.smart:
-        for z in sorted(zones):
-            if any(alias in text for alias in ZONE_ALIASES.get(z, ())):
-                zone = z
-                break
-    if re.search("उत्तर", text) and "North" in zones:
+        if not body.smart and not code and (external or os.getenv("LOCAL_LLM")):
+            label_map = await external_labels(db, cat["pack"], cat["items"])
+            async with provider_window(db, u, chat, cat["pack"], True):
+                if not code and os.getenv("LOCAL_LLM"):
+                    try:
+                        picked = await asyncio.wait_for(
+                            provider(text, sorted(label_map)), 5
+                        )
+                        if picked in label_map:
+                            code = picked
+                            model = "local-llm"
+                    except Exception:
+                        pass
+                if not code and os.getenv("SARVAM_API_KEY"):
+                    try:
+                        code = await asyncio.wait_for(
+                            sarvam_classify(text, label_map), 7
+                        )
+                        if code:
+                            model = os.getenv(
+                                "SARVAM_CHAT_MODEL", "sarvam-105b-conversations"
+                            )
+                            ml_meta["fallback_provider"] = model
+                    except Exception:
+                        pass
+                if (
+                    not code
+                    and os.getenv("CMD_API_KEY")
+                    and os.getenv("ORCH_LLM_URL")
+                    and safe_llm_url(
+                        os.environ["ORCH_LLM_URL"], allow_loopback_http=False
+                    )
+                ):
+                    try:
+                        code = await asyncio.wait_for(
+                            commandcode_classify(text, label_map, id), 9
+                        )
+                        if code:
+                            model = os.getenv(
+                                "ORCH_LLM_MODEL", "deepseek/deepseek-v4-flash"
+                            )
+                            ml_meta["fallback_provider"] = model
+                    except Exception:
+                        pass
+    zone = detect_zone(text, zones) or data.get("zone", "")
+    # Coarse fixture zones (Central/North): match the single Devanagari alias
+    # with script boundaries so "मध्ये" never implies the Central zone.
+    if "North" in zones and re.search(
+        r"(?<![\u0900-\u097f])उत्तर(?![\u0900-\u097f])", text
+    ):
         zone = "North"
-    if re.search("मध्य", text) and "Central" in zones:
+    if "Central" in zones and re.search(
+        r"(?<![\u0900-\u097f])मध्य(?![\u0900-\u097f])", text
+    ):
         zone = "Central"
     if body.smart:
         # Multiple locations need confirmation, even if one is already selected.
-        found = {
-            z
-            for z in zones
-            if re.search(r"(?<![a-z])" + re.escape(z) + r"(?![a-z])", text, re.I)
-            or any(alias in text for alias in ZONE_ALIASES.get(z, ()))
-        }
-        if "North" in zones and "उत्तर" in text:
-            found.add("North")
-        if "Central" in zones and "मध्य" in text:
-            found.add("Central")
+        found = zones_in_text(text, zones)
         zone = (
             next(iter(found))
             if len(found) == 1
@@ -670,34 +933,84 @@ async def message(id: str, body: Message, db=DB, u=AUTH):
             else data.get("zone", "")
         )
     urgency = data.get("urgency", "unknown")
-    # First match wins: "urgent … flow" must stay high, and "low" must not
-    # match inside "flow"/"slow" nor "कम" inside longer Devanagari words.
-    for level, pattern in [
-        ("high", r"\b(?:urgent|high|immediate)\b|तातडी|तुरंत"),
-        ("normal", r"\bnormal\b|सामान्य"),
-        ("low", r"\blow\b|कमी|(?<![\u0900-\u097f])कम(?![\u0900-\u097f])"),
-    ]:
-        if re.search(pattern, text, re.I):
-            urgency = level
-            break
-    n = re.search(
-        r"\b(\d{1,3})\s*(?:people|persons|लोक|लोग|famil(?:y|ies))\b", text, re.I
+    automatic = not call and (
+        body.smart or urgency == "unknown" or "urgency_estimate" in data
     )
-    affected = int(n[1]) if n and int(n[1]) else data.get("affected")
+    # Pressure, voltage, school/bill phrases and negations describe the issue, not priority.
+    intent = re.sub(
+        r"\bnot\s+(?:urgent|immediate|high)\b"
+        r"|\b(?:low|normal|high)\s+(?:(?:water|power|electricity)\s+)?(?:pressure|voltage|supply|flow|level|water|power|tension|speed|school|beam|bill|rise|court|way)\b"
+        r"|(?:कमी|कम)\s*(?:पाणी|पानी|दबाव|दाब)"
+        r"|(?:पाण्याचा|पानी\s+का)\s*(?:दाब|दबाव)\s*(?:कमी|कम)"
+        r"|कमीत\s+कमी",
+        "",
+        text,
+        flags=re.I,
+    )
+    # First match wins: "urgent … flow" must stay high, and "low" must not
+    # match inside "flow"/"slow" nor Devanagari tokens inside longer words.
+    for level, pattern in [
+        (
+            "high",
+            r"\b(?:urgent|high|immediate)\b|तातडी|तुरंत|(?<![\u0900-\u097f])अत्यावश्यक(?![\u0900-\u097f])",
+        ),
+        ("normal", r"\bnormal\b|सामान्य"),
+        (
+            "low",
+            r"\blow\b|(?<![\u0900-\u097f])(?:कमी|कम)(?![\u0900-\u097f])",
+        ),
+    ]:
+        if re.search(pattern, intent, re.I):
+            urgency = level
+            automatic = False
+            break
+    # Parse counts from the raw text: masking replaces 4+ digit numbers first.
+    affected = affected_count(body.text) or data.get("affected")
+    if (data.get("missing") or [None])[0] == "affected" and re.fullmatch(
+        r"\d{1,7}\+?", body.text
+    ):
+        affected = affected_count(body.text + " people") or affected
+    if call:
+        # Explicit scripted answers override numbers and place names in the problem.
+        zone, urgency, affected = call.zone, call.urgency, call.affected
+        place = protect_text(call.locality, zones)
+        risk = risk or place.risky
+        text = f"{text} · {place.text}"
+    if body.lat is not None or body.lon is not None:
+        require(
+            (body.lat is None) == (body.lon is None),
+            422,
+            "Both latitude and longitude are required",
+        )
+        require(valid_pin(body.lat, body.lon), 422, "Location outside district")
+        pinned = nearest_zone(body.lat, body.lon, zones)
+        require(pinned, 409, "unmapped location")
+        zone = pinned
+        data["lat"] = body.lat
+        data["lon"] = body.lon
+        data["location_precision"] = body.location_precision or "pin"
+    if body.locality:
+        place = protect_text(body.locality, zones)
+        risk = risk or place.risky
+        data["locality"] = place.text[:120]
+    data.update(intake_context(chat.draft, private=True))
     d = Draft(
-        description=data.get("description") or text,
+        description=(data.get("description") or text)[:2000],
         category=code if code in codes else "",
         zone=zone,
         urgency=urgency,
         affected=affected,
         version=body.version,
+        lat=data.get("lat"),
+        lon=data.get("lon"),
+        locality=data.get("locality"),
+        location_precision=data.get("location_precision"),
     )
     missing = [
         k
         for k, v in [
             ("category", d.category),
             ("zone", zone),
-            ("urgency", urgency != "unknown"),
             ("affected", affected),
         ]
         if not v
@@ -719,25 +1032,15 @@ async def message(id: str, body: Message, db=DB, u=AUTH):
                 .limit(1)
             )
         )
-    chat.draft = dict(data, risk=risk)
-    if missing:
-        chat.version += 1
-        chat.pack = cat["pack"]
-        chat.draft = dict(
-            **d.model_dump(exclude={"version", "consent"}),
-            risk=risk,
-            entities=list(p.entities) or data.get("entities", []),
-            missing=missing,
-            lang=lang,
-            confidence=0,
-        )
-        await emit(db, chat, "draft", snapshot(chat))
-    else:
-        await edit(db, u, chat, d)
+    estimate = None
+    if automatic:
+        urgency, estimate = await triage.estimate(db, cat["pack"], d, risk)
+        d.urgency = urgency
+    data.pop("urgency_estimate", None)
     prompt_key = i18n.PROMPT_KEYS[missing[0]] if missing else "check_draft"
     reply = i18n.t(prompt_key, lang)
     phraser = None
-    if not chat.draft.get("risk") and not body.smart:
+    if not risk and not body.smart:
         # Optional LLM phrasing of an already-grounded template; facts are
         # masked structured fields only and failure falls back to the template.
         facts = dict(
@@ -747,12 +1050,42 @@ async def message(id: str, body: Message, db=DB, u=AUTH):
             urgency=urgency,
             affected=affected,
         )
+        async with provider_window(db, u, chat, cat["pack"], external):
+            try:
+                reply, phraser = await asyncio.wait_for(
+                    phrase_reply(reply, lang, facts, id), 3
+                )
+            except TimeoutError:
+                pass
+    chat.draft = dict(data, risk=risk, lang=lang)
+    if missing:
+        chat.version += 1
+        chat.pack = cat["pack"]
+        chat.draft = dict(
+            **d.model_dump(exclude={"version", "consent"}),
+            **intake_context(chat.draft, private=True),
+            risk=risk,
+            entities=list(p.entities) or data.get("entities", []),
+            missing=missing,
+            lang=lang,
+            confidence=0,
+        )
+        if estimate:
+            chat.draft = dict(chat.draft, urgency_estimate=estimate)
+        await emit(db, chat, "draft", snapshot(chat))
+    else:
+        await edit(db, u, chat, d, estimate=estimate)
+    candidates = []
+    if not call:
         try:
-            reply, phraser = await asyncio.wait_for(
-                phrase_reply(reply, lang, facts, id), 3
-            )
-        except TimeoutError:
-            pass
+            candidates = await matches_module.candidates(db, u, chat)
+        except Exception:
+            candidates = []
+        if candidates:
+            payload = dict(chat=chat.id, version=chat.version, matches=candidates)
+            await emit(db, chat, "join_matches", payload)
+            # Older clients subscribe only to the original candidate event.
+            await emit(db, chat, "match_candidates", payload)
     delta = dict(text=reply, mode=model, lang=lang)
     if phraser:
         delta["phrased"] = True
@@ -768,7 +1101,7 @@ async def message(id: str, body: Message, db=DB, u=AUTH):
     if phraser:
         decision["phraser"] = phraser
     db.add(Audit(actor="AI_SYSTEM", trace=id, decision=decision))
-    return snapshot(chat)
+    return dict(snapshot(chat), matches=candidates)
 
 
 @router.get("/intake/sessions")
@@ -800,7 +1133,11 @@ async def events(db, owner, after):
             chat=e.chat,
             kind=e.kind,
             trace=e.trace,
-            payload=e.payload,
+            payload=(
+                {**e.payload, "draft": visible_draft(e.payload["draft"])}
+                if e.kind == "draft" and isinstance(e.payload.get("draft"), dict)
+                else e.payload
+            ),
             at=utc(e.created).isoformat(),
         )
         for e in rows
@@ -829,20 +1166,29 @@ async def stream(after: int = 0, u=AUTH):
     return StreamingResponse(generate(after), media_type="text/event-stream")
 
 
-@lru_cache(maxsize=1)
+_whisper_lock = threading.Lock()
+_whisper_model = None
+
+
 def whisper():
-    from faster_whisper import WhisperModel
+    global _whisper_model
+    if _whisper_model is not None:
+        return _whisper_model
+    with _whisper_lock:
+        if _whisper_model is None:
+            from faster_whisper import WhisperModel
 
-    return WhisperModel(
-        os.environ["WHISPER_PATH"],
-        local_files_only=True,
-        device="cpu",
-        compute_type="int8",
-        cpu_threads=2,
-    )
+            _whisper_model = WhisperModel(
+                os.environ["WHISPER_PATH"],
+                local_files_only=True,
+                device="cpu",
+                compute_type="int8",
+                cpu_threads=2,
+            )
+    return _whisper_model
 
 
-def transcribe(blob):
+def transcribe(blob, language=None, problem=False):
     import av
     import numpy as np
 
@@ -867,8 +1213,21 @@ def transcribe(blob):
     if not chunks:
         raise ValueError
     pcm = np.concatenate(chunks).astype(np.float32, copy=False)
-    parts, _ = whisper().transcribe(pcm, beam_size=1, vad_filter=True)
-    return mask("".join(s.text for s in parts)[:2000], protect=keywords()).text
+    # Short civic utterances often lack enough context for the language model.
+    # Keep the vocabulary hint away from names, numeric answers and confirmations.
+    prompt = (
+        "मराठी. गाव, पाणी, वीज, रस्ते, कचरा, नळ, आरोग्य, तक्रार."
+        if problem and language == "mr"
+        else None
+    )
+    parts, _ = whisper().transcribe(
+        pcm,
+        beam_size=4 if prompt else 1,
+        vad_filter=True,
+        language=language,
+        initial_prompt=prompt,
+    )
+    return "".join(s.text for s in parts)[:2000]
 
 
 slot = asyncio.Semaphore(1)
@@ -877,6 +1236,22 @@ slot = asyncio.Semaphore(1)
 @router.post("/intake/sessions/{id}/audio")
 async def audio(id: str, file: UploadFile, consent: bool = False, db=DB, u=AUTH):
     await scoped_chat(db, u, id)
+    return await transcribe_upload(file, consent)
+
+
+@router.post("/helpline/audio")
+async def call_audio(
+    file: UploadFile,
+    consent: bool = False,
+    lang: Literal["en", "hi", "mr"] | None = None,
+    problem: bool = False,
+    u=AUTH,
+):
+    require(u.role == "citizen")
+    return await transcribe_upload(file, consent, lang, problem)
+
+
+async def transcribe_upload(file, consent, lang=None, problem=False):
     require(
         consent
         and file.content_type
@@ -901,15 +1276,19 @@ async def audio(id: str, file: UploadFile, consent: bool = False, db=DB, u=AUTH)
     require(len(blob) <= 6000000, 413)
     try:
         async with slot:
-            seconds = await asyncio.to_thread(validate_audio_duration, blob)
+            seconds = await asyncio.wait_for(
+                asyncio.to_thread(validate_audio_duration, blob), 15
+            )
             if use_sarvam and seconds <= 30.0:
                 try:
                     transcript, lang_code = await asyncio.wait_for(
                         sarvam_transcribe(blob, file.content_type), 14
                     )
                     if transcript:
+                        protected = mask(transcript, protect=protect_terms(TOWNS))
                         return dict(
-                            transcript=transcript,
+                            transcript=protected.text,
+                            risky=protected.risky,
                             provider=os.getenv("SARVAM_STT_MODEL", "saaras:v4"),
                             language=lang_code,
                         )
@@ -917,10 +1296,16 @@ async def audio(id: str, file: UploadFile, consent: bool = False, db=DB, u=AUTH)
                     if not use_local:
                         raise
             if use_local:
+                transcript = await asyncio.wait_for(
+                    asyncio.to_thread(transcribe, blob, lang, problem)
+                    if lang
+                    else asyncio.to_thread(transcribe, blob),
+                    55,
+                )
+                protected = mask(transcript, protect=protect_terms(TOWNS))
                 return dict(
-                    transcript=await asyncio.wait_for(
-                        asyncio.to_thread(transcribe, blob), 55
-                    ),
+                    transcript=protected.text,
+                    risky=protected.risky,
                     provider="faster-whisper-small",
                     language=None,
                 )

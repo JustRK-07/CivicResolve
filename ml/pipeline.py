@@ -8,6 +8,7 @@ from collections import defaultdict
 from functools import lru_cache
 from pathlib import Path
 
+from services.api.app.geo import protect_terms
 from services.api.app.importer import FIX, parse
 from services.api.app.privacy import mask
 
@@ -38,9 +39,15 @@ def encoder():
     )
 
 
-def embeddings(texts, prefix="query"):
+def embeddings(texts, prefix="query", masked=False, zones=()):
+    # Protect civic terms/zones so already-protected text is not re-masked
+    # differently from raw text (double-masking skew).
+    protect = protect_terms(zones)
     return encoder().encode(
-        [prefix + ": " + mask(x).text for x in texts],
+        [
+            prefix + ": " + (x if masked else mask(x, protect=protect).text)
+            for x in texts
+        ],
         normalize_embeddings=True,
         batch_size=8,
     )
@@ -48,6 +55,8 @@ def embeddings(texts, prefix="query"):
 
 def dataset(folder):
     digest, _, cats, history = parse(folder)
+    zones = {zone for (_, zone) in cats}
+    protect = protect_terms(zones)
     labels = {v.id: k[0] for k, v in cats.items() if not (v.sensitive or v.hidden)}
     label_texts = {}
     for (code, _), v in cats.items():
@@ -59,7 +68,7 @@ def dataset(folder):
                 label_texts[code] = code
     rows = []
     for h in history.values():
-        p = mask(h.description)
+        p = mask(h.description, protect=protect)
         if h.category not in labels or p.risky:
             continue
         rows.append(
@@ -156,11 +165,13 @@ def train(folder=FIX, e5=False, mode="max", label_weight=0.60):
     )
     model = {}
     if e5:
-        all_classes = sorted(set(y) | {r["label"] for r in test})
+        all_classes = sorted(set(y))
         uniq = sorted({r["text"] for r in rows})
         t_idx = {t: i for i, t in enumerate(uniq)}
-        q_all = embeddings(uniq)
-        lbl_vecs = embeddings([label_texts[c] for c in all_classes])
+        q_all = embeddings(uniq, masked=True)
+        lbl_vecs = embeddings(
+            [label_texts[c] for c in all_classes], prefix="passage", masked=True
+        )
 
         def build_ex(rlist):
             by_c = defaultdict(list)
@@ -171,17 +182,18 @@ def train(folder=FIX, e5=False, mode="max", label_weight=0.60):
                     by_c[r["label"]].append(q_all[t_idx[r["text"]]])
             return {c: np.array(v, dtype=np.float32) for c, v in by_c.items()}
 
-        # Fit temperature strictly on Leave-One-Template-Out CV over non-test training groups
-        # when test exists, or over all unique templates for final full metadata reporting.
+        # Fit calibration strictly on non-test training templates when holdout exists
+        # so reported Protocol A metrics never leak held-out templates.
+        cal_rows = train_rows if test else rows
         groups_by_lbl = defaultdict(set)
-        for r in rows:
+        for r in cal_rows:
             groups_by_lbl[r["label"]].add(r["group"])
         oof_logits, oof_truth = [], []
         if not demo:
             for lbl in sorted(groups_by_lbl):
                 for g in sorted(groups_by_lbl[lbl]):
-                    sub_tr = [r for r in rows if r["group"] != g]
-                    sub_te = next(r for r in rows if r["group"] == g)
+                    sub_tr = [r for r in cal_rows if r["group"] != g]
+                    sub_te = next(r for r in cal_rows if r["group"] == g)
                     qv = q_all[t_idx[sub_te["text"]]][None, :]
                     sc = _maxsim_scores(
                         qv, all_classes, lbl_vecs, build_ex(sub_tr), label_weight
@@ -356,7 +368,7 @@ def predict(text, pack, active, version=None):
     else:
         v = vectorizer(m["vocab"])
         v.idf_ = np.array(m["idf"])
-        x = v.transform([mask(text).text])
+        x = v.transform([mask(text, protect=protect_terms(())).text])
         if not x.nnz:
             return None
         z = (x @ np.array(m["coef"]).T + m["bias"])[0]

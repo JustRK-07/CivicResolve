@@ -361,22 +361,71 @@ summary {
   cursor: pointer;
 }
 .composer {
-  padding: 11px 14px;
-  margin-bottom: 10px;
+  position: relative;
+  padding: 12px;
+  margin: 12px 0 8px;
+  border-color: color-mix(in srgb, var(--mute) 38%, var(--paper));
+  box-shadow: 0 4px 16px #1233330d;
 }
-.composer textarea {
-  border: none;
+.composer:has(.snow) {
+  margin-top: 36px;
+}
+.composer #composer {
+  display: block;
   resize: none;
-  outline: none;
-  padding: 6px;
-  height: 60px;
+  field-sizing: content;
+  border: 0;
+  background: transparent;
+  padding: 4px 8px;
+  min-height: 56px;
+  max-height: min(24dvh, 180px);
+  font-size: 16px;
+  line-height: 24px;
+  caret-color: var(--t);
 }
-.composer:focus-within {
+.composer:has(#composer:focus) {
   border-color: var(--t);
+  box-shadow:
+    0 0 0 1px var(--t),
+    0 4px 20px #00695f14;
 }
-.send {
+.composer #composer:focus-visible {
+  outline: none;
+}
+@media (forced-colors: active) {
+  .composer:has(#composer:focus) {
+    outline: 2px solid Highlight;
+  }
+}
+.composer .row.composerTools {
+  gap: 8px;
+  margin-top: 8px;
+}
+.composerTools button:not(.send) {
+  background: var(--soft);
+  color: var(--t);
+  border-radius: 999px;
+  padding: 8px 14px;
+  gap: 8px;
+}
+.composerTools button:not(.send):hover {
+  background: color-mix(in srgb, var(--t) 14%, var(--paper));
+}
+.composerTools .send {
+  margin-left: auto;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
-  padding: 10px;
+  padding: 0;
+}
+.composerTools .send svg {
+  width: 22px;
+  height: 22px;
+}
+.composerTools .send:disabled {
+  opacity: 1;
+  background: var(--soft);
+  color: var(--mute);
 }
 .note {
   justify-content: center;
@@ -456,6 +505,12 @@ summary {
 }
 .pill.bad {
   color: #a12622;
+}
+.dark .pill.ok {
+  color: #7ae5b1;
+}
+.dark .pill.bad {
+  color: #ffb4b0;
 }
 .pill.sev-info {
   background: #dbeafe;
@@ -903,37 +958,15 @@ summary {
   font-size: clamp(29px, 3.5vw, 43px);
   margin: 16px 0 28px;
 }
-.composer {
-  position: relative;
-  margin-top: 32px;
-}
 .snow {
   position: absolute;
   pointer-events: none;
   height: 40px;
-  bottom: calc(100% - 5px);
+  bottom: 100%;
   left: 10px;
   right: 10px;
   overflow: hidden;
   color: #67b9ca;
-}
-.snow:before,
-.snow:after {
-  position: absolute;
-  content: "";
-  bottom: 3px;
-  width: 14%;
-  height: 6px;
-  background: linear-gradient(#fff, #d6eff8);
-  border-radius: 100% 90% 55% 40%;
-  box-shadow: 0 1px 2px #669eac46;
-  left: 2%;
-}
-.snow:after {
-  left: auto;
-  right: 3%;
-  width: 20%;
-  height: 8px;
 }
 .dark .snow {
   color: #d9f8ff;
@@ -1535,10 +1568,7 @@ main,
   .caseFooter {
     padding: 6px;
   }
-  .composer {
-    padding: 8px;
-    margin-top: 22px;
-  }
+
   .note {
     margin-bottom: 8px;
   }
@@ -1564,9 +1594,6 @@ main,
   }
   .empty h1 {
     margin: 12px 0 18px;
-  }
-  .composer textarea {
-    height: 45px;
   }
 }
 .receipt .caseThread {
@@ -1852,17 +1879,13 @@ textarea::placeholder {
   .composer {
     margin: 6px 0;
     border-radius: 20px;
-    padding: 7px;
+    padding: 8px;
   }
   .composer:has(.snow) {
     margin-top: 28px;
   }
-  .composer textarea {
-    height: 54px;
-    line-height: 1.35;
-  }
-  .composer .send {
-    border-radius: 15px;
+  .composer #composer {
+    min-height: 48px;
   }
   .note {
     text-align: center;
@@ -1895,8 +1918,9 @@ textarea::placeholder {
   .composer:has(.snow) {
     margin-top: 6px;
   }
-  .composer textarea {
-    height: 36px;
+  .composer #composer {
+    min-height: 32px;
+    max-height: 64px;
   }
   header.row {
     height: 48px;
@@ -1935,6 +1959,12 @@ textarea::placeholder {
   background: var(--ink);
   color: var(--paper);
   box-shadow: 0 6px 25px #0003;
+}
+@media (min-width: 641px) {
+  main:has(.composer) .noticeToast {
+    top: 80px;
+    bottom: auto;
+  }
 }
 .noticeToast button {
   color: inherit;
@@ -2049,4 +2079,994 @@ textarea::placeholder {
 .repairBody label.row input {
   width: 18px;
   flex-shrink: 0;
+}
+
+.passport {
+  min-width: 0;
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+}
+.passportNotes {
+  white-space: pre-line;
+  margin-bottom: 10px;
+}
+.passportToggle {
+  width: 100%;
+  color: var(--t);
+  border: 1px solid var(--edge);
+  font-weight: 650;
+  padding: 10px 14px;
+}
+.passportToggle svg:last-child {
+  margin-left: auto;
+}
+.passportToggle[aria-expanded="true"] {
+  border-radius: 14px 14px 0 0;
+  background: var(--soft);
+}
+.decisionLog {
+  border: 1px solid var(--edge);
+  border-top: 0;
+  border-radius: 0 0 14px 14px;
+}
+.decisionLog li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  padding: 15px;
+}
+.decisionLog li + li {
+  border-top: 1px solid var(--edge);
+}
+.decisionNumber,
+.decisionTitle span {
+  color: var(--t);
+  background: color-mix(in srgb, var(--t) 9%, var(--paper));
+  border-radius: 20px;
+  padding: 2px 9px;
+  font-size: 12px;
+  font-weight: 650;
+  align-self: start;
+}
+.decisionTitle {
+  display: flex;
+  gap: 5px 9px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.decisionTitle .decisionFlag {
+  color: var(--ink);
+  background: var(--soft);
+  border: 1px solid var(--edge);
+}
+.decisionMeta {
+  font-size: 13px;
+  color: var(--mute);
+  margin-top: 2px;
+}
+.decisionLog p {
+  margin: 6px 0 0;
+  font-size: 14px;
+}
+.decisionLog details {
+  border: 0;
+  padding: 0;
+}
+.decisionLog summary {
+  width: fit-content;
+  color: var(--t);
+  font-weight: 600;
+  font-size: 13px;
+  padding: 6px 0 2px;
+}
+.decisionLog dl {
+  background: var(--bg);
+  padding: 5px 13px;
+  border-radius: 10px;
+  margin-top: 6px;
+  font-size: 13px;
+}
+.decisionLog dl div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(120px, 100%), 1fr));
+  gap: 3px 10px;
+  padding: 7px 0;
+}
+.decisionLog dl div + div {
+  border-top: 1px solid var(--edge);
+}
+.decisionLog dt {
+  font-weight: 600;
+  color: var(--mute);
+}
+.decisionLog dd {
+  font:
+    12px/1.6 ui-monospace,
+    monospace;
+  user-select: all;
+}
+
+/* Live autofill intake sidebar, pin picker, news strip and append flow */
+.chatWorkspace {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.chatCol {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.narrowDraft {
+  display: none;
+}
+.intakePane {
+  display: flex;
+  flex: none;
+  max-width: min(60%, max(320px, 100% - 350px));
+  min-width: 0;
+}
+.intakeResize {
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  flex: 0 0 12px;
+  display: grid;
+  place-items: center;
+  background: var(--paper);
+}
+.intakeResize::before {
+  content: "";
+  width: 4px;
+  height: 56px;
+  background: var(--mute);
+  border-radius: 5px;
+}
+.intakeResize:hover::before,
+.intakeResize:focus-visible::before,
+.intakeResize:active::before {
+  height: 90px;
+  background: var(--t);
+}
+.intakeResize:focus-visible {
+  outline: 2px solid var(--t);
+  outline-offset: -2px;
+}
+.urgencyNote {
+  display: block;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  color: var(--ink);
+  background: var(--soft);
+  line-height: 1.5;
+}
+.intakeSidebar {
+  flex: 1;
+  min-width: 0;
+  border-left: 1px solid var(--edge);
+  background: var(--paper);
+  overflow: auto;
+  padding: 14px;
+}
+.intakeCard {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--edge);
+  border-radius: 16px;
+  background: var(--paper);
+}
+.intakeCard h3,
+.intakeCard h4 {
+  margin: 0;
+  font-size: 15px;
+  color: var(--ink);
+}
+.intakeCard h4 {
+  font-size: 13px;
+  color: var(--t);
+}
+.intakeHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.collapseBtn,
+.linkBtn {
+  min-height: 30px;
+  padding: 4px 7px;
+  border: 0;
+  background: transparent;
+}
+.intakeProgress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--mute);
+}
+.intakeProgress .bar {
+  flex: 1;
+  height: 8px;
+  border-radius: 99px;
+  background: var(--soft);
+  overflow: hidden;
+}
+.intakeProgress .bar i {
+  display: block;
+  height: 100%;
+  background: var(--t);
+  border-radius: 99px;
+  transition: width 0.25s ease;
+}
+.slotChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 0;
+}
+.slotChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  padding: 3px 7px;
+  border-radius: 99px;
+  background: var(--soft);
+  color: var(--mute);
+  border: 1px solid transparent;
+}
+.slotChip.done {
+  color: var(--t);
+  border-color: color-mix(in srgb, var(--t) 35%, transparent);
+  background: color-mix(in srgb, var(--t) 9%, transparent);
+}
+.slotChip.flash,
+.fieldLabel .justFilled {
+  animation: slotFlash 2.6s ease;
+}
+.slotChip svg {
+  width: 12px;
+  height: 12px;
+}
+.fieldLabel {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.justFilled {
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--t);
+  background: color-mix(in srgb, var(--t) 12%, transparent);
+  border-radius: 99px;
+  padding: 1px 6px;
+}
+@keyframes slotFlash {
+  0% {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--t) 55%, transparent);
+    background: color-mix(in srgb, var(--t) 18%, transparent);
+  }
+  100% {
+    box-shadow: none;
+  }
+}
+.pinSection {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px solid var(--edge);
+  padding-top: 10px;
+}
+.pinHead {
+  justify-content: space-between;
+}
+.pinMapWrap {
+  position: relative;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--edge);
+  background: var(--soft);
+}
+.pinMap {
+  display: block;
+  width: 100%;
+  height: 190px;
+  touch-action: none;
+  cursor: crosshair;
+}
+.pinMap .boundary {
+  fill: color-mix(in srgb, var(--t) 8%, var(--soft));
+  stroke: var(--mute);
+  stroke-width: 2;
+}
+.pinMap .boundary.chosen {
+  fill: color-mix(in srgb, var(--t) 22%, var(--soft));
+  stroke: var(--t);
+  stroke-width: 4;
+}
+.pinMap .ownPin path {
+  fill: var(--t);
+  stroke: var(--paper);
+  stroke-width: 3;
+  transform: scale(0.55);
+  cursor: grab;
+}
+.pinMap .clusterPin circle {
+  fill: color-mix(in srgb, #a95423 22%, transparent);
+  stroke: #a95423;
+  stroke-width: 3;
+}
+.pinMap .clusterPin text,
+.pinMap .newsPin text {
+  fill: #3b1c0a;
+  font-size: 28px;
+  font-weight: 700;
+}
+.pinMap .newsPin rect {
+  fill: var(--paper);
+  stroke: var(--t);
+  stroke-width: 3;
+}
+.layerToggle {
+  position: absolute;
+  right: 6px;
+  top: 6px;
+  min-height: 28px;
+  padding: 3px 8px;
+  font-size: 11px;
+  background: var(--paper);
+  border: 1px solid var(--edge);
+}
+.pinStatus {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 12px;
+}
+.intakeMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 99px;
+  background: var(--soft);
+  color: var(--mute);
+  border: 1px solid var(--edge);
+}
+.badge.ok,
+.badge.verified {
+  color: var(--t);
+  border-color: color-mix(in srgb, var(--t) 40%, transparent);
+}
+.badge.risk {
+  color: #9b2c2c;
+  background: #fdecec;
+  border-color: #f0b9b9;
+}
+.dark .badge.risk {
+  color: #ffc9c9;
+  background: #3a1f23;
+  border-color: #6b3038;
+}
+.badge.local {
+  color: #7a4a17;
+  border-color: #e4c79f;
+}
+.dark .badge.local {
+  color: #f3d2a4;
+  border-color: #5c4930;
+}
+.newsStrip,
+.appendPanel,
+.visionCard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-top: 1px solid var(--edge);
+  padding-top: 10px;
+}
+.newsItem {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  background: var(--soft);
+  font-size: 12px;
+}
+.newsMeta {
+  gap: 4px;
+}
+.newsItem a {
+  color: var(--t);
+  font-size: 11px;
+  word-break: break-all;
+}
+.appendList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.appendCandidate {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  width: 100%;
+  border: 1px solid var(--edge);
+  padding: 8px;
+  font-size: 12px;
+  background: var(--paper);
+}
+.appendCandidate.selected {
+  border-color: var(--t);
+}
+.appendBox {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  background: var(--soft);
+}
+.appendPreview {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  border-left: 2px solid var(--t);
+  background: var(--paper);
+  border-radius: 6px;
+  font-size: 12px;
+}
+.appendPreview pre {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font: inherit;
+}
+.appendActions {
+  gap: 5px;
+}
+.keepSeparate {
+  width: 100%;
+  justify-content: center;
+}
+.visionCard {
+  background: var(--soft);
+  border: 1px solid color-mix(in srgb, var(--t) 30%, var(--edge));
+  border-radius: 12px;
+  padding: 10px;
+}
+.visionCard pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 11px;
+  margin: 4px 0 0;
+}
+.intakeActions {
+  position: sticky;
+  bottom: -14px;
+  padding: 10px 0 0;
+  background: var(--paper);
+}
+.intakeActions button {
+  width: 100%;
+  justify-content: center;
+}
+.intakeToggle span {
+  font-size: 12px;
+  font-weight: 700;
+}
+.photoPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.photoConsent {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  padding: 10px;
+  background: var(--soft);
+  font-size: 13px;
+}
+.photoConsent p {
+  margin: 0;
+  color: var(--mute);
+  font-size: 12px;
+}
+.analysisError {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  color: #9b2c2c;
+  margin-bottom: 6px;
+}
+.dark .analysisError {
+  color: #ffc9c9;
+}
+@media (max-width: 759px) {
+  .intakePane,
+  .intakeToggle {
+    display: none;
+  }
+  .narrowDraft {
+    display: block;
+  }
+}
+
+.chatLocation {
+  display: grid;
+  width: min(100%, 430px);
+  background: var(--paper);
+  padding: 12px;
+  border: 1px solid var(--edge);
+  border-radius: 18px;
+  gap: 10px;
+}
+.pinResults {
+  display: grid;
+  gap: 4px;
+}
+.pinResults button {
+  justify-content: flex-start;
+  text-align: left;
+}
+.pinSection input[type="search"] {
+  width: 100%;
+  min-width: 0;
+}
+.mapCredit {
+  font-size: 11px;
+  color: var(--mute);
+}
+.pinMapWrap {
+  max-width: 390px;
+  width: 100%;
+  margin: auto;
+}
+.pinMap {
+  height: auto;
+  aspect-ratio: 1;
+}
+.pinMap:not(.satellite),
+.talukaMap:not(.satellite) {
+  background: #e4edea;
+}
+.pinMap:not(.satellite) .boundary,
+.talukaMap:not(.satellite) .boundary:not(.chosen) {
+  fill: #f6f3e9;
+  stroke: #8ba2a0;
+}
+.pinMap:not(.satellite) .boundary.chosen {
+  fill: #fcf2d9;
+  stroke: #127d70;
+}
+.talukaMap .boundary {
+  vector-effect: non-scaling-stroke;
+  stroke-width: 1.3px;
+}
+.talukaMap .boundary.chosen {
+  stroke-width: 2.6px;
+}
+.pinMap .ownPin path {
+  transform: scale(1.45);
+  fill: #bb3925;
+  stroke: white;
+}
+
+/* The workspace inherits the theme, including modal surfaces. */
+.shell :focus-visible {
+  outline: 3px solid var(--t);
+  outline-offset: 2px;
+}
+.officer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.officerTop,
+.segment,
+.drawerBar,
+.mapDock {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.officerTop {
+  gap: 8px;
+}
+.officerTop h2 {
+  font-size: 18px;
+  font-weight: 700;
+  margin-right: auto;
+}
+.officerTop input {
+  width: clamp(152px, 20vw, 320px);
+  flex: 1;
+}
+.officerTop select {
+  width: auto;
+}
+.segment,
+.caseList,
+.newsPreview,
+.newsItem,
+.mapDock,
+.civicMap .mapCredit,
+.mapStack {
+  background: var(--paper);
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  padding: 4px;
+}
+.segment button,
+.caseList button,
+.mapDock button {
+  border-radius: 8px;
+  font-size: 14px;
+  min-height: 40px;
+}
+.segment button[aria-pressed="true"],
+.caseList button[aria-pressed="true"],
+.mapDock button[aria-pressed="true"] {
+  color: white;
+  background: #005c54;
+}
+.queueFilters {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow: auto;
+  flex-shrink: 0;
+}
+.caseViews {
+  flex: 1;
+  min-height: 420px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 12px;
+}
+.caseViews.split {
+  grid-template-columns: minmax(0, 1.85fr) minmax(260px, 1fr);
+}
+.caseList {
+  overflow: auto;
+}
+.caseList button {
+  width: 100%;
+  display: grid;
+  gap: 4px;
+  padding: 16px;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--edge);
+}
+.caseList span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.caseList small {
+  color: inherit;
+  font-size: 13px;
+}
+.caseList button[aria-pressed="true"] small {
+  color: white;
+}
+.caseDrawer {
+  background: var(--paper);
+  color: var(--ink);
+  width: min(560px, 100vw);
+  height: 100dvh;
+  max-width: 100%;
+  max-height: 100dvh;
+  margin: 0 0 0 auto;
+  border-left: 1px solid var(--edge);
+  padding: 0 20px 24px;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+.caseDrawer::backdrop {
+  background: #09242d70;
+}
+.drawerBar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: var(--paper);
+  padding: 12px 0;
+  border-bottom: 1px solid var(--edge);
+  margin-bottom: 16px;
+}
+.drawerBar strong {
+  margin-right: auto;
+}
+.drawerBar button {
+  font-size: 20px;
+  width: 44px;
+  height: 44px;
+  justify-content: center;
+}
+.caseDrawer .staffCase {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  border: none;
+  padding: 0;
+}
+.caseDrawer details {
+  border-top: 1px solid var(--edge);
+  padding: 12px 0;
+}
+.caseDrawer summary {
+  color: var(--t);
+  cursor: pointer;
+  font-weight: 600;
+}
+.civicMap {
+  position: relative;
+  isolation: isolate;
+  min-height: 0;
+  background: #dfeee8;
+  border: 1px solid var(--edge);
+  border-radius: 16px;
+  overflow: hidden;
+}
+.civicMap > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: crosshair;
+}
+.completion {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.completion img {
+  border-radius: 12px;
+  max-height: 180px;
+  object-fit: contain;
+}
+.caseDrawer .civicMap {
+  height: clamp(280px, 42vh, 460px);
+}
+.civicMap .mapPoint {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  border-radius: 50%;
+  border: 3px solid white;
+  box-shadow: 0 2px 6px #14333859;
+  color: white;
+  font-weight: 800;
+  justify-content: center;
+  font-size: 17px;
+  padding: 0;
+}
+.civicMap .mapPoint.approx {
+  border-style: dashed;
+  border-color: #1b1f23;
+}
+.pinLegend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--mute);
+  padding: 0 8px;
+}
+.pinLegend .dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  margin-left: 6px;
+}
+.pinLegend .dot.red {
+  background: #c62828;
+}
+.pinLegend .dot.yellow {
+  background: #f59e0b;
+  border: 1px solid #92400e;
+}
+.pinLegend .dot.green {
+  background: #15803d;
+}
+.mapPoint[aria-pressed="true"] {
+  outline: 4px solid #e79316;
+}
+.mapDock,
+.civicMap .mapCredit,
+.mapStack {
+  position: absolute;
+  left: 8px;
+  max-width: calc(100% - 16px);
+  color: var(--ink);
+}
+.mapDock {
+  top: 8px;
+  flex-wrap: nowrap;
+  overflow: auto;
+  white-space: nowrap;
+}
+.mapDock button {
+  justify-content: center;
+  min-width: 40px;
+  flex-shrink: 0;
+}
+.civicMap .mapCredit {
+  bottom: 8px;
+  font-size: 11px;
+  line-height: 1.4;
+  padding: 4px 8px;
+  flex-wrap: wrap;
+  pointer-events: none;
+}
+.mapStack {
+  inset: 20% 8px auto;
+  max-height: 65%;
+  overflow: auto;
+}
+.newsPreview {
+  padding: 12px;
+  overflow-wrap: anywhere;
+  background: var(--soft);
+}
+.newsPreview button,
+.newsItem a {
+  color: var(--t);
+  font-weight: 600;
+}
+.newsItem {
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+.newsItem.verified {
+  border-left: 4px solid var(--t);
+}
+.newsItem strong {
+  font-size: 17px;
+}
+.newsSkeleton {
+  background: linear-gradient(var(--soft) 70%, transparent 70%) 0 0/100% 32px;
+  min-height: 96px;
+}
+.intakeCard .grid2 {
+  grid-template-columns: minmax(0, 1fr);
+}
+.intakeCard .intakeActions {
+  position: sticky;
+  bottom: -14px;
+  background: var(--paper);
+  padding: 12px 0;
+  z-index: 3;
+  border-top: 1px solid var(--edge);
+}
+.intakeCard .intakeActions button {
+  flex: 1;
+}
+.intakeCard .badge,
+.newsStrip .badge {
+  border-radius: 999px;
+  padding: 4px 8px;
+  color: var(--ink);
+  background: var(--soft);
+}
+.intakeCard textarea {
+  min-height: 88px;
+}
+.intakeCard .slotChip.flash {
+  animation: filled 1s ease-out;
+}
+@keyframes filled {
+  from {
+    box-shadow: 0 0 0 2px var(--t);
+  }
+}
+@media (max-width: 759px) {
+  .officer {
+    padding: 8px;
+    gap: 8px;
+  }
+  .officerTop h2 {
+    width: 100%;
+  }
+  .caseDrawer {
+    margin: auto 0 0;
+    height: 90dvh;
+    border-radius: 16px 16px 0 0;
+    padding: 0 12px 20px;
+  }
+  .segment button,
+  .mapDock button {
+    min-height: 44px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .shell * {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+@media (max-width: 759px) {
+  .officerTop input {
+    order: 2;
+    flex: 1 0 100%;
+  }
+  .officerTop select {
+    flex: 1;
+  }
+  .officerTop .segment {
+    margin-left: auto;
+  }
+  .officerTop h2 {
+    margin: 0;
+  }
+  .officerTop {
+    gap: 4px;
+  }
+}
+.caseDrawer .intakeSidebar {
+  overflow: visible;
+  border: none;
+  padding: 0;
+}
+.caseDrawer .intakeCard {
+  border: none;
+  padding: 0;
+}
+.caseDrawer .intakeHead {
+  display: none;
+}
+.caseDrawer .intakeCard .intakeActions {
+  bottom: 0;
+}
+.caseDrawer .civicMap:only-child {
+  height: min(72dvh, 600px);
+}
+.caseDrawer .staffCase small,
+.caseDrawer .staffCase p {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 759px) {
+  .civicMap .mapPoint {
+    width: 44px;
+    height: 44px;
+  }
 }

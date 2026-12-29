@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import os
 import re
 from difflib import SequenceMatcher
@@ -13,12 +14,73 @@ from .domain import current
 from .lexicon import suggest
 from .privacy import mask
 
+log = logging.getLogger("civic.retrieval")
+
+SYNONYMS = {
+    "पाणी": "water",
+    "पानी": "water",
+    "pani": "water",
+    "paani": "water",
+    "जल": "water",
+    "supply": "water",
+    "पुरवठा": "water",
+    "आपूर्ति": "water",
+    "खड्डा": "pothole",
+    "खड्डे": "pothole",
+    "गड्ढा": "pothole",
+    "गड्ढे": "pothole",
+    "khadda": "pothole",
+    "gaddha": "pothole",
+    "potholes": "pothole",
+    "रस्ता": "road",
+    "रस्ते": "road",
+    "सड़क": "road",
+    "सड़कें": "road",
+    "rasta": "road",
+    "sadak": "road",
+    "कचरा": "garbage",
+    "कूड़ा": "garbage",
+    "kachra": "garbage",
+    "kuda": "garbage",
+    "trash": "garbage",
+    "waste": "garbage",
+    "गटार": "drain",
+    "नाला": "drain",
+    "नाली": "drain",
+    "gatar": "drain",
+    "naali": "drain",
+    "nala": "drain",
+    "drainage": "drain",
+    "दिवा": "light",
+    "दिवे": "light",
+    "पथदिवे": "light",
+    "लाइट": "light",
+    "बत्ती": "light",
+    "streetlight": "light",
+    "streetlights": "light",
+    "पाण्याची": "water",
+    "पाण्याचे": "water",
+    "पाण्यात": "water",
+    "पाण्यासाठी": "water",
+    "पानीपुरवठा": "water",
+    "पाणीपुरवठा": "water",
+}
+
 
 def normalized(t):
-    words = re.findall(r"[a-z]+|[\u0900-\u097f]+", t.lower())
-    return " ".join(
-        "water" if x in ("पाणी", "पानी", "pani", "paani") else x for x in words
-    )
+    words = re.findall(r"[a-z]+|[\u0900-\u097f]+|[\u0966-\u096f\d]+", t.lower())
+    out = []
+    for word in words:
+        word = word.translate(str.maketrans("०१२३४५६७८९", "0123456789"))
+        canonical = SYNONYMS.get(word, word)
+        if (
+            canonical.endswith("s")
+            and len(canonical) > 4
+            and canonical[:-1] in SYNONYMS.values()
+        ):
+            canonical = canonical[:-1]
+        out.append(canonical)
+    return " ".join(out)
 
 
 def similarity(a, b):
@@ -82,38 +144,49 @@ async def retrieve(db, c):
     desc = mask(c.details["description"])
     if c.restricted or desc.risky:
         return []
-    if os.getenv("E5_VERSION") and os.getenv("E5_PATH"):
-        v = (await asyncio.to_thread(embeddings, [desc.text]))[0]
-        rows = (
-            await db.execute(
-                text(
-                    """SELECT DISTINCT ON (h.description) h.source,
-                              1 - (v.embedding <=> cast(:v as vector)) AS score,
-                              h.description
-                       FROM history h
-                       JOIN precedent_vectors v ON h.id = v.id
-                       JOIN categories p ON p.id = h.category
-                       JOIN departments d ON d.id = p.department
-                       WHERE d.pack = :pack
-                         AND v.model = :model
-                         AND NOT p.sensitive
-                         AND NOT p.hidden
-                       ORDER BY h.description, score DESC"""
-                ),
-                dict(
-                    pack=c.pack,
-                    v=json.dumps(v.tolist()),
-                    model=os.environ["E5_VERSION"],
-                ),
-            )
-        ).all()
-        ranked = sorted(
-            ((float(s), k) for k, s, hdesc in rows if not mask(hdesc).risky),
-            reverse=True,
-        )
-        return [
-            k for s, k in ranked[:3] if s >= float(os.getenv("E5_MIN_SCORE", "0.78"))
-        ]
+    if (
+        os.getenv("E5_VERSION")
+        and os.getenv("E5_PATH")
+        and db.bind.dialect.name == "postgresql"
+    ):
+        try:
+            v = (await asyncio.to_thread(embeddings, [desc.text]))[0]
+            async with db.begin_nested():
+                rows = (
+                    await db.execute(
+                        text(
+                            """SELECT DISTINCT ON (h.description) h.source,
+                                      1 - (v.embedding <=> cast(:v as vector)) AS score,
+                                      h.description
+                               FROM history h
+                               JOIN precedent_vectors v ON h.id = v.id
+                               JOIN categories p ON p.id = h.category
+                               JOIN departments d ON d.id = p.department
+                               WHERE d.pack = :pack
+                                 AND v.model = :model
+                                 AND NOT p.sensitive
+                                 AND NOT p.hidden
+                               ORDER BY h.description, score DESC"""
+                        ),
+                        dict(
+                            pack=c.pack,
+                            v=json.dumps(v.tolist()),
+                            model=os.environ["E5_VERSION"],
+                        ),
+                    )
+                ).all()
+            if rows:
+                ranked = sorted(
+                    ((float(s), k) for k, s, hdesc in rows if not mask(hdesc).risky),
+                    reverse=True,
+                )
+                return [
+                    k
+                    for s, k in ranked[:3]
+                    if s >= float(os.getenv("E5_MIN_SCORE", "0.78"))
+                ]
+        except Exception:
+            log.warning("pgvector retrieval unavailable; using lexical fallback")
     # Search all non-sensitive, non-hidden history across the active pack (not a single taluka).
     rows = await db.scalars(
         select(History)

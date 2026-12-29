@@ -30,6 +30,15 @@ try {
       await page.goto(base + "/?lang=" + lang);
       await page.evaluate(() => document.fonts.ready);
       assert.equal(await page.locator("html").getAttribute("lang"), lang);
+      await page.selectOption("#preview-zone", "Nanded");
+      assert.equal(
+        await page.locator(".area-demo:visible text").first().textContent(),
+        "62",
+      );
+      assert.equal(
+        await page.locator(".area-demo:visible .demo-stat").count(),
+        4,
+      );
       assert.equal(
         await page.evaluate(
           () => document.documentElement.scrollWidth - innerWidth,

@@ -1,0 +1,280 @@
+import { useState, type ReactNode } from "react";
+import { View, Text, TextInput, ScrollView, Image } from "react-native";
+import {
+  type Client,
+  type Ticket,
+  type StaffPhoto,
+  useQueue,
+  useProof,
+} from "@civic/contracts";
+import {
+  type Locale,
+  journey as j,
+  intakeLabelSet,
+  urgencyText,
+  statusLabel,
+  categoryText,
+} from "@civic/design";
+import { caseMarkers, coordinates, tagLabel } from "@civic/design/useMap";
+import type { GeoTag } from "@civic/design/mapTiles";
+import { File } from "expo-file-system";
+import * as Photos from "expo-image-picker";
+import { CivicMap, Chip } from "./CivicMap";
+import { QueueCharts } from "./Charts";
+type Props = { c: Client; lang: Locale };
+export function OfficerMap({
+  c,
+  lang,
+  tools,
+  children,
+}: Props & {
+  tools: ReactNode;
+  children: (ticket: Ticket, close: () => void) => ReactNode;
+}) {
+  const q = useQueue(c),
+    k = intakeLabelSet(lang);
+  const [list, toggle] = useState(false),
+    [only, setOnly] = useState(false),
+    [id, select] = useState(""),
+    [expanded, open] = useState(false),
+    [charts, show] = useState(false);
+  const r = q.rows.find((r) => r.ref === id),
+    pins = caseMarkers(q.rows, lang, { includeZoneFallback: true }),
+    unpinnedCount = q.rows.filter((row) => !coordinates(row)).length;
+  const label = (r: Ticket) =>
+    [
+      r.ref,
+      categoryText(r.category, lang),
+      urgencyText(r.urgency ?? "unknown", lang),
+      statusLabel(r.state, lang),
+      r.location?.locality || r.zone,
+    ].join(" · ");
+  return (
+    <ScrollView
+      keyboardShouldPersistTaps="handled"
+      contentContainerStyle={{ padding: 12, gap: 8 }}
+    >
+      <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
+        <Chip label={k.map} active={!list} onPress={() => toggle(false)} />
+        <Chip
+          label={k.list + " · " + q.rows.length}
+          active={list}
+          onPress={() => {
+            setOnly(false);
+            toggle(true);
+          }}
+        />
+        <Chip label={k.insights} onPress={() => show(!charts)} />
+      </View>
+      <TextInput
+        style={{
+          padding: 12,
+          borderRadius: 12,
+          borderWidth: 1,
+          borderColor: "#8aa6a3",
+        }}
+        value={q.search}
+        onChangeText={q.setSearch}
+        placeholder={j(lang, "query")}
+      />
+      <ScrollView horizontal>
+        {q.tabs.map((t) => (
+          <Chip
+            key={t.key}
+            label={j(lang, t.key) + " · " + t.count}
+            active={t.key === q.filter}
+            onPress={() => q.setFilter(t.key)}
+          />
+        ))}
+        {["low", "normal", "high"].map((v) => (
+          <Chip
+            key={v}
+            label={urgencyText(v, lang)}
+            active={v === q.urgency}
+            onPress={() => q.setUrgency(q.urgency === v ? "" : v)}
+          />
+        ))}
+      </ScrollView>
+      {charts && (
+        <>
+          <QueueCharts c={c} lang={lang} rows={q.rows} />
+          {tools}
+        </>
+      )}
+      {list ? (
+        q.rows
+          .filter((r) => !only || !coordinates(r))
+          .map((row) => (
+            <Chip
+              key={row.ref}
+              label={label(row)}
+              onPress={() => {
+                select(row.ref);
+                open(true);
+              }}
+            />
+          ))
+      ) : (
+        <>
+          <CivicMap
+            online={c.online}
+            lang={lang}
+            markers={pins}
+            selected={id}
+            onOpen={select}
+          />
+          {r && (
+            <Chip active label={label(r) + " ›"} onPress={() => open(true)} />
+          )}
+          <Chip
+            label={k.unpinned + " · " + unpinnedCount}
+            onPress={() => {
+              setOnly(true);
+              toggle(true);
+            }}
+          />
+        </>
+      )}
+      {!q.rows.length && <Text>{j(lang, "none")}</Text>}
+      {expanded && r && children(r, () => open(false))}
+    </ScrollView>
+  );
+}
+export function CompletionCard({ c, r, lang }: Props & { r: Ticket }) {
+  const k = intakeLabelSet(lang),
+    spot = coordinates(r);
+  const [photo, setPhoto] = useState<File>(),
+    [tag, set] = useState<GeoTag>(),
+    [confirmed, check] = useState(false);
+  function pick(camera: boolean) {
+    void c.run(async () => {
+      if (camera && !(await Photos.requestCameraPermissionsAsync()).granted)
+        throw Error(k.photoFailed);
+      const result = await (
+        camera ? Photos.launchCameraAsync : Photos.launchImageLibraryAsync
+      )({ mediaTypes: ["images"], quality: 0.85 });
+      if (result.canceled || !result.assets?.length) return;
+      const file = new File(result.assets[0].uri);
+      if (
+        !file.size ||
+        file.size > 5000000 ||
+        !["image/jpeg", "image/png"].includes(file.type)
+      )
+        throw Error("JPEG / PNG · 5 MB");
+      setPhoto(file);
+      set(undefined);
+      check(false);
+    });
+  }
+  return (
+    <View style={{ gap: 8 }}>
+      <Chip label={j(lang, "after")} onPress={() => pick(false)} />
+      <Chip label={"📷 " + j(lang, "after")} onPress={() => pick(true)} />
+      {photo && (
+        <>
+          <Image
+            accessibilityLabel={j(lang, "after")}
+            source={{ uri: photo.uri }}
+            style={{ height: 160 }}
+            resizeMode="contain"
+          />
+          <CivicMap
+            key={photo.uri}
+            lang={lang}
+            online={c.online}
+            markers={caseMarkers([r], lang)}
+            spot={spot}
+            onPick={(p) => {
+              set(p);
+              check(false);
+            }}
+          />
+          {tag && (
+            <>
+              <Text>
+                {tagLabel(tag, lang, spot, r.completion_max_distance_m)}
+              </Text>
+              <Chip
+                label={k.confirmSpot}
+                active={confirmed}
+                onPress={() => check(!confirmed)}
+              />
+            </>
+          )}
+          {(!tag || confirmed) && !c.busy && (
+            <Chip
+              label={k.submitPhoto}
+              active
+              onPress={() => {
+                void photo
+                  .base64()
+                  .then((b64) => c.complete(r, b64, tag))
+                  .catch((err) =>
+                    c.fail(err instanceof Error ? err.message : k.photoFailed),
+                  );
+              }}
+            />
+          )}
+        </>
+      )}
+    </View>
+  );
+}
+export function StaffProof({ c, r, lang }: Props & { r: Ticket }) {
+  const { photos } = useProof(c, r);
+  const [before, set] = useState<StaffPhoto[]>();
+  const k = intakeLabelSet(lang);
+  const evidence = (
+    <View style={{ gap: 8 }}>
+      {before ? (
+        before.length ? (
+          before.map((p) => (
+            <View key={p.id}>
+              <Image
+                resizeMode="contain"
+                accessibilityLabel={j(lang, "before")}
+                style={{ height: 160 }}
+                source={{ uri: "data:image/jpeg;base64," + p.jpeg }}
+              />
+              {p.ocr && <Text>{p.ocr}</Text>}
+              <Text>
+                {p.hazard_flags?.map((f) => f.replaceAll("_", " ")).join(" · ")}
+              </Text>
+            </View>
+          ))
+        ) : (
+          <Text>{j(lang, "absent")}</Text>
+        )
+      ) : (
+        <Chip
+          label={k.evidencePhotos}
+          onPress={() =>
+            c.run(async () =>
+              set(await c.request("officer/" + r.ref + "/evidence")),
+            )
+          }
+        />
+      )}
+    </View>
+  );
+  if (!photos) return evidence;
+
+  return (
+    <View>
+      {(["before", "after"] as const).map(
+        (key) =>
+          photos[key] && (
+            <Image
+              key={key}
+              resizeMode="contain"
+              accessibilityLabel={j(lang, key)}
+              style={{ height: 160 }}
+              source={{ uri: "data:image/jpeg;base64," + photos[key] }}
+            />
+          ),
+      )}
+      {photos.geotag && <Text>{tagLabel(photos.geotag, lang)}</Text>}
+      {evidence}
+    </View>
+  );
+}

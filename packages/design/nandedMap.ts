@@ -1,5 +1,5 @@
 // Public town references from GeoNames (CC BY 4.0). See docs/map.md.
-import { outlines } from "./outlines";
+import { outlines } from "./outlines.ts";
 type Town = {
   zone: string;
   names: { en: string; mr: string; hi: string };
@@ -152,12 +152,134 @@ export function talukaName(zone: string, lang: "en" | "mr" | "hi"): string {
   const found = nandedTalukas.find((t) => t.zone === zone);
   return found ? found.names[lang] || found.names.en : zone;
 }
+// Display-only spellings (e.g. Degloor "देगळूर") accepted in search/labels.
+export const zoneAliases: Record<string, string[]> = {
+  Nanded: ["नांदेड"],
+  Ardhapur: ["अर्धापूर", "अर्धापुर"],
+  Mudkhed: ["मुदखेड"],
+  Bhokar: ["भोकर"],
+  Biloli: ["बिलोली"],
+  Degloor: ["देगलूर", "देगळूर"],
+  Kandhar: ["कंधार"],
+  Loha: ["लोहा"],
+  Naigaon: ["नायगाव", "नायगांव"],
+  Hadgaon: ["हदगाव", "हदगांव"],
+  Kinwat: ["किनवट"],
+  Mahur: ["महूर"],
+  Dharmabad: ["धर्माबाद"],
+  Umri: ["उमरी"],
+  Himayatnagar: ["हिमायतनगर"],
+  Mukhed: ["मुखेड"],
+};
+export function zoneAliasesFor(zone: string): string[] {
+  const town = nandedTalukas.find((t) => t.zone === zone);
+  return Array.from(
+    new Set([
+      zone,
+      ...(town ? Object.values(town.names) : []),
+      ...(zoneAliases[zone] ?? []),
+    ]),
+  );
+}
+
+// Nanded district bounding box (lat_min, lon_min, lat_max, lon_max), aligned
+// with nanded-outlines.json, the SVG [0, 1000] projection and the server.
+export const DISTRICT_BBOX = {
+  latMin: 18.25,
+  lonMin: 76.9,
+  latMax: 19.95,
+  lonMax: 78.4,
+} as const;
+export const PIN_GRID = 0.01;
+
+export function validPin(lat: number, lon: number): boolean {
+  return (
+    Number.isFinite(lat) &&
+    Number.isFinite(lon) &&
+    lat >= DISTRICT_BBOX.latMin &&
+    lat <= DISTRICT_BBOX.latMax &&
+    lon >= DISTRICT_BBOX.lonMin &&
+    lon <= DISTRICT_BBOX.lonMax
+  );
+}
+
+// Same linear projection the bundled map uses for GeoNames town points.
+export function projectLatLon(lat: number, lon: number): [number, number] {
+  return [((lon - 76.8) * 1000) / 1.85, ((19.99 - lat) * 1000) / 1.74];
+}
+export function unprojectPoint(x: number, y: number): [number, number] {
+  return [19.99 - (y * 1.74) / 1000, 76.8 + (x * 1.85) / 1000];
+}
+export function snapPin(lat: number, lon: number): [number, number] {
+  return [
+    Number((Math.floor(lat / PIN_GRID + 0.5) * PIN_GRID).toFixed(4)),
+    Number((Math.floor(lon / PIN_GRID + 0.5) * PIN_GRID).toFixed(4)),
+  ];
+}
+
+const polygonCache: Record<number, [number, number][][]> = {};
+function polygons(id: number): [number, number][][] {
+  if (!polygonCache[id]) {
+    const raw = outlines[id as keyof typeof outlines] ?? "";
+    const rings: [number, number][][] = [];
+    for (const part of raw.split(/[Mm]/)) {
+      const nums = part.match(/-?\d+(?:\.\d+)?/g)?.map(Number) ?? [];
+      const pts: [number, number][] = [];
+      for (let i = 0; i + 1 < nums.length; i += 2)
+        pts.push([nums[i], nums[i + 1]]);
+      if (pts.length >= 3) rings.push(pts);
+    }
+    polygonCache[id] = rings;
+  }
+  return polygonCache[id];
+}
+function inside(x: number, y: number, pts: [number, number][]): boolean {
+  let hit = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [xi, yi] = pts[i],
+      [xj, yj] = pts[j];
+    if (
+      yi > y !== yj > y &&
+      x < ((xj - xi) * (y - yi)) / (yj - yi || Number.EPSILON) + xi
+    )
+      hit = !hit;
+  }
+  return hit;
+}
+
+// Resolve an SVG map point to a taluka: polygon containment first, otherwise
+// the nearest town centre within the district box; null outside the district.
+export function resolveTaluka(x: number, y: number): string | null {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  const [lat, lon] = unprojectPoint(x, y);
+  if (!validPin(lat, lon)) return null;
+  for (const tk of nandedTalukas) {
+    if (polygons(tk.id).some((ring) => inside(x, y, ring))) return tk.zone;
+  }
+  const kx = Math.cos((lat * Math.PI) / 180);
+  let best: (typeof nandedTalukas)[number] | null = null;
+  let bestD = Infinity;
+  for (const tk of nandedTalukas) {
+    const d = (tk.lat - lat) ** 2 + ((tk.lon - lon) * kx) ** 2;
+    if (d < bestD) {
+      bestD = d;
+      best = tk;
+    }
+  }
+  // Fallback only when reasonably close to a known town (~80 km).
+  return best && bestD <= 0.8 ? best.zone : null;
+}
+export function resolvePin(lat: number, lon: number): string | null {
+  if (!validPin(lat, lon)) return null;
+  const [x, y] = projectLatLon(lat, lon);
+  return resolveTaluka(x, y);
+}
 
 export const mapCopy = {
   en: [
     "Satellite",
-    "District",
-    "Town centres only",
+    "Streets",
+    "Pins mark town centres",
     "Zoom in",
     "Zoom out",
     "Reset map",
@@ -166,8 +288,8 @@ export const mapCopy = {
   ],
   mr: [
     "उपग्रह",
-    "जिल्हा",
-    "फक्त शहर केंद्रे",
+    "रस्ते",
+    "पिन शहराचे केंद्र दर्शवतात",
     "मोठे करा",
     "लहान करा",
     "पूर्ण नकाशा",
@@ -176,8 +298,8 @@ export const mapCopy = {
   ],
   hi: [
     "उपग्रह",
-    "ज़िला",
-    "केवल नगर केंद्र",
+    "सड़कें",
+    "पिन नगर केंद्र दिखाते हैं",
     "बड़ा करें",
     "छोटा करें",
     "पूरा नक्शा",
@@ -187,12 +309,16 @@ export const mapCopy = {
 };
 export const pinPath =
   "M0 0C-4 -7 -19 -19 -19 -32A19 19 0 1 1 19 -32C19 -19 4 -7 0 0Z";
-export function mapFrame(zone: string, zoom: number) {
+export function mapFrame(
+  zone: string,
+  zoom: number,
+  center?: [number, number],
+) {
   const town = nandedTalukas.find((t) => t.zone === zone);
   const size = 1000 / zoom;
   const start = (v = 500) => Math.max(0, Math.min(1000 - size, v - size / 2));
-  const left = start(town?.x),
-    top = start(town?.y);
+  const left = start(center?.[0] ?? town?.x),
+    top = start(center?.[1] ?? town?.y);
   const viewBox = zoom === 1 ? MAP_VIEWBOX : [left, top, size, size].join(" ");
   // Avoid enormous icons, truncated labels and tab stops outside the zoomed area.
   const scale = zoom === 1 ? 1 : 1.35 / zoom;
@@ -213,5 +339,85 @@ export function mapFrame(zone: string, zoom: number) {
     const transform = `translate(${x} ${y}) scale(${scale}) translate(${-x} ${-y})`;
     return [{ ...tk, label, transform }];
   });
-  return { viewBox, markers };
+  return { viewBox, markers, frame: { left, top, size } };
+}
+
+export const initialPinFrame = { left: 0, top: 0, size: 1000 };
+export function pinControls(
+  frame: typeof initialPinFrame,
+  lang: keyof typeof mapCopy,
+  pin: [number, number] | null,
+) {
+  const { left, top, size } = frame;
+  const center =
+    pin &&
+    pin[0] >= left &&
+    pin[0] <= left + size &&
+    pin[1] >= top &&
+    pin[1] <= top + size
+      ? pin
+      : [left + size / 2, top + size / 2];
+  const bound = (v: number, width: number) =>
+    Math.min(1000 - width, Math.max(0, v));
+  const move = (x: number, y: number, width = size) => ({
+    left: bound(x, width),
+    top: bound(y, width),
+    size: width,
+  });
+  const copy = mapCopy[lang];
+  const actions = [
+    {
+      icon: "−",
+      label: copy[4],
+      next: move(left - size / 2, top - size / 2, Math.min(1000, size * 2)),
+    },
+    {
+      icon: "+",
+      label: copy[3],
+      next: move(
+        center[0] - size / 4,
+        center[1] - size / 4,
+        Math.max(1000 / 512, size / 2),
+      ),
+    },
+    { icon: "↺", label: copy[5], next: initialPinFrame },
+  ];
+  if (size < 1000) {
+    const directions = {
+      en: ["West", "North", "South", "East"],
+      mr: ["पश्चिम", "उत्तर", "दक्षिण", "पूर्व"],
+      hi: ["पश्चिम", "उत्तर", "दक्षिण", "पूर्व"],
+    }[lang];
+    const step = size / 3;
+    actions.push(
+      ...[
+        [-step, 0],
+        [0, -step],
+        [0, step],
+        [step, 0],
+      ].map(([dx, dy], i) => ({
+        icon: ["←", "↑", "↓", "→"][i],
+        label: directions[i],
+        next: move(left + dx, top + dy),
+      })),
+    );
+  }
+  return actions.filter((a) => a.icon !== "+" || size > 1000 / 512);
+}
+
+export type MapWindow = typeof initialPinFrame;
+export const attribution = "© OpenStreetMap contributors · ODbL";
+
+export function needsAreaPin(
+  draft: { missing?: string[]; category?: string } | undefined,
+  items: { zone: string; code: string }[] | undefined,
+) {
+  return (
+    draft?.missing?.[0] === "zone" &&
+    !!items?.some(
+      (i) =>
+        i.code === draft.category &&
+        nandedTalukas.some((t) => t.zone === i.zone),
+    )
+  );
 }

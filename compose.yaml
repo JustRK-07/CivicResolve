@@ -24,6 +24,19 @@ services:
       interval: 3s
   api:
     <<: *app
+    environment:
+      DATABASE_URL: postgresql+asyncpg://civic:${POSTGRES_PASSWORD:?}@db/civic
+      REDIS_URL: redis://redis:6379/0
+      COMPLETION_MAX_DISTANCE_M: ${COMPLETION_MAX_DISTANCE_M:-250}
+      MAP_TILE_URL: ${MAP_TILE_URL:-}
+      MAP_TILE_ATTRIBUTION: ${MAP_TILE_ATTRIBUTION:-}
+      MAP_TILE_MAX_ZOOM: ${MAP_TILE_MAX_ZOOM:-18}
+      VISION_PROVIDER: ${VISION_PROVIDER:-off}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      GEMINI_TIMEOUT_SECONDS: ${GEMINI_TIMEOUT_SECONDS:-20}
+      NEWS_FEED_ENABLED: ${NEWS_FEED_ENABLED:-0}
+      NEWS_ALLOWLIST_DOMAINS: ${NEWS_ALLOWLIST_DOMAINS:-}
     depends_on:
       db: {condition: service_healthy}
       redis: {condition: service_healthy}
@@ -36,7 +49,7 @@ services:
     <<: *app
     depends_on:
       api: {condition: service_healthy}
-    command: celery -A services.worker.tasks worker -c 2 -Q dispatch,maintenance,sla,celery
+    command: celery -A services.worker.tasks worker -c 2 -Q dispatch,maintenance,sla,indexing,celery
     healthcheck:
       test: [CMD-SHELL, "celery -A services.worker.tasks inspect ping -d celery@$$HOSTNAME"]
       interval: 12s

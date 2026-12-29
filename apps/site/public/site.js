@@ -94,3 +94,8 @@ form.onsubmit = async (e) => {
     button.disabled = false;
   }
 };
+
+$("#preview-zone").onchange = (event) => {
+  for (const panel of document.querySelectorAll(".area-demo"))
+    panel.hidden = panel.dataset.zone !== event.target.value;
+};

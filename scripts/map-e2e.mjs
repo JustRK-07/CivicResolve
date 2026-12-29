@@ -45,13 +45,15 @@ try {
   await page.waitForSelector("g.taluka");
   await pause(1500);
   assert.equal(await page.locator("path.boundary").count(), 16);
+  assert.equal(await page.locator(".talukaMap image").count(), 0);
+  await page.getByRole("button", { name: "Satellite", exact: true }).click();
   assert.equal(await page.locator(".talukaMap image").count(), 1);
   const radar = page.getByRole("button", { name: "Breach radar", exact: true });
   await radar.click();
   assert.equal(await page.locator(".forecast .legend i").count(), 5);
   await radar.click();
   await pin("Nanded", "Nanded");
-  await page.getByRole("button", { name: "District", exact: true }).click();
+  await page.getByRole("button", { name: "Streets", exact: true }).click();
   assert.equal(await page.locator(".talukaMap image").count(), 0);
   await page.getByRole("button", { name: "Zoom in" }).click();
   assert.ok((await page.locator(".talukaMap").getAttribute("viewBox")).endsWith("500 500"));

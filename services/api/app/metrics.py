@@ -10,6 +10,7 @@ from prometheus_client import (
 )
 from sqlalchemy import func, select
 
+from . import news, vision
 from .db import Outbox, database
 
 router = APIRouter()
@@ -54,6 +55,11 @@ async def models():
         encoder=os.getenv("E5_VERSION") if semantic else None,
         sarvam_configured=sarvam,
         ocr=bool(os.getenv("OCR_SPACE_KEY")),
+        gemini_configured=bool(os.getenv("GEMINI_API_KEY")),
+        vision_provider=vision.provider_mode(),
+        vision_active=vision.resolve_provider(),
+        news_feed_enabled=news.feed_enabled(),
+        urgency_model_configured=bool(os.getenv("URGENCY_MODEL_PATH")),
         orchestrator_configured=bool(
             os.getenv("CMD_API_KEY") and os.getenv("ORCH_LLM_URL")
         ),

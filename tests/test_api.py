@@ -138,6 +138,12 @@ async def test_conversation(client, msg):
     assert (await client.post(path + "confirm", json=intent(2))).status_code == 200
     events = (await client.get("events")).json()
     assert "9876543210" not in str(events)
+    while len(events) == 100:
+        page = (await client.get("events?after=" + str(events[-1]["seq"]))).json()
+        if not page:
+            break
+        assert page[0]["seq"] > events[-1]["seq"] and "9876543210" not in str(page)
+        events = page
     assert (await client.get("events?after=" + str(events[-1]["seq"]))).json() == []
 
 
@@ -594,7 +600,7 @@ async def test_ocr_evidence(client, monkeypatch):
     stream = io.BytesIO()
     Image.new("RGB", (4, 4)).save(stream, "PNG")
     blob = stream.getvalue()
-    path = await draft(client)
+    path = await draft(client, "other")
     done = (
         await client.put(
             path + "evidence",
@@ -613,15 +619,16 @@ async def test_ocr_evidence(client, monkeypatch):
 
     # Provider not configured -> explicit 503.
     assert (
-        await client.post(f"{path}evidence/{upload_id}/ocr?consent=true")
+        await client.post(f"{path}evidence/{upload_id}/ocr", json={"consent": True})
     ).status_code == 503
 
     async def fake_ocr(blob):
         return "Nanded Water Board Receipt 9876500001"
 
     monkeypatch.setenv("OCR_SPACE_KEY", "test-key")
+    monkeypatch.setenv("VISION_PROVIDER", "ocr_space")
     monkeypatch.setattr(sync_module, "ocr_space", fake_ocr)
-    r = await client.post(f"{path}evidence/{upload_id}/ocr?consent=true")
+    r = await client.post(f"{path}evidence/{upload_id}/ocr", json={"consent": True})
     assert r.status_code == 200 and r.json()["cached"] is False
     text = r.json()["text"]
     assert "9876500001" not in text and "Water" in text
@@ -631,15 +638,16 @@ async def test_ocr_evidence(client, monkeypatch):
         raise AssertionError("provider must not be called twice")
 
     monkeypatch.setattr(sync_module, "ocr_space", boom)
-    r2 = await client.post(f"{path}evidence/{upload_id}/ocr?consent=true")
+    r2 = await client.post(f"{path}evidence/{upload_id}/ocr", json={"consent": True})
     assert r2.json()["cached"] is True and r2.json()["text"] == text
 
     # Consent is mandatory.
     assert (await client.post(f"{path}evidence/{upload_id}/ocr")).status_code == 403
 
-    # The officer view carries the masked OCR text alongside the photo.
-    a = (await client.post(path + "confirm", json=intent())).json()
-    await login(client, "officer")
+    # PII in the photo requires a reviewer and the newer draft version.
+    a = (await client.post(path + "confirm", json=intent(2))).json()
+    assert a["restricted"]
+    await login(client, "reviewer")
     ev = (await client.get(f"officer/{a['ref']}/evidence")).json()
     assert ev[0]["ocr"] == text
 
@@ -661,7 +669,10 @@ async def test_link_missing_candidate(client):
     await login(client, "officer")
     async with sessions.begin() as db:
         anchor = await db.get(Case, a["ref"])
-        await db.execute(delete(Incident).where(Incident.id == anchor.incident))
+        incident = anchor.incident
+        anchor.incident = None
+        await db.flush()
+        await db.execute(delete(Incident).where(Incident.id == incident))
     r = await client.post("officer/" + b["ref"] + "/link", json=intent(case["version"]))
     assert r.status_code == 409
 

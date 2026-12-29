@@ -3,7 +3,14 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 from dotenv import load_dotenv
-from sqlalchemy import JSON, DateTime, ForeignKey, UniqueConstraint, event
+from sqlalchemy import (
+    JSON,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    UniqueConstraint,
+    event,
+)
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 from sqlalchemy.orm import Mapped as M
@@ -13,8 +20,25 @@ from .ledger import append
 
 load_dotenv()
 url = os.getenv("DATABASE_URL", "sqlite+aiosqlite:///civic.db")
-engine = create_async_engine(url, hide_parameters=True)
+engine = create_async_engine(
+    url,
+    hide_parameters=True,
+    pool_pre_ping=not url.startswith("sqlite"),
+)
 sessions = async_sessionmaker(engine, expire_on_commit=False)
+
+
+if engine.dialect.name == "sqlite":
+
+    @event.listens_for(engine.sync_engine, "connect")
+    def configure_sqlite(connection, _record):
+        cursor = connection.cursor()
+        try:
+            cursor.execute("PRAGMA busy_timeout=5000")
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA foreign_keys=ON")
+        finally:
+            cursor.close()
 
 
 def now():
@@ -30,8 +54,11 @@ def utc(d: datetime):
 
 
 async def database():
-    async with sessions.begin() as db:
+    # Close rolls back errors. External-provider paths can explicitly end a
+    # transaction and re-lock fresh rows before continuing in a new one.
+    async with sessions() as db:
         yield db
+        await db.commit()
 
 
 class Base(DeclarativeBase):
@@ -132,6 +159,10 @@ class Case(Record, Base):
     episode: M[int] = col(default=1)
     trace: M[str] = col(default=uid)
     details: M[dict]
+    lat: M[float | None] = col(default=None)
+    lon: M[float | None] = col(default=None)
+    locality: M[str | None] = col(default=None)
+    location_precision: M[str | None] = col(default=None)
 
 
 class Action(Record, Base):
@@ -196,6 +227,7 @@ class Upload(Record, Base):
     offset: M[int] = col(default=0)
     encrypted: M[bytes]
     ocr: M[bytes | None] = col(default=None)
+    analysis: M[dict | None] = col(default=None)
     complete: M[bool] = col(default=False)
     __table_args__ = (UniqueConstraint("chat", "digest"),)
 
@@ -267,7 +299,25 @@ class Completion(Record, Base):
     episode: M[int]
     encrypted: M[bytes]
     digest: M[str]
-    __table_args__ = (UniqueConstraint("ref", "episode"),)
+    lat: M[float | None]
+    lon: M[float | None]
+    accuracy_m: M[float | None]
+    location_source: M[str | None]
+    captured_at: M[datetime | None] = col(DateTime(timezone=True))
+    distance_to_case_m: M[float | None]
+    geotag_mismatch: M[bool | None]
+    __table_args__ = (
+        UniqueConstraint("ref", "episode"),
+        CheckConstraint("(lat IS NULL) = (lon IS NULL)", name="completion_pair"),
+        CheckConstraint(
+            "lat BETWEEN 18.25 AND 19.95 AND lon BETWEEN 76.9 AND 78.4",
+            name="completion_bounds",
+        ),
+        CheckConstraint(
+            "location_source IN ('gps','pin','exif')", name="completion_source"
+        ),
+        CheckConstraint("accuracy_m >= 0", name="completion_accuracy"),
+    )
 
 
 class CircleVote(Record, Base):
@@ -328,3 +378,33 @@ class Recognition(Record, Base):
     program: M[str | None]
     rank: M[int | None]
     __table_args__ = (UniqueConstraint("owner", "zone", "pack"),)
+
+
+class CivicArticle(Record, Base):
+    """Grounded local news/bulletin records. Officer advisories stay authoritative."""
+
+    __tablename__ = "civic_articles"
+    pack: M[str] = col(ForeignKey("packs.id"), index=True)
+    zone: M[str | None] = col(default=None, index=True)
+    category: M[str | None] = col(default=None)
+    lang: M[str] = col(default="en")
+    source_name: M[str]
+    source_url: M[str]
+    source_kind: M[str] = col(default="local_news")
+    title: M[str]
+    summary: M[str]
+    published_at: M[datetime] = col(default=now)
+    expires_at: M[datetime | None] = col(default=None)
+    verified: M[bool] = col(default=False)
+    synthetic: M[bool] = col(default=True)
+    content_hash: M[str] = col(unique=True)
+    embedding: M[list | None] = col(default=None)
+
+
+class AdvisoryNote(Record, Base):
+    """Masked citizen observation appended to an existing public advisory."""
+
+    __tablename__ = "advisory_notes"
+    advisory: M[str] = col(ForeignKey("regional_advisories.id"), index=True)
+    owner: M[str] = col(ForeignKey("accounts.id"))
+    body: M[str]

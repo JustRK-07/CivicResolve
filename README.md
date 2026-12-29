@@ -52,7 +52,7 @@ npm run desktop
 3. Select **Nanded** for water maintenance, **Bhokar** for a delayed repair or **Loha** for a completed streetlight job. Seeded estimates run from the time of first import.
 4. For a conversation with an officer, submit a water complaint in Nanded using category `C004`. Sign out and sign back in as `water` to reply. The development accounts share the generated password.
 
-The API binds to `127.0.0.1:8741`. Check [readiness](http://127.0.0.1:8741/health/ready) and the [development API explorer](http://127.0.0.1:8741/docs). Swagger, ReDoc and the live schema are disabled outside development. A [static OpenAPI snapshot](docs/openapi.json) covers 62 paths.
+The API binds to `127.0.0.1:8741`. Check [readiness](http://127.0.0.1:8741/health/ready) and the [development API explorer](http://127.0.0.1:8741/docs). Swagger, ReDoc and the live schema are disabled outside development. A [static OpenAPI snapshot](docs/openapi.json) covers 71 paths.
 
 ~~~sh
 docker compose -f compose.yaml -f compose.demo.yaml ps
@@ -92,7 +92,7 @@ Offline, suggested answers update the local draft. Review and confirm it to queu
 Choose **Create citizen account** on desktop or mobile. Pick a 3–48 character username starting with a lowercase letter and a password of at least 12 characters. Registration always creates a citizen. The server stores an Argon2 hash and issues a one-hour session. This demo has no identity verification, password recovery or self-service staff registration.
 
 1. Start a conversation or choose **Report a problem** on a taluka. Record speech such as “नांदेडमध्ये पाणी येत नाही” or “भोकर में पानी नहीं आ रहा है”. For an image, choose **Smart report** and consent to OCR. You can attach a photo privately without sending it for text extraction.
-2. The client passes masked text to the draft service. The active catalogue, local language patterns and optional local classifier suggest a service. A named or previously selected area supplies the location. Multiple areas need a decision. If unspecified, urgency starts at normal and affected people at one.
+2. The client passes masked text to the draft service. The active catalogue, local language patterns and optional local classifier suggest a service. A named or previously selected area supplies the location. Multiple areas need a decision. Voice and photo drafts default to one affected person. The service estimates urgency when the citizen leaves it unspecified.
 3. Check the description, category, area, urgency and number affected. Search for another category if necessary. Confirm to submit. A recording or upload alone never files a complaint.
 
 OCR reads text, so an unlabelled photo of a pothole still needs a description. This release supports Latin-script photo text through OCR.space and multilingual speech through configured STT. The optional E5 classifier needs artifacts for the active policy pack. Smart drafts bypass external text generation and treat transcription as input rather than chat commands.
@@ -165,7 +165,7 @@ Existing databases need `uv run alembic upgrade head` before the API and worker 
 
 ### Start in Marathi, Hindi or English
 
-Type a description, use the locally translated shortcuts, or record audio when speech recognition is configured. The assistant collects the area, category, urgency and number of people affected. Review the masked draft, correct mistakes and explicitly confirm the version that will be submitted. A suggested category can be changed.
+Type a description, use the locally translated shortcuts, or record audio when speech recognition is configured. The assistant collects the area, category and number of people affected, then fills the editable urgency field. Review the masked draft, correct mistakes and explicitly confirm the version that will be submitted. A suggested category can be changed.
 
 The circular assistant stays in place. A small snowfall appears only above the message bar. Use the snowflake control to turn it off. Reduced motion stops the animation. **Ctrl+K** opens conversation search and **Ctrl+J** focuses the composer.
 
@@ -196,6 +196,28 @@ Officers publish scoped updates and supervisors can cover their department acros
 | “What is going on in Bhokar?” reads the same regional data as the map. | “भोकरमध्ये काय चालले आहे?” and “भोकर में क्या चल रहा है?” open the corresponding regional summary. |
 
 Fresh advisories, verification, feedback and syncing need the API. Offline access depends on the last successful sync. The map artwork remains available even without a cached response. The client caches the region summary and the most recently loaded detail.
+
+### Area and officer charts
+
+Select a taluka in **Area Map** to see the issue breakdown below the area controls. Tap a slice or its legend row to highlight the count and percentage. Tap again to return to the total. The chart uses open reports from the public regional feed. Only categories with at least three eligible reports contribute to the total. When there are more than six visible categories, the five largest appear separately and the rest appear as Other.
+
+The staff dashboard uses the signed-in account’s filtered queue. Its issue chart and case progress bars exclude restricted and hidden cases and independently suppress groups smaller than three. The two totals can therefore differ. The overdue bar counts escalated open cases and excludes early warnings.
+
+The public website uses illustrative counts for the 16 talukas. A demo area without visible groups shows the same labelled example. An empty staff dashboard offers **View example**. Example counts are fixed in `packages/design/charts.ts` and never contribute to live reports, urgency, or staff metrics.
+
+### Automatic intake sidebar, grounded news, duplicate append and photo vision
+
+The chatbot fills a live draft sidebar on desktop (mobile shows a progress pill and sheet): each turn updates description, service, area/pin, urgency and affected people, highlights freshly filled fields, and every field stays editable through versioned draft saves. Submission still requires an explicit confirmation. Tap the map to drop a pin (or use coarse GPS); the server derives the taluka, while public maps only show snapped `k >= 3` clusters. Ask about area news or articles (for example “Nanded water news”) to get grounded, clearly labelled Officer-verified advisories and synthetic local news with citations.
+
+**Urgency estimates.** The draft updates as the citizen supplies the problem, area and number affected. The form shows which signals were available. An explicit urgency in chat or a changed urgency saved in the form takes precedence. On desktop, drag the left edge of the draft or focus the divider and use the arrow keys. Double-click it to restore the 444 px default.
+
+The demo treats a detected hazard, an active high-severity verified advisory or 50 or more affected people as high urgency. Ten or more people combined with a high-priority service, a medium-severity advisory or a matching article from the last seven days also raises the estimate. These are adjustable demo assumptions in `services/api/app/urgency.py`. Articles must match the area and service and remain unexpired. Synthetic news counts only in development and is labelled in the form.
+
+For local model assistance, install the semantic dependencies with `uv sync --frozen --extra semantic`, set `URGENCY_MODEL_PATH` to a local Qwen2.5-0.5B-Instruct directory containing the tokenizer, configuration and safetensors weights, and start the API with `OMP_NUM_THREADS=4 uv run --extra semantic uvicorn services.api.app.main:app --port 8741 --no-access-log`. The development preview uses `models/qwen2.5-0.5b-instruct` (revision `7ae557604adf67be50417f59c2c2f167def9a775`). Model files are ignored by Git. The local model receives a masked issue excerpt and structured context without coordinates, raw news or account identifiers. Restricted reports bypass it. If weights are absent, inference is busy or a prediction takes over three seconds, the draft uses rules. The estimate is advisory and requires citizen review.
+
+When a similar open case, your own open case, active advisory or local article matches your description, an **Append Description** panel opens with a preview: append a masked observation to that report/advisory, add it to your draft description, or keep filing a separate complaint. Duplicate detection never exposes restricted or hidden cases.
+
+Photo advice is optional and off by default (`VISION_PROVIDER=off`). Choose **Attach privately** to upload without AI, or enable `VISION_PROVIDER=gemini|ocr_space|auto` and run `make gemini` (validates `GEMINI_API_KEY`, starts Compose with Gemini) to get schema-validated, masked, editable suggestions tagged “Suggested from photo”; cloud analysis requires explicit consent in the request body and is audited before transmission. External news ingestion stays off (`NEWS_FEED_ENABLED=0`); synthetic demo articles seed in development with `uv run python -m services.api.app.news --seed-demo`.
 
 ## Privacy and case controls
 
@@ -333,7 +355,7 @@ cd apps/mobile
 npx expo export --platform android --platform ios --max-workers 2
 ~~~
 
-The latest local run passed **113 Python tests** and both TypeScript checks. A clean source checkout without the challenge data skips the private pack validation. The Electron map, case-thread and multilingual-chat (`chat-i18n-e2e.mjs`) walkthroughs passed on isolated synthetic data. They create votes, modify example estimates and exercise case actions, so run them only on disposable test stacks. The thread and chat scripts target the full Compose database.
+The latest local run passed **161 Python tests**, **18 Node unit tests** and both TypeScript checks. A clean source checkout without the challenge data skips the private pack validation. The Electron map, case-thread and multilingual-chat (`chat-i18n-e2e.mjs`) walkthroughs passed on isolated synthetic data. They create votes, modify example estimates and exercise case actions, so run them only on disposable test stacks. The thread and chat scripts target the full Compose database.
 
 The [verification report](docs/test-results.md) also covers a live advisory change and a new service code absent from the lexicon.
 
@@ -344,3 +366,17 @@ The Linux AppImage and Debian packages are unsigned previews. The Android APK us
 ## Project tags
 
 `civic-tech` · `nanded` · `grievance-redressal` · `hackfusion` · `marathi` · `hindi` · `multilingual-nlp` · `offline-maps` · `satellite-imagery` · `fastapi` · `langgraph` · `postgresql` · `pgvector` · `react-native` · `expo` · `electron` · `privacy`
+
+For an existing installation, run `uv run alembic upgrade head` before starting the API and worker. Revision `7a3f1c9d2b64` adds case locations, article records, advisory notes and upload analysis. Draft coordinates stay in the versioned draft JSON. The public grid requires three distinct citizens in the same cell and service. The client and server use the same simplified boundaries documented in [map credits](docs/map.md).
+
+Use `MODE=development` for synthetic articles. For real sources, enable `NEWS_FEED_ENABLED=1` and configure `NEWS_ALLOWLIST_DOMAINS` with approved domains before running `uv run python -m services.api.app.news --ingest https://approved.example/article --zone Nanded --lang en`. Replace the example URL with an approved source. News citations remain separate from officer verification.
+
+### Officer workspace and completion proof
+
+Run `uv run alembic upgrade head` on the deployment database before starting the updated API. Revision `ab289ce42a71` adds nullable completion location fields. Existing proof remains readable.
+
+Select a queue pin or case row to open the action drawer. On mobile, tap the preview to expand it. Attach a JPEG or PNG up to 5 MB. Use **Use current location** or tap the map to add an optional location. Confirm the position, review any distance warning, then request citizen confirmation. The default warning threshold is `COMPLETION_MAX_DISTANCE_M=250`. The [security notes](docs/security.md#completion-proof-and-device-location) explain who can read the metadata.
+
+Offline streets require no key. Optional imagery uses `MAP_TILE_URL`, `MAP_TILE_ATTRIBUTION` and `MAP_TILE_MAX_ZOOM` (default 18). Leave the URL blank for offline builds. See [map configuration and verification](docs/map.md#officer-workspace-and-imagery).
+
+In a report draft, select **View all** for local articles and verified advisories. Citizens can confirm whether an issue persists. Staff can read the counts. The authenticated news endpoint accepts `lang`, `category`, `source_kind` (`advisory` or `local_news`), `offset` and `limit`.

@@ -131,6 +131,12 @@ const phrases = {
   approveGroup: ["Confirm group", "गट मान्य करा", "समूह की पुष्टि करें"],
   simulated: ["Simulated", "अनुकरण", "सिमुलेशन"],
   override: ["Human override", "मानवी बदल", "मानवीय बदलाव"],
+  aiSystem: ["AI system", "एआय प्रणाली", "एआई प्रणाली"],
+  modelLabel: ["Model / rules", "मॉडेल / नियम", "मॉडल / नियम"],
+  policyLabel: ["Policy", "धोरण", "नीति"],
+  runLabel: ["Run ID", "रन आयडी", "रन आईडी"],
+  checksLabel: ["Checks", "तपासण्या", "जाँच"],
+  workOrderLabel: ["Work order", "कार्यादेश", "कार्य आदेश"],
   confidenceLabel: ["Confidence", "विश्वास पातळी", "विश्वास स्तर"],
   evidenceLabel: ["Evidence", "पुरावा", "साक्ष्य"],
 
@@ -217,7 +223,8 @@ const phrases = {
     "संख्या, क्षेत्र या समस्या खोजें",
   ],
   all: ["All", "सर्व", "सभी"],
-  open: ["Open", "प्रलंबित", "खुली"],
+  working: ["In progress", "काम सुरू", "कार्य जारी"],
+  open: ["Submitted", "प्रलंबित", "खुली"],
   waiting: ["Awaiting confirmation", "पुष्टीची प्रतीक्षा", "पुष्टि बाकी"],
   closed: ["Closed", "बंद", "बंद"],
   none: ["No matching cases", "जुळणारी तक्रार नाही", "कोई मिलती शिकायत नहीं"],
@@ -413,45 +420,78 @@ export function reviewNotes(r: Ticket, lang: Locale) {
     );
   return lines.filter(Boolean).join("\n");
 }
-export function passportText(e: PassportEntry, lang: Locale) {
-  return [
-    "#" +
-      e.seq +
-      " · " +
-      milestone(lang, e.actor) +
-      " · " +
-      localDate(lang, e.at),
-    [
-      e.reason,
-      e.outcome !== e.reason ? e.outcome : null,
-      e.override ? journey(lang, "override") : null,
-      e.simulated ? journey(lang, "simulated") : null,
-    ]
-      .filter(Boolean)
+const decisionNames: Record<string, string> = {
+  HUMAN_REVIEW: "Manual review",
+  IN_PROGRESS: "Work started",
+  RESOLVED: "Awaiting citizen confirmation",
+  eta: "SLA target",
+  officer_eta: "Estimated completion",
+  mock_ack: "Simulated acknowledgement",
+  pre_breach: "Due within four hours",
+  breach: "SLA overdue",
+  delay_update: "Revised completion estimate",
+  department_escalation: "Department head queue",
+  district_escalation: "District administration queue",
+  mandatory_review: "Administrative review required",
+  admin_review: "Administrative review recorded",
+};
+
+export function passportView(e: PassportEntry, lang: Locale) {
+  function label(value: string) {
+    if (value === "work_order") return journey(lang, "workOrderLabel");
+    const name = Object.hasOwn(decisionNames, value)
+      ? decisionNames[value]
+      : /^[a-zA-Z_ ]+$/.test(value) &&
+          (value === value.toUpperCase() || value === value.toLowerCase())
+        ? value.charAt(0).toUpperCase() +
+          value.slice(1).replaceAll("_", " ").toLowerCase()
+        : value;
+    return milestone(lang, name);
+  }
+  const title = label(e.reason);
+  const outcome = e.outcome && label(e.outcome);
+  const rationale = e.rationale?.trim();
+  const fields: [string, string][] = [];
+  function add(key: string, value?: string | null) {
+    if (value) fields.push([key, value]);
+  }
+  add(
+    journey(lang, "modelLabel"),
+    [e.model, e.phraser, e.synthesis_model].filter(Boolean).join(" · "),
+  );
+  add(journey(lang, "confidenceLabel"), String(e.confidence ?? "N/A"));
+  add(
+    journey(lang, "checksLabel"),
+    Object.entries(e.branches)
+      .map(([name, ok]) => name + (ok ? " ✓" : " ×"))
       .join(" · "),
-    e.rationale,
-    [
-      e.model,
-      e.phraser,
-      e.synthesis_model,
-      journey(lang, "confidenceLabel") + " " + (e.confidence ?? "N/A"),
-    ]
-      .filter(Boolean)
-      .join(" · "),
-    journey(lang, "evidenceLabel") +
-      " · " +
-      ([...new Set([...e.evidence, e.receipt].filter(Boolean))].join(", ") ||
-        "—"),
-    ...Object.entries(e.branches).map(
-      ([name, ok]) => name + (ok ? " ✓" : " ×"),
-    ),
-    "Trace " + e.trace,
-    e.run && "Run " + e.run,
-    e.policy && "Policy " + e.policy,
-    "SHA-256 " + e.checksum,
-  ]
-    .filter(Boolean)
-    .join("\n");
+  );
+  add(
+    journey(lang, "evidenceLabel"),
+    [...new Set(e.evidence)].filter((id) => id !== e.receipt).join(", "),
+  );
+  add(journey(lang, "receiptId"), e.receipt);
+  add(journey(lang, "traceId"), e.trace);
+  add(journey(lang, "runLabel"), e.run);
+  add(journey(lang, "policyLabel"), e.policy);
+  add("SHA-256", e.checksum);
+  return {
+    title,
+    outcome: outcome !== title ? outcome : "",
+    rationale:
+      rationale && ![title, outcome].includes(label(rationale))
+        ? rationale
+        : "",
+    actor:
+      e.actor === "AI_SYSTEM"
+        ? journey(lang, "aiSystem")
+        : milestone(lang, e.actor),
+    flags: [
+      e.override ? journey(lang, "override") : "",
+      e.simulated ? journey(lang, "simulated") : "",
+    ].filter(Boolean),
+    fields,
+  };
 }
 
 export function delayText(lang: Locale, r: Ticket) {

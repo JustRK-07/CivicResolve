@@ -12,10 +12,16 @@ export type Draft = {
   category: string;
   zone: string;
   urgency: string;
+  urgency_estimate?: { source: "model" | "rules"; factors: string[] };
   affected: number | null;
   consent?: boolean;
   missing?: string[];
   entities?: string[];
+  risk?: boolean;
+  lat?: number | null;
+  lon?: number | null;
+  locality?: string | null;
+  location_precision?: "pin" | "taluka" | "gps" | null;
 };
 export type Chat = {
   chat: string;
@@ -48,6 +54,8 @@ export type SlaAlert = {
   acknowledged: boolean;
 };
 export type Ticket = {
+  completion_max_distance_m?: number;
+  urgency?: string;
   oversight?: boolean;
   sla?: SlaAlert | null;
   estimate?: string;
@@ -86,6 +94,12 @@ export type Ticket = {
   last_action?: string;
   priority?: number;
   unmask?: boolean;
+  location?: {
+    lat: number | null;
+    lon: number | null;
+    locality: string | null;
+    precision: string | null;
+  } | null;
 };
 export type CaseMessage = {
   id: string;
@@ -151,6 +165,21 @@ export type Activity = {
     lang?: string;
     phrased?: boolean;
     count?: number | null;
+    matches?: MatchCandidate[];
+    items?: NewsItem[];
+    citations?: NewsItem[];
+    zone?: string;
+    provider?: string;
+    model?: string | null;
+    method?: string;
+    suggested_category?: string;
+    summary?: string;
+    extracted_text?: string;
+    urgency_hint?: string;
+    hazard_flags?: string[];
+    confidence?: number;
+    risky?: boolean;
+    suggestion?: VisionSuggestion;
   };
 };
 export type Catalog = {
@@ -227,6 +256,17 @@ export type RegionCluster = {
   latest_demo_sla?: string | null;
   suppressed_below_k?: boolean;
 };
+export type PinCluster = {
+  zone: string;
+  category: string;
+  label: string;
+  lat: number;
+  lon: number;
+  count: number;
+  status_summary: string;
+  precision: "snapped";
+  suppressed_below_k: false;
+};
 export type RegionDetail = {
   zone: string;
   advisories: RegionalAdvisory[];
@@ -235,8 +275,81 @@ export type RegionDetail = {
   next_eta?: string | null;
   verified_count?: number;
   suppressed_below_k?: boolean;
+  pins?: PinCluster[];
+  suppressed_pins_below_k?: boolean;
   data_origin?: string;
   offline?: boolean;
+};
+export type NewsItem = {
+  estimated_completion_at?: string;
+  confirm_fixed_count?: number;
+  confirm_active_count?: number;
+  id: string;
+  source_kind: "advisory" | "local_news";
+  source_label: "Officer-verified" | "Local news" | string;
+  source_name: string;
+  source_url: string | null;
+  title: string;
+  summary?: string;
+  snippet?: string;
+  published_at: string | null;
+  expires_at?: string | null;
+  verified: boolean;
+  synthetic: boolean;
+  zone: string | null;
+  category: string | null;
+  lang: string;
+  status: string;
+  severity?: string;
+  version?: number | null;
+};
+export type RegionNews = {
+  zone: string;
+  lang: string;
+  category: string | null;
+  items: NewsItem[];
+  data_origin: "SYNTHETIC_DEMO" | "CIVIC_RECORDS";
+};
+export type MatchCandidate = {
+  kind: "case" | "own_case" | "advisory" | "article";
+  id: string;
+  ref?: string;
+  advisory_id?: string;
+  article_id?: string;
+  zone: string;
+  category: string | null;
+  state: string;
+  summary: string;
+  similarity: number;
+  reason: string;
+  own: boolean;
+  created: string | null;
+};
+export type VisionSuggestion = {
+  suggested_category: string;
+  summary: string;
+  extracted_text: string;
+  urgency_hint: "low" | "normal" | "high" | "unknown";
+  hazard_flags: string[];
+  confidence: number;
+  risky: boolean;
+  synthetic: true;
+};
+export type AnalyzedPhoto = {
+  id: string;
+  provider: "off" | "ocr_space" | "gemini" | string;
+  cached: boolean;
+  model?: string | null;
+  risky?: boolean;
+  suggestion: VisionSuggestion | null;
+};
+export type ModelStatus = {
+  vision_provider: string;
+  vision_active: string;
+  gemini_configured: boolean;
+  ocr: boolean;
+  news_feed_enabled: boolean;
+  [key: string]: unknown;
 };
 export type PublishBody = {
   title_en: string;
@@ -311,10 +424,11 @@ export function trackingLink(
   lang: string,
   site = "http://127.0.0.1:4173/app/",
 ) {
-  const url = new URL(site);
+  const url = new URL(site || "http://127.0.0.1:4173/app/");
   if (!/^https?:$/.test(url.protocol) || !/^CR-[A-F0-9]{16}$/.test(ref))
     throw Error("Invalid tracking link");
-  return url.origin + "/app/?ref=" + ref + "&lang=" + encodeURIComponent(lang);
+  const safeLang = ["en", "mr", "hi"].includes(lang) ? lang : "en";
+  return url.origin + "/app/?ref=" + ref + "&lang=" + safeLang;
 }
 export function trackingQR(link: string) {
   const code = qrcode(0, "M");
@@ -462,6 +576,14 @@ type Cache = {
   region?: RegionDetail | null;
   regionsAt?: number;
   voiceOut?: boolean;
+  models?: ModelStatus;
+  vision?: {
+    chat: string;
+    upload: string;
+    provider: string;
+    model?: string | null;
+    suggestion: VisionSuggestion;
+  } | null;
 };
 const empty = (): Cache => ({
   readSeq: {},
@@ -483,6 +605,12 @@ export function fields(d: Partial<Draft>): Draft {
     affected: d.affected ?? null,
     urgency: d.urgency ?? "unknown",
     consent: d.consent ?? false,
+    ...(d.lat != null ? { lat: d.lat } : {}),
+    ...(d.lon != null ? { lon: d.lon } : {}),
+    ...(d.locality ? { locality: d.locality } : {}),
+    ...(d.location_precision
+      ? { location_precision: d.location_precision }
+      : {}),
   };
 }
 function suggestion(text: string, catalog?: Catalog) {
@@ -512,6 +640,7 @@ function suggestion(text: string, catalog?: Catalog) {
   });
 }
 export function useChat(base: string, uuid: () => string, vault?: Vault) {
+  const [thumbnail, setThumbnail] = useState<{ id: string; uri: string }>();
   const [auth, login] = useState<Session>(),
     [remote, setRemote] = useState<Chat[]>([]),
     [chat, setChat] = useState(""),
@@ -526,7 +655,8 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     user = useRef<Session | undefined>(undefined),
     writing = useRef(Promise.resolve()),
     ready = useRef(false),
-    polling = useRef(false);
+    polling = useRef(false),
+    refreshSequence = useRef(0);
   const { pending, local, cases, events, catalog, stamp } = snapshot;
   const history = [
     ...local,
@@ -579,7 +709,17 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
         )
       : [];
   function logout(clear = true) {
+    setThumbnail(undefined);
     const old = user.current;
+    refreshSequence.current++;
+    latestRegion.current++;
+    polling.current = false;
+    confirmKey.current = null;
+    streamed.current = { live: false, dirty: false, region: false };
+    fail("");
+    setErrorCode(undefined);
+    wait(false);
+    connect(true);
     ready.current = false;
     user.current = undefined;
     login(undefined);
@@ -602,7 +742,7 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     const controller = new AbortController(),
       timer = setTimeout(
         () => controller.abort(),
-        /audio|ocr|messages/.test(path) ? 90000 : 12000,
+        /audio|ocr|messages|analyze/.test(path) ? 90000 : 12000,
       );
     try {
       const response = await fetch(base + "/api/v1/" + path, {
@@ -637,14 +777,17 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     try {
       await fn();
     } catch (e) {
+      if (auth && user.current !== auth) return;
       if (e instanceof Error && "code" in e && typeof e.code === "string")
         setErrorCode(e.code);
       fail(e instanceof Error ? e.message : "Unavailable");
     } finally {
-      wait(false);
+      if (!auth || auth === user.current) wait(false);
     }
   }
   async function refresh() {
+    if (!auth || auth !== user.current) return;
+    const sequence = ++refreshSequence.current;
     const staff = auth?.role !== "citizen";
     const [h, c, k, following] = await Promise.all([
       request<Chat[]>("intake/sessions"),
@@ -654,7 +797,7 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
       request<Catalog>("catalog"),
       staff ? [] : request<Follow[]>("following"),
     ]);
-    if (auth !== user.current) return;
+    if (auth !== user.current || sequence !== refreshSequence.current) return;
     setRemote(h);
     update({
       following,
@@ -665,10 +808,12 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
       stamp: Date.now(),
     });
   }
+  const latestRegions = useRef(0);
   async function refreshRegions(silent = false) {
+    const sequence = ++latestRegions.current;
     try {
       const rows = await request<RegionSummary[]>("regions");
-      if (auth !== user.current) return;
+      if (auth !== user.current || sequence !== latestRegions.current) return;
       update({ regions: rows, regionsAt: Date.now() });
     } catch (e) {
       if (silent || cache.current.regions?.length) return;
@@ -863,7 +1008,7 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     } catch {
       if (user.current === auth) connect(false);
     } finally {
-      polling.current = false;
+      if (auth === user.current) polling.current = false;
     }
   }
   useEffect(() => {
@@ -889,6 +1034,12 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
         }
       if (user.current === s) {
         ready.current = true;
+        void fetch(base + "/health/models")
+          .then((r) => (r.ok ? r.json() : null))
+          .then((m) => {
+            if (m && user.current === s) update({ models: m });
+          })
+          .catch(() => {});
         await Promise.all([sync(), refreshRegions(true)]);
         if (
           !disposed &&
@@ -906,6 +1057,7 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
               if (e.kind === "region.advisory") streamed.current.region = true;
             },
             (live) => {
+              if (user.current !== s) return;
               streamed.current.live = live;
             },
           );
@@ -963,6 +1115,43 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
       await refresh();
       await sync();
     });
+  function answerLocation(pin: {
+    zone: string;
+    lat: number;
+    lon: number;
+    location_precision: "pin" | "gps";
+    locality?: string;
+  }) {
+    return run(async () => {
+      if (
+        !current ||
+        current.draft.missing?.[0] !== "zone" ||
+        ticket ||
+        pending.some((p) => p.op.local === chat)
+      )
+        return;
+      if (isLocal) {
+        localDraft({
+          ...fields(current.draft),
+          ...pin,
+          lang: current.draft.lang,
+        });
+        return;
+      }
+      if (!online) throw Error("Reconnect to save the pin");
+      await request("intake/sessions/" + chat + "/messages", {
+        text: pin.zone,
+        lat: pin.lat,
+        lon: pin.lon,
+        location_precision: pin.location_precision,
+        locality: pin.locality?.trim() || undefined,
+        lang: current.draft.lang,
+        version: current.version,
+      });
+      await refresh();
+      await sync();
+    });
+  }
   function answerChip(chip: {
     field: "category" | "zone" | "urgency" | "affected";
     value: string;
@@ -982,10 +1171,12 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
       localDraft({ ...d, lang: current.draft.lang });
     });
   }
-  function save(d: Draft) {
-    return run(async () => {
+  async function save(d: Draft) {
+    let saved = false;
+    await run(async () => {
       if (isLocal) {
         localDraft(fields(d));
+        saved = true;
         return;
       }
       await request(
@@ -994,7 +1185,9 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
         "PUT",
       );
       await refresh();
+      saved = true;
     });
+    return saved;
   }
   function enqueue(kind: Operation["kind"]) {
     if (
@@ -1047,7 +1240,7 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
   const confirmKey = useRef<{ key: string; id: string } | null>(null);
   function action(
     t: Ticket,
-    kind: "review" | "link" | "dispute" | "confirm-resolution",
+    kind: "review" | "link" | "reopen" | "dispute" | "confirm-resolution",
   ) {
     return run(async () => {
       if (!online && kind === "dispute") {
@@ -1055,7 +1248,9 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
         return;
       }
       await request(
-        (kind === "link" || kind === "review" ? "officer/" : "grievances/") +
+        (kind === "reopen" || kind === "link" || kind === "review"
+          ? "officer/"
+          : "grievances/") +
           t.ref +
           "/" +
           kind,
@@ -1070,6 +1265,7 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     source: "voice" | "photo",
     value: string,
     lang?: "en" | "mr" | "hi",
+    sourceVersion?: number,
   ) {
     const input = value.trim().slice(0, 2000);
     if (input.length < 2)
@@ -1080,28 +1276,52 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
       text: input,
       smart: source,
       ...(lang ? { lang } : {}),
-      version: id === chat ? (current?.version ?? 0) : 0,
+      version: sourceVersion ?? (id === chat ? (current?.version ?? 0) : 0),
     });
     type("");
     await refresh();
     await sync();
   }
   async function photoReport(id: string, uploadId: string) {
-    const result = await request<{ text: string }>(
-      "intake/sessions/" + id + "/evidence/" + uploadId + "/ocr?consent=true",
-      {},
+    const result = await request<{ text: string; version?: number }>(
+      "intake/sessions/" + id + "/evidence/" + uploadId + "/ocr",
+      { consent: true },
     );
-    await smart(id, "photo", result.text);
+    await smart(id, "photo", result.text, undefined, result.version);
+  }
+  async function transcribeVoice(
+    file: Blob,
+    id?: string,
+    lang?: Draft["lang"],
+    problem = false,
+  ) {
+    const data = new FormData();
+    // Expo File exposes URI via a getter. React Native needs explicit multipart fields.
+    if ("uri" in file && typeof file.uri === "string") {
+      const mobileForm = data as unknown as {
+        append: (
+          key: string,
+          value: { uri: string; name: string; type: string },
+        ) => void;
+      };
+      mobileForm.append("file", {
+        uri: file.uri,
+        name: "answer.m4a",
+        type: "audio/mp4",
+      });
+    } else data.append("file", file);
+    return request<{ transcript: string; language?: string }>(
+      (id ? "intake/sessions/" + id : "helpline") +
+        "/audio?consent=true" +
+        (lang ? "&lang=" + lang : "") +
+        (problem ? "&problem=true" : ""),
+      data,
+    );
   }
   function voice(file: Blob) {
     return run(async () => {
       const id = await session();
-      const data = new FormData();
-      data.append("file", file);
-      const heard = await request<{ transcript: string; language?: string }>(
-        "intake/sessions/" + id + "/audio?consent=true",
-        data,
-      );
+      const heard = await transcribeVoice(file, id);
       const hint = (heard.language || "").slice(0, 2).toLowerCase();
       await smart(
         id,
@@ -1206,9 +1426,23 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     send: () => sendText(text),
     sendText,
     answerChip,
+    answerLocation,
     confirm,
     save,
     voice,
+    transcribeAnswer: (file: Blob, lang?: Draft["lang"], problem = false) =>
+      transcribeVoice(file, undefined, lang, problem),
+    openCallDraft: (entry: Chat) => {
+      if (!user.current) return;
+      refreshSequence.current++;
+      streamed.current.dirty = true;
+      setRemote((existing) => [
+        entry,
+        ...existing.filter((item) => item.chat !== entry.chat),
+      ]);
+      select(entry.chat);
+      type("");
+    },
     photoReport,
     following: snapshot.following ?? [],
     signal: (f: Follow, signal: "active" | "fixed") =>
@@ -1256,9 +1490,14 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
         });
         await refresh();
       }),
-    complete: async (r: Ticket, photo: string) => {
+    complete: async (
+      r: Ticket,
+      photo: string,
+      tag?: import("@civic/design/mapTiles").GeoTag,
+    ) => {
       await request("officer/" + r.ref + "/complete", {
         photo,
+        ...tag,
         version: r.version,
         confirm: true,
         operation: uuid(),
@@ -1284,6 +1523,73 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     revokeCallback,
     viewCallback,
     escalateCase,
+    news: (
+      zone: string,
+      lang: string,
+      category?: string | null,
+      offset = 0,
+      source?: string,
+    ) =>
+      request<RegionNews>(
+        "regions/" +
+          encodeURIComponent(zone) +
+          "/news?lang=" +
+          encodeURIComponent(lang) +
+          "&offset=" +
+          offset +
+          (source ? "&source_kind=" + encodeURIComponent(source) : "") +
+          (category ? "&category=" + encodeURIComponent(category) : ""),
+      ),
+    analyzePhoto: (chatId: string, uploadId: string) =>
+      request<AnalyzedPhoto>(
+        "intake/sessions/" +
+          encodeURIComponent(chatId) +
+          "/evidence/" +
+          encodeURIComponent(uploadId) +
+          "/analyze",
+        { consent: true },
+      ),
+    thumbnail:
+      thumbnail?.id === snapshot.vision?.upload ? thumbnail?.uri : undefined,
+    setThumbnail,
+    vision: snapshot.vision ?? null,
+    setVision: (vision: Cache["vision"]) => {
+      if (!vision) setThumbnail(undefined);
+      update({ vision });
+    },
+    models: snapshot.models,
+    appendOwn: async (ref: string, text: string) => {
+      let saved = false;
+      await run(async () => {
+        await request("grievances/" + encodeURIComponent(ref) + "/append", {
+          text,
+          operation: uuid(),
+        });
+        saved = true;
+        await sync();
+      });
+      return saved;
+    },
+    appendPublic: async (match: MatchCandidate, text: string) => {
+      let saved = false;
+      await run(async () => {
+        await request("intake/sessions/" + chat + "/append", {
+          target_kind: match.kind === "advisory" ? "advisory" : "case",
+          target_id:
+            match.kind === "advisory"
+              ? (match.advisory_id ?? match.id)
+              : (match.ref ?? match.id),
+          text,
+          version: current?.version ?? 0,
+          confirm: true,
+          operation: uuid(),
+        });
+        saved = true;
+        await refresh();
+        await sync();
+      });
+      return saved;
+    },
     regions: snapshot.regions ?? [],
     region: snapshot.region ?? null,
     regionsAt: snapshot.regionsAt ?? 0,
@@ -1343,6 +1649,43 @@ export function useMatch(c: Client, enabled: boolean) {
   }, [c.chat, version, c.online, enabled, c.isLocal]);
   return enabled ? match : null;
 }
+export function useCandidates(c: Client, enabled: boolean) {
+  const [rows, set] = useState<MatchCandidate[]>([]);
+  const version = c.current?.version;
+  useEffect(() => {
+    let active = true;
+    if (!enabled || !c.chat) {
+      set([]);
+      return;
+    }
+    const latest = c.events
+      .slice()
+      .reverse()
+      .find(
+        (e) =>
+          e.chat === c.chat &&
+          ["join_matches", "match_candidates"].includes(e.kind),
+      );
+    if (c.isLocal || !c.online) {
+      set([]);
+      return;
+    }
+    set(
+      latest?.payload.version === version
+        ? (latest?.payload.matches ?? [])
+        : [],
+    );
+    c.request<MatchCandidate[]>("intake/sessions/" + c.chat + "/candidates")
+      .then((m) => {
+        if (active && Array.isArray(m)) set(m);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [c.chat, version, c.online, enabled, c.isLocal, c.events.at(-1)?.seq]);
+  return enabled ? rows : [];
+}
 export type Step = {
   stage: string;
   role: string;
@@ -1351,7 +1694,25 @@ export type Step = {
   audit: string;
   target?: string;
 };
-export type Proof = { before: string | null; after: string | null };
+export type StaffPhoto = {
+  id: string;
+  jpeg: string;
+  ocr?: string | null;
+  hazard_flags?: string[];
+};
+export type Proof = {
+  geotag?: {
+    lat: number;
+    lon: number;
+    accuracy_m: number | null;
+    location_source: string | null;
+    captured_at: string | null;
+    distance_to_case_m: number | null;
+    geotag_mismatch: boolean;
+  };
+  before: string | null;
+  after: string | null;
+};
 export function useTracker(c: Client, ref: string, version?: number) {
   const latest = c.events
     .slice()
@@ -1452,28 +1813,46 @@ export function useQueue(c: Client) {
     setSearch("");
     setFilter("all");
   }, [c.auth?.account]);
-  const groups = ["all", "open", "delayed", "waiting", "closed"] as const;
+  const groups = [
+    "all",
+    "open",
+    "working",
+    "delayed",
+    "waiting",
+    "closed",
+  ] as const;
   const state = (r: Ticket) =>
     r.state === "CLOSED"
       ? "closed"
       : r.state === "RESOLVED"
         ? "waiting"
-        : "open";
+        : r.state === "IN_PROGRESS"
+          ? "working"
+          : "open";
   const query = search.trim().toLowerCase();
   const labels = new Map(
     query ? c.catalog?.items.map((i) => [i.code, i.label]) : [],
   );
-  const matches = c.cases.filter(
-    (r) =>
-      !query ||
-      [r.ref, r.category, r.zone, labels.get(r.category), r.description]
-        .join(" ")
-        .toLowerCase()
-        .includes(query),
-  );
+  const [urgency, setUrgency] = useState("");
+  const matches = c.cases
+    .filter(
+      (r) =>
+        (!r.restricted || c.auth?.role === "reviewer") &&
+        (!urgency || r.urgency === urgency),
+    )
+    .filter(
+      (r) =>
+        !query ||
+        [r.ref, r.category, r.zone, labels.get(r.category), r.description]
+          .join(" ")
+          .toLowerCase()
+          .includes(query),
+    );
   const includes = (r: Ticket, key: string) =>
     key === "delayed"
-      ? !!r.sla && r.sla.step !== "pre_breach"
+      ? !["RESOLVED", "CLOSED"].includes(r.state) &&
+        ((!!r.sla && r.sla.step !== "pre_breach") ||
+          Date.parse(r.deadline) < Date.now())
       : key === "all" || state(r) === key;
   const rows = matches.filter((r) => includes(r, filter));
   // Show the most urgent escalation first, preserving priority within each level.
@@ -1482,7 +1861,7 @@ export function useQueue(c: Client) {
       (b.sla ? slaSteps.indexOf(b.sla.step) : -1) -
       (a.sla ? slaSteps.indexOf(a.sla.step) : -1),
   );
-  const order = { open: 0, waiting: 1, closed: 2 };
+  const order = { open: 0, working: 0, waiting: 1, closed: 2 };
   if (filter === "all") rows.sort((a, b) => order[state(a)] - order[state(b)]);
   const tabs = groups.map((key) => ({
     key,
@@ -1491,7 +1870,16 @@ export function useQueue(c: Client) {
         ? matches.length
         : matches.filter((r) => includes(r, key)).length,
   }));
-  return { search, setSearch, filter, setFilter, tabs, rows };
+  return {
+    urgency,
+    setUrgency,
+    search,
+    setSearch,
+    filter,
+    setFilter,
+    tabs,
+    rows,
+  };
 }
 
 // Keep private photos in component memory only. Ignore stale results on case changes.
@@ -1613,3 +2001,85 @@ export function useTelegram(c: Client) {
   return { bot: status?.bot, connected: status?.connected, code, toggle };
 }
 export { useCommunity, type Repair } from "./community";
+
+export function safeArticle(url: string | null) {
+  try {
+    if (!url || !/^https:\/\//i.test(url)) return;
+    const parsed = new URL(url);
+    if (!parsed.username && !parsed.password) return parsed;
+  } catch {
+    return;
+  }
+}
+export function useNews(
+  c: Client,
+  zone: string | undefined,
+  lang: string,
+  category?: string,
+) {
+  const [items, set] = useState<NewsItem[]>([]),
+    [filter, choose] = useState("all"),
+    [revision, update] = useState(0),
+    [loading, wait] = useState(true),
+    [failed, fail] = useState(false),
+    [offset, page] = useState(0),
+    [more, setMore] = useState(false);
+  function refresh() {
+    page(0);
+    update((n) => n + 1);
+  }
+  useEffect(() => {
+    page(0);
+    choose("all");
+  }, [zone, category, lang]);
+  useEffect(() => {
+    let live = true;
+    if (!offset) set([]);
+    wait(true);
+    fail(false);
+    if (!zone || !c.online || c.isLocal) {
+      wait(false);
+      fail(true);
+      return;
+    }
+    c.news(
+      zone,
+      lang,
+      filter === "category" ? category : null,
+      offset,
+      filter === "local_news" || filter === "advisory" ? filter : undefined,
+    )
+      .then((res) => {
+        if (!live) return;
+        set((prev) => (offset ? [...prev, ...res.items] : res.items));
+        setMore(res.items.length === 20);
+      })
+      .catch(() => {
+        if (live) fail(true);
+      })
+      .finally(() => {
+        if (live) wait(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [zone, lang, category, c.online, c.isLocal, revision, offset, filter]);
+  return {
+    items: items.filter(
+      (i) =>
+        filter === "all" ||
+        filter === i.source_kind ||
+        (filter === "category" && i.category === category),
+    ),
+    filter,
+    choose: (f: string) => {
+      page(0);
+      choose(f);
+    },
+    refresh,
+    loading,
+    failed,
+    more,
+    next: () => page(offset + 20),
+  };
+}

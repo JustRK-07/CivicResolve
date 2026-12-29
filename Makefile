@@ -27,3 +27,13 @@ demo:
 telegram:
 	python3 scripts/configure.py
 	docker compose -f compose.yaml -f compose.demo.yaml -f compose.telegram.yaml up --build -d --wait
+
+.PHONY: gemini up-gemini
+gemini:
+	@set -eu; raw=$${GEMINI_API_KEY:-$$(grep -E '^GEMINI_API_KEY=' .env 2>/dev/null | tail -1 | cut -d= -f2-)}; \
+	key=$$(printf '%s' "$$raw" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$$//' -e 's/^"\(.*\)"$$/\1/' -e "s/^'\(.*\)'$$/\1/" -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$$//'); \
+	if [ -z "$$key" ]; then echo "GEMINI_API_KEY is required for make gemini (set it in .env or the environment)"; exit 1; fi
+	python3 scripts/configure.py
+	VISION_PROVIDER=gemini docker compose up --build -d --wait
+
+up-gemini: gemini

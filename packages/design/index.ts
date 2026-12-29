@@ -203,7 +203,7 @@ export const labels = {
     "चैट",
     "क्षेत्र मानचित्र",
     "केवल सत्यापित",
-    "सर्व",
+    "सभी",
     "पानी",
     "सड़कें",
     "अंतिम सिंक",
@@ -341,7 +341,7 @@ export const threadLabels: Record<Locale, ThreadLabels> = {
     verifiedConsent: "सत्यापित सहमति",
     repliesLeft: "अधिकारी के उत्तर तक शेष संदेश",
     thisHour: "इस घंटे",
-    wait: "रुका",
+    wait: "प्रतीक्षा करें",
     waitingForReply: "अधिकारी के उत्तर की प्रतीक्षा",
     limitReached: "संदेश सीमा पूर्ण हो गई। अगला संदेश भेजने से पहले रुकें।",
     escalate: "विभाग प्रमुख को एस्केलेट करें",
@@ -376,3 +376,5 @@ export * from "./voice";
 export * from "./categories";
 export * from "./chips";
 export { communityText } from "./community";
+export * from "./intake";
+export * from "./charts";

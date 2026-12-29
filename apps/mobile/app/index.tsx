@@ -1,9 +1,13 @@
+import { OfficerMap, CompletionCard, StaffProof } from "../OfficerMap";
+import { Chip, CivicMap } from "../CivicMap";
+import { tagLabel } from "@civic/design/useMap";
+import { StreetLayer } from "../StreetLayer";
+import { AreaChart } from "../Charts";
 import * as Linking from "expo-linking";
 import {
   useProof,
   useCommunity,
   usePassport,
-  useQueue,
   useDelay,
   delayReasons,
   useMatch,
@@ -31,7 +35,7 @@ import {
   communityText,
   delayText,
   reviewNotes,
-  passportText,
+  passportView,
   radarText,
   legend,
   signInError,
@@ -40,6 +44,9 @@ import {
   localDate,
   mapCopy,
   mapFrame,
+  pinControls,
+  needsAreaPin,
+  attribution,
   pinPath,
   statusLabel,
   localizeError,
@@ -47,7 +54,11 @@ import {
   voiceLabel,
   categoryText,
   urgencyText,
+  urgencyNote,
+  changedSlots,
+  draftCompletion,
   zoneText,
+  intakeLabelSet,
 } from "@civic/design";
 import {
   Image,
@@ -81,6 +92,7 @@ import type {
   Activity,
   CallbackContact,
   CaseThreadState,
+  Draft,
   RegionalAdvisory,
   Ticket,
 } from "@civic/contracts";
@@ -99,14 +111,21 @@ import {
 import {
   useAudioRecorder,
   RecordingPresets,
-  AudioModule,
-  setAudioModeAsync,
   useAudioRecorderState,
 } from "expo-audio";
 import { File, Paths } from "expo-file-system";
 import * as Photos from "expo-image-picker";
-import * as Location from "expo-location";
-import * as Speech from "expo-speech";
+
+import { speakText, stopSpeaking, startCapture, finishCapture } from "../voice";
+import { HelplineCall } from "../HelplineCall";
+import {
+  AppendCard,
+  LiveProgressPill,
+  NewsPanel,
+  PinPicker,
+  ChatLocation,
+  VisionPanel,
+} from "../IntakePanel";
 import Animated, {
   FadeIn,
   useReducedMotion,
@@ -120,7 +139,7 @@ const buildEndpoint =
   process.env.EXPO_PUBLIC_API_URL ?? (__DEV__ ? "http://10.0.2.2:8741" : "");
 const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: "#f8faf7" },
-  row: { flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" },
+  row: { flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" },
   pad: { padding: 16, gap: 12 },
   heading: { fontSize: 27, fontWeight: "700", color: "#163738" },
   body: { fontSize: 16, color: "#163738", lineHeight: 24 },
@@ -139,7 +158,7 @@ const s = StyleSheet.create({
   tool: {
     width: 46,
     height: 46,
-    borderRadius: 15,
+    borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -281,31 +300,6 @@ const s = StyleSheet.create({
     borderTopRightRadius: 26,
   },
 });
-const TTS_LANG: Record<string, string> = {
-  en: "en-IN",
-  mr: "mr-IN",
-  hi: "hi-IN",
-};
-let speechRequest = 0;
-async function speakText(text?: string, lang?: string) {
-  if (!text) return;
-  try {
-    const request = ++speechRequest;
-    await Speech.stop();
-    if (request !== speechRequest) return;
-    Speech.speak(text, { language: TTS_LANG[lang ?? ""] ?? "en-IN" });
-  } catch {
-    /* speech engine unavailable; text remains visible */
-  }
-}
-function stopSpeaking() {
-  try {
-    speechRequest++;
-    void Speech.stop().catch(() => {});
-  } catch {
-    /* ignore */
-  }
-}
 const paths = {
   bell: "M5 10a7 7 0 0 1 14 0v4l2 3H3l2-3zM10 20a2 2 0 0 0 4 0",
   history: "M3 6h18M3 12h13M3 18h18",
@@ -497,10 +491,12 @@ function Orb({ active }: { active: boolean }) {
   );
 }
 function Sheet({
+  footer,
   close,
   children,
 }: {
   close: () => void;
+  footer?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
@@ -529,6 +525,13 @@ function Sheet({
           >
             {children}
           </ScrollView>
+          {footer && (
+            <View
+              style={{ padding: 12, borderTopWidth: 1, borderColor: "#dce8e5" }}
+            >
+              {footer}
+            </View>
+          )}
         </SafeAreaView>
       </KeyboardAvoidingView>
     </Modal>
@@ -1058,6 +1061,7 @@ function CaseReview({ c, r, lang }: { c: Client; r: Ticket; lang: Locale }) {
           <Button title={t[25]} press={proof.retry} />
         </>
       )}
+      {photos?.geotag && <Text>{tagLabel(photos.geotag, lang)}</Text>}
       {photos?.after &&
         (["before", "after"] as const).map((k) => (
           <View key={k}>
@@ -1105,7 +1109,7 @@ function CaseReview({ c, r, lang }: { c: Client; r: Ticket; lang: Locale }) {
     </View>
   );
 }
-function Estimate({ c, r }: { c: Client; r: Ticket }) {
+function Estimate({ c, r, lang }: { c: Client; r: Ticket; lang: Locale }) {
   const [hours, set] = useState("");
   if (r.estimate)
     return <Text>ETA · {new Date(r.estimate).toLocaleString()}</Text>;
@@ -1113,13 +1117,13 @@ function Estimate({ c, r }: { c: Client; r: Ticket }) {
     <View style={s.row}>
       <TextInput
         style={[s.input, { flex: 1 }]}
-        placeholder="Hours to completion"
+        placeholder={intakeLabelSet(lang).hours}
         keyboardType="numeric"
         value={hours}
         onChangeText={set}
       />
       <Button
-        title="Share ETA"
+        title={intakeLabelSet(lang).shareEta}
         disabled={c.busy || !(Number(hours) > 0)}
         press={() =>
           c.estimate(r, new Date(Date.now() + Number(hours) * 3600000))
@@ -1161,7 +1165,36 @@ function Editor({
 }) {
   const h = c.current!,
     [d, set] = useState(fields(h.draft)),
-    [pick, choose] = useState<"zone" | "category" | "urgency">();
+    [pick, choose] = useState<"zone" | "category" | "urgency">(),
+    [showPin, setShowPin] = useState(true);
+  const previous = useRef(fields(h.draft)),
+    focused = useRef("");
+  const [changed, flash] = useState(false);
+  useEffect(() => {
+    const before = previous.current,
+      next = fields(h.draft);
+    previous.current = next;
+    const changes = changedSlots(before, next);
+    if (!Object.keys(changes).length) return;
+    set((local) => {
+      const patch: Partial<Draft> = {};
+      const dirty = changedSlots(before, local);
+      for (const key of Object.keys(changes) as (keyof Draft)[]) {
+        if (
+          dirty[key] ||
+          focused.current === key ||
+          (["lat", "lon", "zone", "location_precision"].includes(key) &&
+            (dirty.zone || dirty.lat || dirty.lon))
+        )
+          continue;
+        Object.assign(patch, { [key]: next[key] });
+      }
+      return { ...local, ...patch };
+    });
+    flash(true);
+    const timer = setTimeout(() => flash(false), 2400);
+    return () => clearTimeout(timer);
+  }, [h.version]);
   const items = c.catalog?.items ?? [];
   const valid =
     d.description.trim().length >= 2 &&
@@ -1169,7 +1202,7 @@ function Editor({
     !!d.affected &&
     d.urgency !== "unknown";
   const dirty =
-    JSON.stringify(fields(h.draft)) !== JSON.stringify(d) ||
+    JSON.stringify(fields(h.draft)) !== JSON.stringify(fields(d)) ||
     h.pack !== c.catalog?.pack;
   const [search, filter] = useState("");
   const categories = new Map(
@@ -1181,36 +1214,30 @@ function Editor({
       : pick === "category"
         ? Array.from(categories.keys())
         : ["low", "normal", "high"];
-  function locate() {
-    Alert.alert(
-      t[5],
-      "Use the device geocoder to suggest a town? Only the selected town goes to CivicResolve.",
-      [
-        { text: t[15] },
-        {
-          text: t[5],
-          onPress: () =>
-            c.run(async () => {
-              if (!(await Location.requestForegroundPermissionsAsync()).granted)
-                throw Error(t[27]);
-              const location = await Location.getCurrentPositionAsync({
-                accuracy: Location.Accuracy.Low,
-              });
-              const [place] = await Location.reverseGeocodeAsync(
-                location.coords,
-              );
-              const match = items.find((i) =>
-                [place?.city, place?.subregion].includes(i.zone),
-              );
-              if (!match) throw Error(t[5]);
-              set({ ...d, zone: match.zone });
-            }),
-        },
-      ],
-    );
-  }
+  const k = intakeLabelSet(lang);
   return (
-    <Sheet close={close}>
+    <Sheet
+      close={close}
+      footer={
+        !pick && (
+          <Button
+            primary
+            disabled={!valid || c.busy}
+            title={dirty ? t[2] : t[3]}
+            press={() => {
+              if (dirty) {
+                void c.save(d).then((ok) => {
+                  if (ok) close();
+                });
+              } else {
+                close();
+                void c.confirm();
+              }
+            }}
+          />
+        )
+      }
+    >
       <Text style={s.heading}>
         {pick === "zone"
           ? t[5]
@@ -1264,7 +1291,17 @@ function Editor({
                         : k
                 }
                 press={() => {
-                  set({ ...d, [pick]: k });
+                  set((prev) => ({
+                    ...prev,
+                    [pick]: k,
+                    ...(pick === "zone"
+                      ? {
+                          lat: null,
+                          lon: null,
+                          location_precision: "taluka" as const,
+                        }
+                      : {}),
+                  }));
                   filter("");
                   choose(undefined);
                 }}
@@ -1274,15 +1311,54 @@ function Editor({
       ) : (
         <>
           <Text style={s.sub}>
+            {draftCompletion(d).filled}/5 · {dirty ? k.edited : k.saved} ·{" "}
+            {valid ? k.ready : k.draftTitle}
+          </Text>
+          {changed && (
+            <Text accessibilityLiveRegion="polite">{k.justFilled}</Text>
+          )}
+          <VisionPanel
+            c={c}
+            lang={lang}
+            chat={h.chat}
+            onAccept={(s) => {
+              set((prev) => {
+                const next = { ...prev };
+                if (s.suggested_category) next.category = s.suggested_category;
+                if (s.urgency_hint !== "unknown")
+                  next.urgency = s.urgency_hint as Draft["urgency"];
+                if (
+                  s.summary &&
+                  (!next.description || next.description.trim().length < 2)
+                )
+                  next.description = s.summary;
+                return next;
+              });
+              c.setVision(null);
+            }}
+          />
+          <AppendCard
+            c={c}
+            lang={lang}
+            draft={d}
+            onMergeDraft={(text) =>
+              set((prev) => ({ ...prev, description: text }))
+            }
+          />
+          <Text style={s.sub}>
             {c.isLocal ? t[18] : t[26]} {h.draft.entities?.join(" ")}
           </Text>
           <TextInput
             style={s.input}
             multiline
             accessibilityLabel={t[9]}
+            onFocus={() => (focused.current = "description")}
+            onBlur={() => (focused.current = "")}
+            maxLength={2000}
             value={d.description}
             onChangeText={(description) => set({ ...d, description })}
           />
+          <Text>{d.description.length}/2000</Text>
           <Button
             title={t[6] + " · " + (categories.get(d.category) || "—")}
             press={() => choose("category")}
@@ -1292,29 +1368,78 @@ function Editor({
               title={t[5] + " · " + (zoneText(d.zone, lang) || "—")}
               press={() => choose("zone")}
             />
-            {c.online && <Button title="◎ GPS" press={locate} />}
+            <Button
+              title={
+                "📍 " + intakeLabelSet(lang).pinTitle + (showPin ? " −" : " +")
+              }
+              primary={showPin}
+              press={() => setShowPin(!showPin)}
+            />
           </View>
-          <Button
-            title={t[7] + " · " + urgencyText(d.urgency, lang)}
-            press={() => choose("urgency")}
+          {showPin && (
+            <PinPicker
+              c={c}
+              lang={lang}
+              value={{
+                lat: d.lat ?? null,
+                lon: d.lon ?? null,
+                zone: d.zone,
+                precision: d.location_precision ?? null,
+                locality: d.locality ?? "",
+              }}
+              onPick={(next) => {
+                set((prev) => ({
+                  ...prev,
+                  lat: next.lat !== undefined ? next.lat : prev.lat,
+                  lon: next.lon !== undefined ? next.lon : prev.lon,
+                  zone: next.zone ?? prev.zone,
+                  location_precision:
+                    (next.precision as Draft["location_precision"]) ??
+                    prev.location_precision,
+                }));
+              }}
+              onLocality={(locality) => set((prev) => ({ ...prev, locality }))}
+            />
+          )}
+          <NewsPanel
+            c={c}
+            lang={lang}
+            zone={d.zone}
+            category={d.category || undefined}
           />
+          <Text>{t[7]}</Text>
+          <View style={s.row}>
+            {["low", "normal", "high"].map((u) => (
+              <Chip
+                key={u}
+                active={u === d.urgency}
+                label={urgencyText(u, lang)}
+                onPress={() => set({ ...d, urgency: u })}
+              />
+            ))}
+          </View>
+          {h.draft.urgency_estimate && d.urgency === h.draft.urgency && (
+            <Text accessibilityLiveRegion="polite">
+              {urgencyNote(h.draft.urgency_estimate, lang)}
+            </Text>
+          )}
           <Text>{t[8]}</Text>
           <TextInput
             style={s.input}
+            onFocus={() => (focused.current = "affected")}
+            onBlur={() => (focused.current = "")}
             value={d.affected?.toString() ?? ""}
             accessibilityLabel={t[8]}
             keyboardType="number-pad"
             onChangeText={(n) => set({ ...d, affected: Number(n) || null })}
           />
-          <Button
-            primary
-            disabled={!valid || c.busy}
-            title={dirty ? t[2] : t[3]}
-            press={() => {
-              close();
-              void (dirty ? c.save(d) : c.confirm());
-            }}
-          />
+          {!!h.draft.entities?.length && (
+            <Chip
+              label={(d.consent ? "✓ " : "○ ") + t[31]}
+              active={!!d.consent}
+              onPress={() => set({ ...d, consent: !d.consent })}
+            />
+          )}
         </>
       )}
     </Sheet>
@@ -1390,6 +1515,7 @@ function CaseThread({
   const [note, setNote] = useState("");
   const [contact, setContact] = useState("");
   const [consent, setConsent] = useState(false);
+  const [askContact, ask] = useState(false);
   const [revealed, setRevealed] = useState<CallbackContact | null>(null);
   const [nowMs, setNowMs] = useState(Date.now());
   const caseEvents = c.events.filter((e) => e.kind.startsWith("case.")).length;
@@ -1704,19 +1830,22 @@ function CaseThread({
                       <Button
                         title={tl.viewContact}
                         disabled={!c.online || c.busy}
-                        press={() =>
-                          Alert.alert(tl.viewContact, tl.accessConfirm, [
-                            { text: t[15] },
-                            {
-                              text: tl.viewContact,
-                              onPress: () =>
-                                void c.run(async () => {
-                                  setRevealed(await c.viewCallback(r.ref));
-                                }),
-                            },
-                          ])
-                        }
+                        press={() => ask(true)}
                       />
+                      {askContact && (
+                        <Sheet close={() => ask(false)}>
+                          <Text>{tl.accessConfirm}</Text>
+                          <Button
+                            title={tl.viewContact}
+                            press={() => {
+                              ask(false);
+                              void c.run(async () =>
+                                setRevealed(await c.viewCallback(r.ref)),
+                              );
+                            }}
+                          />
+                        </Sheet>
+                      )}
                       {revealed && (
                         <View style={threadStyles.reveal}>
                           <Text selectable style={{ fontWeight: "700" }}>
@@ -1790,11 +1919,22 @@ function MapSheet({
   onReport: (z: string) => void;
 }) {
   const [zone, setZone] = useState(initialZone);
+  const [explore, setExplore] = useState(false);
   const [heat, showHeat] = useState(false);
-  const [satellite, switchLayer] = useState(true);
+  const [satellite, switchLayer] = useState(false);
   const [zoom, setZoom] = useState(1);
   const copy = mapCopy[lang];
-  const { viewBox, markers } = mapFrame(zone, zoom);
+  const [center, pan] = useState<[number, number]>();
+  useEffect(() => pan(undefined), [zone]);
+  const { viewBox, markers, frame } = mapFrame(zone, zoom, center);
+  const directions = pinControls(frame, lang, null).filter((a) =>
+    ["←", "→", "↑", "↓"].includes(a.icon),
+  );
+  function resetMap() {
+    pan(undefined);
+    setZoom(1);
+  }
+
   const town = nandedTalukas.find((t) => t.zone === zone);
   useEffect(() => {
     void c.loadRegions();
@@ -1854,9 +1994,38 @@ function MapSheet({
       </ScrollView>
       <View style={[s.row, { flexWrap: "wrap" }]}>
         <Button
+          title={
+            intakeLabelSet(lang).openMap + " · " + intakeLabelSet(lang).useGps
+          }
+          press={() => setExplore(true)}
+        />
+        {explore && (
+          <Sheet close={() => setExplore(false)}>
+            <CivicMap
+              lang={lang}
+              online={c.online}
+              selected={zone}
+              markers={nandedTalukas.map((t) => ({
+                ...t,
+                id: t.zone,
+                label: t.names[lang],
+                color: "#006258",
+                symbol: "•",
+              }))}
+              onOpen={(id) => {
+                setZone(id);
+                setExplore(false);
+              }}
+            />
+          </Sheet>
+        )}
+        <Button
           title={copy[0]}
           primary={satellite}
-          press={() => switchLayer(true)}
+          press={() => {
+            switchLayer(true);
+            setZoom(Math.min(zoom, 8));
+          }}
         />
         <Button
           title={copy[1]}
@@ -1867,15 +2036,15 @@ function MapSheet({
           title="−"
           label={copy[4]}
           disabled={zoom === 1}
-          press={() => setZoom(zoom - 1)}
+          press={() => (zoom === 2 ? resetMap() : setZoom(zoom / 2))}
         />
         <Button
           title="+"
           label={copy[3]}
-          disabled={zoom === 3}
-          press={() => setZoom(zoom + 1)}
+          disabled={zoom >= (satellite ? 8 : 512)}
+          press={() => setZoom(zoom * 2)}
         />
-        <Button title="⛶" label={copy[5]} press={() => setZoom(1)} />
+        <Button title="⛶" label={copy[5]} press={resetMap} />
       </View>
       <View
         style={{
@@ -1905,13 +2074,20 @@ function MapSheet({
                     ? "#ffcb4c66"
                     : satellite
                       ? "#062d3010"
-                      : "#a2d3c7"
+                      : "#f6f3e9"
               }
-              stroke={tk.zone === zone ? "#ffcd50" : "#ffffffe0"}
-              strokeWidth={tk.zone === zone ? 6 : 3}
+              stroke={
+                tk.zone === zone
+                  ? "#ffcd50"
+                  : satellite
+                    ? "#ffffffe0"
+                    : "#8ba2a0"
+              }
+              strokeWidth={(tk.zone === zone ? 6 : 3) / zoom}
               onPress={() => setZone(tk.zone)}
             />
           ))}
+          {!satellite && <StreetLayer frame={frame} lang={lang} px={330} />}
           {markers.map((tk) => {
             const active = summary(tk.zone)?.active_advisories ?? 0;
             const chosen = zone === tk.zone;
@@ -1985,13 +2161,28 @@ function MapSheet({
           })}
         </Svg>
       </View>
+      {!!directions.length && (
+        <View style={[s.row, { justifyContent: "center" }]}>
+          {directions.map(({ icon, label, next }) => (
+            <Button
+              key={icon}
+              title={icon}
+              label={label}
+              press={() =>
+                pan([next.left + next.size / 2, next.top + next.size / 2])
+              }
+            />
+          ))}
+        </View>
+      )}
       <Text style={s.body}>
         {town
           ? `${town.names[lang]} · ${town.lat.toFixed(3)}° N ${town.lon.toFixed(3)}° E`
           : copy[6]}
       </Text>
       <Text style={s.sub}>
-        {copy[2]} · {satellite ? "NASA Terra MODIS · 2025-01-20 · " : ""}
+        {copy[2]} ·{" "}
+        {satellite ? "NASA Terra MODIS · 2025-01-20 · " : attribution + " · "}
         GeoNames · geoBoundaries / LGD
       </Text>
       {zone ? (
@@ -2050,18 +2241,28 @@ function MapSheet({
                       </Text>
                     </Pressable>
                   )}
-                  <View style={s.row}>
-                    <Button
-                      title={`${t[40]} (${a.confirm_active_count})`}
-                      press={() => c.voteAdvisory(zone, a.id, "STILL_ACTIVE")}
-                    />
-                    <Button
-                      title={`${t[41]} (${a.confirm_fixed_count})`}
-                      press={() =>
-                        c.voteAdvisory(zone, a.id, "FIXED_CONFIRMED")
-                      }
-                    />
-                  </View>
+                  {c.auth?.role === "citizen" ? (
+                    <View style={s.row}>
+                      <Button
+                        title={`${t[40]} (${a.confirm_active_count})`}
+                        primary={a.my_vote === "STILL_ACTIVE"}
+                        disabled={!c.online || c.busy}
+                        press={() => c.voteAdvisory(zone, a.id, "STILL_ACTIVE")}
+                      />
+                      <Button
+                        title={`${t[41]} (${a.confirm_fixed_count})`}
+                        primary={a.my_vote === "FIXED_CONFIRMED"}
+                        disabled={!c.online || c.busy}
+                        press={() =>
+                          c.voteAdvisory(zone, a.id, "FIXED_CONFIRMED")
+                        }
+                      />
+                    </View>
+                  ) : (
+                    <Text style={s.sub}>
+                      {`${t[40]} (${a.confirm_active_count}) · ${t[41]} (${a.confirm_fixed_count})`}
+                    </Text>
+                  )}
                 </View>
               );
             })}
@@ -2075,7 +2276,7 @@ function MapSheet({
                     {cl.label} · {cl.count}
                   </Text>
                   <Text style={s.sub}>
-                    {cl.status_summary} · {t[59]}{" "}
+                    {statusLabel(cl.status_summary, lang)} · {t[59]}{" "}
                     {cl.earliest_demo_sla
                       ? new Date(cl.earliest_demo_sla).toLocaleString()
                       : "—"}
@@ -2096,6 +2297,8 @@ function MapSheet({
                 />
               </View>
             )}
+            <NewsPanel c={c} lang={lang} zone={detail.zone} />
+            <AreaChart detail={detail} lang={lang} />
           </>
         ) : (
           <Text style={s.sub}>…</Text>
@@ -2167,7 +2370,7 @@ function Connected({ endpoint }: { endpoint: string }) {
             vault.write(await scope(account), value),
         },
   );
-  const queue = useQueue(c);
+
   const tg = useTelegram(c);
   const [signup, register] = useState(false),
     [repeat, again] = useState("");
@@ -2182,11 +2385,19 @@ function Connected({ endpoint }: { endpoint: string }) {
     [p, password] = useState(""),
     [lang, locale] = useState<Locale>("en"),
     [sheet, show] = useState<
-      "history" | "edit" | "photo" | "map" | "preferences" | null
+      "helpline" | "history" | "edit" | "photo" | "map" | "preferences" | null
     >(null),
     [mapZone, setMapZone] = useState(""),
     [activity, expand] = useState(false),
     [recording, record] = useState(false);
+  const [retryAnalysis, retryPhoto] = useState<{
+    chat: string;
+    id: string;
+    uri: string;
+  }>();
+  useEffect(() => {
+    retryPhoto(undefined);
+  }, [c.chat, c.auth]);
   const [tracking, setTracking] = useState("");
   const [dismissed, dismiss] = useState(0);
   const latest = c.unread.at(-1);
@@ -2262,7 +2473,12 @@ function Connected({ endpoint }: { endpoint: string }) {
     return stopSpeaking;
   }, [c.chat, c.auth]);
   useEffect(() => {
-    if (!latestReply || !c.voiceOut || latestReply.seq === spoken.current)
+    if (
+      sheet === "helpline" ||
+      !latestReply ||
+      !c.voiceOut ||
+      latestReply.seq === spoken.current
+    )
       return;
     spoken.current = latestReply.seq;
     void speakUpdate(latestReply);
@@ -2286,20 +2502,17 @@ function Connected({ endpoint }: { endpoint: string }) {
   async function stop(cancel = false) {
     if (timer.current) clearTimeout(timer.current);
     record(false);
-    await rec.stop();
-    await setAudioModeAsync({ allowsRecording: false });
-    if (!rec.uri) return;
-    const file = new File(rec.uri);
-    try {
-      if (cancel) return;
-      if (file.size > 6000000) throw Error("6 MB");
-      if (c.online) await c.voice(file);
-      else if (c.secure)
-        c.storeAudio({ base64: await file.base64(), mime: "audio/mp4" });
-      else throw Error(t[27]);
-    } finally {
-      if (file.exists) file.delete();
-    }
+    await finishCapture(
+      rec,
+      cancel
+        ? undefined
+        : async (file) => {
+            if (c.online) await c.voice(file);
+            else if (c.secure)
+              c.storeAudio({ base64: await file.base64(), mime: "audio/mp4" });
+            else throw Error(t[27]);
+          },
+    );
   }
   function mic() {
     if (recording) {
@@ -2318,19 +2531,39 @@ function Connected({ endpoint }: { endpoint: string }) {
           text: t[19],
           onPress: () =>
             c.run(async () => {
-              if (
-                !(await AudioModule.requestRecordingPermissionsAsync()).granted
-              )
-                throw Error(t[27]);
-              await setAudioModeAsync({ allowsRecording: true });
-              await rec.prepareToRecordAsync();
-              rec.record({ forDuration: 60 });
+              await startCapture(rec, 60);
               record(true);
               timer.current = setTimeout(() => void c.run(() => stop()), 58000);
             }),
         },
       ],
     );
+  }
+  async function analyze(done: { chat: string; id: string; uri: string }) {
+    const ik = intakeLabelSet(lang);
+    try {
+      const result = await c.analyzePhoto(done.chat, done.id);
+      await c.refresh();
+      retryPhoto(undefined);
+      if (result.provider === "off") {
+        c.fail(ik.photoPrivateOff);
+        return;
+      }
+      if (result.suggestion) {
+        c.setThumbnail({ id: done.id, uri: done.uri });
+        c.setVision({
+          chat: done.chat,
+          upload: done.id,
+          provider: result.provider,
+          model: result.model,
+          suggestion: result.suggestion,
+        });
+        show("edit");
+      }
+    } catch (error) {
+      retryPhoto(done);
+      throw error;
+    }
   }
   async function photo(camera: boolean) {
     show(null);
@@ -2341,7 +2574,11 @@ function Connected({ endpoint }: { endpoint: string }) {
     )({ mediaTypes: ["images"], quality: 0.72 });
     if (result.canceled) return;
     const file = new File(result.assets[0].uri);
-    if (file.size > 5000000 || !["image/jpeg", "image/png"].includes(file.type))
+    if (
+      file.size <= 0 ||
+      file.size > 5000000 ||
+      !["image/jpeg", "image/png"].includes(file.type)
+    )
       throw Error("JPEG / PNG · 5 MB");
     const hash = Array.from(
       new Uint8Array(
@@ -2349,12 +2586,35 @@ function Connected({ endpoint }: { endpoint: string }) {
       ),
       (b) => b.toString(16).padStart(2, "0"),
     ).join("");
-    Alert.alert(
-      t[20],
-      "Attach privately or send to OCR.space for a smart draft?",
-      [
+    const ik = intakeLabelSet(lang);
+    const visionOn = c.online && !!c.models && c.models.vision_active !== "off";
+    if (!visionOn) {
+      Alert.alert(t[20], ik.photoPrivateOff, [
+        { text: t[15] },
         {
-          text: j(lang, "smart"),
+          text: ik.photoPrivate,
+          onPress: () =>
+            c.run(async () => {
+              await c.upload(await file.base64(), hash, file.type, file.size);
+            }),
+        },
+      ]);
+      return;
+    }
+    Alert.alert(
+      ik.photoConsentTitle,
+      ik.photoConsentBody + "\n\n" + ik.photoConsentCheck,
+      [
+        { text: t[15] },
+        {
+          text: ik.photoPrivate,
+          onPress: () =>
+            c.run(async () => {
+              await c.upload(await file.base64(), hash, file.type, file.size);
+            }),
+        },
+        {
+          text: ik.photoAnalyze,
           onPress: () =>
             c.run(async () => {
               const done = await c.upload(
@@ -2363,15 +2623,7 @@ function Connected({ endpoint }: { endpoint: string }) {
                 file.type,
                 file.size,
               );
-              await c.photoReport(done.chat, done.id);
-            }),
-        },
-        { text: t[15] },
-        {
-          text: t[20],
-          onPress: () =>
-            c.run(async () => {
-              await c.upload(await file.base64(), hash, file.type, file.size);
+              await analyze({ chat: done.chat, id: done.id, uri: file.uri });
             }),
         },
       ],
@@ -2631,132 +2883,125 @@ function Connected({ endpoint }: { endpoint: string }) {
             <RepairPanel c={c} lang={lang} />
           </ScrollView>
         ) : c.auth.role !== "citizen" ? (
-          <ScrollView
-            keyboardShouldPersistTaps="handled"
-            contentContainerStyle={s.pad}
-          >
-            <Text style={s.heading}>{j(lang, "queue")}</Text>
-            <Community c={c} lang={lang} />
-            {c.auth.role === "district" && (
-              <Text style={s.sub}>{j(lang, "districtOffice")}</Text>
-            )}
-            {c.auth.role === "department_head" && (
-              <Text style={s.sub}>
-                {j(lang, "departmentHead")} · {c.auth.dept}
-              </Text>
-            )}
-            <TextInput
-              style={s.input}
-              value={queue.search}
-              onChangeText={queue.setSearch}
-              placeholder={j(lang, "query")}
-              accessibilityLabel={j(lang, "query")}
-            />
-            <View style={s.row}>
-              {queue.tabs.map((tab) => (
-                <Button
-                  key={tab.key}
-                  title={j(lang, tab.key) + " · " + tab.count}
-                  primary={tab.key === queue.filter}
-                  press={() => queue.setFilter(tab.key)}
-                />
-              ))}
-            </View>
-            {!queue.rows.length && (
-              <Text style={s.body}>{j(lang, "none")}</Text>
-            )}
-            {queue.rows.map((r) => (
-              <View key={r.ref} style={s.card}>
-                <Text style={{ color: teal, fontWeight: "700" }}>
-                  {statusLabel(r.state, lang)} · {talukaName(r.zone, lang)}
-                </Text>
-                <Text selectable style={s.sub}>
-                  {r.ref} · {r.category}
-                </Text>
-                {r.sla && (
-                  <DeadlineCard
-                    key={r.ref + r.episode + r.sla.step + r.version}
-                    c={c}
-                    r={r}
-                    lang={lang}
-                  />
+          <OfficerMap
+            key={c.auth.account}
+            c={c}
+            lang={lang}
+            tools={
+              <>
+                <Text style={s.heading}>{j(lang, "queue")}</Text>
+                <Community c={c} lang={lang} />
+                {c.auth.role === "district" && (
+                  <Text style={s.sub}>{j(lang, "districtOffice")}</Text>
                 )}
-                {r.oversight ? (
+                {c.auth.role === "department_head" && (
                   <Text style={s.sub}>
-                    {j(lang, "due")} · {localDate(lang, r.deadline)}
+                    {j(lang, "departmentHead")} · {c.auth.dept}
                   </Text>
-                ) : (
-                  <>
-                    <Text style={s.body}>{r.description}</Text>
+                )}
+              </>
+            }
+          >
+            {(r, close) => (
+              <Sheet key={r.ref} close={close}>
+                <View key={r.ref} style={s.card}>
+                  <Text style={{ color: teal, fontWeight: "700" }}>
+                    {statusLabel(r.state, lang)} · {talukaName(r.zone, lang)}
+                  </Text>
+                  <Text selectable style={s.sub}>
+                    {r.ref} · {categoryText(r.category, lang)}
+                  </Text>
+                  {r.sla && (
+                    <DeadlineCard
+                      key={r.ref + r.episode + r.sla.step + r.version}
+                      c={c}
+                      r={r}
+                      lang={lang}
+                    />
+                  )}
+                  {r.oversight ? (
                     <Text style={s.sub}>
-                      {r.supporters ?? 1}{" "}
-                      {j(
-                        lang,
-                        (r.supporters ?? 1) === 1 ? "report" : "reports",
-                      )}{" "}
-                      · {j(lang, "priority")} {r.priority ?? j(lang, "pending")}
+                      {j(lang, "due")} · {localDate(lang, r.deadline)}
                     </Text>
-                    {!["CLOSED", "RESOLVED"].includes(r.state) && (
+                  ) : (
+                    <>
+                      <Text style={s.body}>{r.description}</Text>
                       <Text style={s.sub}>
+                        {r.supporters ?? 1}{" "}
                         {j(
                           lang,
-                          Date.parse(r.deadline) < Date.now()
-                            ? "overdue"
-                            : "due",
+                          (r.supporters ?? 1) === 1 ? "report" : "reports",
                         )}{" "}
-                        · {localDate(lang, r.deadline)}
+                        · {j(lang, "priority")}{" "}
+                        {r.priority ?? j(lang, "pending")}
                       </Text>
-                    )}
-                    {r.state === "REOPENED" && r.closure_alert && (
-                      <Text>Closure rejected · {r.closure_alert}</Text>
-                    )}
-                    {r.state === "IN_PROGRESS" &&
-                      !r.sla?.needs_update &&
-                      !r.sla?.needs_review && <Estimate c={c} r={r} />}
-                    {r.state === "IN_PROGRESS" &&
-                      !r.sla?.needs_update &&
-                      !r.sla?.needs_review && (
+                      {!["CLOSED", "RESOLVED"].includes(r.state) && (
+                        <Text style={s.sub}>
+                          {j(
+                            lang,
+                            Date.parse(r.deadline) < Date.now()
+                              ? "overdue"
+                              : "due",
+                          )}{" "}
+                          · {localDate(lang, r.deadline)}
+                        </Text>
+                      )}
+                      {r.state === "REOPENED" && r.closure_alert && (
+                        <Text>{statusLabel(r.state, lang)}</Text>
+                      )}
+                      {r.state === "IN_PROGRESS" &&
+                        !r.sla?.needs_update &&
+                        !r.sla?.needs_review && (
+                          <Estimate c={c} r={r} lang={lang} />
+                        )}
+                      {r.state === "IN_PROGRESS" &&
+                        !r.sla?.needs_update &&
+                        !r.sla?.needs_review && (
+                          <CompletionCard c={c} r={r} lang={lang} />
+                        )}
+                      {r.state === "RESOLVED" && (
                         <Button
-                          title="Submit after photo for confirmation"
+                          title={intakeLabelSet(lang).withdraw}
                           press={() =>
-                            c.run(async () => {
-                              const result =
-                                await Photos.launchImageLibraryAsync({
-                                  mediaTypes: ["images"],
-                                  quality: 0.82,
-                                });
-                              if (result.canceled) return;
-                              const file = new File(result.assets[0].uri);
-                              if (file.size > 5000000)
-                                throw Error("5 MB maximum");
-                              await c.complete(r, await file.base64());
-                            })
+                            Alert.alert(
+                              intakeLabelSet(lang).withdraw,
+                              intakeLabelSet(lang).withdrawHint,
+                              [
+                                { text: t[15] },
+                                {
+                                  text: intakeLabelSet(lang).withdraw,
+                                  onPress: () => void c.action(r, "reopen"),
+                                },
+                              ],
+                            )
                           }
                         />
                       )}
-                    <Passport c={c} r={r} lang={lang} />
-                    {r.duplicate &&
-                      !r.incident &&
-                      r.state === "HUMAN_REVIEW" && (
+                      {!r.oversight && <StaffProof c={c} r={r} lang={lang} />}
+                      <Passport c={c} r={r} lang={lang} />
+                      {r.duplicate &&
+                        !r.incident &&
+                        r.state === "HUMAN_REVIEW" && (
+                          <Button
+                            title={j(lang, "approveGroup")}
+                            press={() => c.action(r, "link")}
+                          />
+                        )}
+                      {["HUMAN_REVIEW", "ASSIGNED", "REOPENED"].includes(
+                        r.state,
+                      ) && (
                         <Button
-                          title={j(lang, "approveGroup")}
-                          press={() => c.action(r, "link")}
+                          title={j(lang, "start")}
+                          press={() => c.action(r, "review")}
                         />
                       )}
-                    {["HUMAN_REVIEW", "ASSIGNED", "REOPENED"].includes(
-                      r.state,
-                    ) && (
-                      <Button
-                        title={j(lang, "start")}
-                        press={() => c.action(r, "review")}
-                      />
-                    )}
-                    <CaseThread c={c} t={t} lang={lang} r={r} role="staff" />
-                  </>
-                )}
-              </View>
-            ))}
-          </ScrollView>
+                      <CaseThread c={c} t={t} lang={lang} r={r} role="staff" />
+                    </>
+                  )}
+                </View>
+              </Sheet>
+            )}
+          </OfficerMap>
         ) : (
           <>
             <FlatList
@@ -2797,6 +3042,11 @@ function Connected({ endpoint }: { endpoint: string }) {
                 ) : !c.chat ? (
                   <View style={{ gap: 10 }}>
                     <Banner />
+                    <Button
+                      title="Helpline Call (Demo)"
+                      disabled={recording || c.busy}
+                      press={() => show("helpline")}
+                    />
                     <Text
                       accessibilityRole="header"
                       style={[s.heading, { marginVertical: 5 }]}
@@ -2961,6 +3211,16 @@ function Connected({ endpoint }: { endpoint: string }) {
               ListFooterComponent={
                 <View style={{ gap: 10 }}>
                   {c.busy && <Orb active />}
+                  {!ticket &&
+                    !pending &&
+                    c.current &&
+                    needsAreaPin(c.current.draft, c.catalog?.items) && (
+                      <ChatLocation
+                        key={c.chat}
+                        c={c}
+                        lang={c.current.draft.lang || lang}
+                      />
+                    )}
                   {!!c.chat && !ticket && !!c.current?.version && !pending && (
                     <Button
                       primary
@@ -3001,6 +3261,13 @@ function Connected({ endpoint }: { endpoint: string }) {
             />
             {!ticket && (
               <>
+                {retryAnalysis && retryAnalysis.chat === c.chat && (
+                  <Button
+                    title={intakeLabelSet(lang).photoFailed + " · " + t[25]}
+                    disabled={!c.online || c.busy}
+                    press={() => c.run(() => analyze(retryAnalysis))}
+                  />
+                )}
                 {c.audio && (
                   <Button
                     title="Transcribe saved audio"
@@ -3039,10 +3306,21 @@ function Connected({ endpoint }: { endpoint: string }) {
                   </View>
                 )}
                 <View style={{ padding: 10, gap: 6 }}>
+                  {!ticket && !pending && c.current && (
+                    <LiveProgressPill
+                      draft={c.current.draft}
+                      lang={lang}
+                      onPress={() => {
+                        Keyboard.dismiss();
+                        show("edit");
+                      }}
+                    />
+                  )}
                   {snow && !reduced && <ComposerSnow />}
                   {!ticket &&
                     !pending &&
                     !!c.current?.draft?.missing?.length &&
+                    !needsAreaPin(c.current?.draft, c.catalog?.items) &&
                     chips.length > 0 && (
                       <ScrollView
                         horizontal
@@ -3103,8 +3381,27 @@ function Connected({ endpoint }: { endpoint: string }) {
             )}
           </>
         )}
+        {sheet === "helpline" && c.auth.role === "citizen" && (
+          <HelplineCall
+            c={c}
+            lang={lang}
+            recorder={rec}
+            close={() => show(null)}
+            review={(language) => {
+              locale(language);
+              expand(false);
+              show("edit");
+            }}
+          />
+        )}
         {sheet === "edit" && c.current && (
-          <Editor c={c} t={t} lang={lang} close={() => show(null)} />
+          <Editor
+            key={c.chat}
+            c={c}
+            t={t}
+            lang={lang}
+            close={() => show(null)}
+          />
         )}
         {sheet === "photo" && (
           <Sheet close={() => show(null)}>
@@ -3173,6 +3470,11 @@ function Connected({ endpoint }: { endpoint: string }) {
         {sheet === "history" && (
           <Sheet close={() => show(null)}>
             <Text style={s.heading}>{t[12]}</Text>
+            <Button
+              title="Helpline Call (Demo)"
+              disabled={recording || c.busy}
+              press={() => show("helpline")}
+            />
             <Community c={c} lang={lang} />
             <Tracking lang={lang} c={c} />
             {c.history.map((h) => (
@@ -3189,7 +3491,7 @@ function Connected({ endpoint }: { endpoint: string }) {
             <Button
               title={t[13]}
               press={() => {
-                if (recording) void stop(true);
+                if (recording) void stop(true).catch(() => {});
                 show(null);
                 stopSpeaking();
                 c.logout();
@@ -3215,19 +3517,51 @@ function Connected({ endpoint }: { endpoint: string }) {
 
 function Passport({ c, r, lang }: { c: Client; r: Ticket; lang: Locale }) {
   const { rows, toggle } = usePassport(c, r);
+  const [detail, showDetail] = useState<string>();
   const notes = reviewNotes(r, lang);
   return (
     <View style={{ gap: 10 }}>
       {!!notes && <Text style={s.body}>{notes}</Text>}
       <Button
         title={"Decision Passport " + (rows ? "−" : "+")}
-        press={toggle}
+        press={() => {
+          showDetail(undefined);
+          toggle();
+        }}
       />
-      {rows?.map((e) => (
-        <Text selectable key={e.id} style={s.sub}>
-          {passportText(e, lang)}
-        </Text>
-      ))}
+      {rows?.map((e) => {
+        const view = passportView(e, lang);
+        const expanded = detail === e.id;
+        return (
+          <View key={e.id} style={[s.card, { gap: 6, padding: 12 }]}>
+            <Text style={[s.body, { fontWeight: "700" }]}>
+              #{e.seq} · {view.title}
+            </Text>
+            {!!(view.outcome || view.flags.length) && (
+              <Text style={{ color: teal, fontWeight: "600" }}>
+                {[view.outcome, ...view.flags].filter(Boolean).join(" · ")}
+              </Text>
+            )}
+            <Text style={s.sub}>
+              {view.actor} · {localDate(lang, e.at)}
+            </Text>
+            {!!view.rationale && <Text style={s.body}>{view.rationale}</Text>}
+            <Button
+              title={j(lang, "activity") + (expanded ? " −" : " +")}
+              press={() => showDetail(expanded ? undefined : e.id)}
+            />
+            {expanded &&
+              view.fields.map(([key, value]) => (
+                <View key={key}>
+                  <Text style={[s.sub, { fontWeight: "600" }]}>{key}</Text>
+                  <Text selectable style={s.sub}>
+                    {value}
+                  </Text>
+                </View>
+              ))}
+          </View>
+        );
+      })}
     </View>
   );
 }

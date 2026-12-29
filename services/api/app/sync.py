@@ -13,9 +13,10 @@ from pydantic import Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from .actions import resolution
+from . import vision
+from .actions import resolution, status
 from .api import AUTH, DB, authorized
-from .db import Audit, Case, Chat, Support, Upload, User
+from .db import Audit, Case, Chat, Support, Upload, User, sessions
 from .domain import (
     Confirm,
     Draft,
@@ -26,11 +27,14 @@ from .domain import (
     emit,
     fingerprint,
     owned,
+    pack_zones,
     previous,
     require,
     scoped_chat,
+    snapshot,
     submit,
 )
+from .geo import protect_terms
 from .privacy import mask, seal, unseal
 
 router = APIRouter(prefix="/api/v1")
@@ -50,7 +54,7 @@ class Push(Confirm):
 @router.post("/sync/push")
 async def push(body: Push, db=DB, u=AUTH):
     require(u.role == "citizen" and u.id == body.account)
-    await db.get(User, u.id, with_for_update={"key_share": True})
+    await db.get(User, u.id, with_for_update=True)
     fp = fingerprint(body.model_dump())
     if saved := await previous(db, u, body.operation, fp):
         return saved
@@ -86,7 +90,7 @@ class Chunk(Input):
 
 @router.put("/intake/sessions/{id}/evidence")
 async def upload(id: str, body: Chunk, db=DB, u=AUTH):
-    chat = await scoped_chat(db, u, id)
+    chat = await scoped_chat(db, u, id, finalize=True)
     require(
         not await db.scalar(select(Case.id).where(Case.chat == id))
         and not await db.scalar(select(Support.id).where(Support.chat == id)),
@@ -170,6 +174,9 @@ async def evidence(ref: str, db=DB, u=AUTH):
             verified=False,
             jpeg=base64.b64encode(unseal(r.encrypted, c.chat + r.digest)).decode(),
             ocr=unseal(r.ocr, c.chat + r.digest).decode() if r.ocr else None,
+            hazard_flags=((r.analysis or {}).get("suggestion") or {}).get(
+                "hazard_flags", []
+            ),
         )
         for r in await db.scalars(
             select(Upload).where(Upload.chat == c.chat, Upload.complete)
@@ -178,6 +185,7 @@ async def evidence(ref: str, db=DB, u=AUTH):
 
 
 ocr_slot = asyncio.Semaphore(2)
+vision_slot = asyncio.Semaphore(2)
 
 
 def downscale_for_ocr(raw: bytes) -> bytes:
@@ -199,41 +207,32 @@ def downscale_for_ocr(raw: bytes) -> bytes:
     return small
 
 
-async def ocr_space(blob: bytes):
-    # OCR.space free API per official docs: POST /parse/image, apikey header,
-    # multipart file, Engine 2 with language auto-detect. Latin scripts only;
-    # Devanagari is not among the documented languages.
-    import httpx
+ocr_space = vision.ocr_space
 
-    async with httpx.AsyncClient(timeout=20, trust_env=False) as client:
-        r = await client.post(
-            "https://api.ocr.space/parse/image",
-            headers={"apikey": os.environ["OCR_SPACE_KEY"]},
-            files={"file": ("evidence.jpg", blob, "image/jpeg")},
-            data=dict(
-                language="auto",
-                OCREngine="2",
-                scale="true",
-                isTable="true",
-                isOverlayRequired="false",
-            ),
-        )
-        r.raise_for_status()
-        data = r.json()
-        if data.get("IsErroredOnProcessing"):
-            raise RuntimeError(data.get("ErrorMessage") or "OCR rejected")
-        return "\n".join(
-            (res.get("ParsedText") or "").strip()
-            for res in data.get("ParsedResults") or []
-            if res.get("FileParseExitCode") == 1
-        ).strip()[:2000]
+
+class Analyze(Input):
+    consent: Literal[True]
+
+
+async def restrict_photo(db, chat):
+    """Submission may have committed while cloud analysis was in flight."""
+    case = await db.scalar(select(Case).where(Case.chat == chat.id).with_for_update())
+    if case and not case.restricted:
+        case.restricted = True
+        case.details = dict(case.details, risk=True)
+        audit(db, case, "AI_SYSTEM", "photo requires restricted review")
+        await status(db, case, "HUMAN_REVIEW")
+    if not chat.draft.get("risk"):
+        chat.draft = dict(chat.draft, risk=True)
+        chat.version += 1
+        await emit(db, chat, "draft", snapshot(chat))
 
 
 @router.post("/intake/sessions/{id}/evidence/{upload}/ocr")
-async def ocr(id: str, upload: str, consent: bool = False, db=DB, u=AUTH):
+async def ocr(id: str, upload: str, body: Analyze | None = None, db=DB, u=AUTH):
     chat = await scoped_chat(db, u, id)
-    require(consent, 403, "consent required")
-    require(os.getenv("OCR_SPACE_KEY"), 503, "OCR unavailable")
+    require(body and body.consent, 403, "consent required")
+    require(vision.resolve_provider() == "ocr_space", 503, "OCR unavailable")
     row = await db.scalar(select(Upload).where(Upload.chat == id, Upload.id == upload))
     require(row and row.owner == u.id, 404)
     scope = id + row.digest
@@ -242,13 +241,36 @@ async def ocr(id: str, upload: str, consent: bool = False, db=DB, u=AUTH):
         return dict(id=row.id, text=unseal(row.ocr, scope).decode(), cached=True)
     raw = unseal(row.encrypted, scope)
     require(row.complete and raw, 409, "upload incomplete")
+    db.add(
+        Audit(
+            actor=u.id,
+            trace=id,
+            decision=dict(
+                reason="vision requested",
+                provider="ocr_space",
+                rule=chat.pack,
+                evidence=[row.id],
+                outcome="Consent recorded before external analysis",
+            ),
+        )
+    )
+    await db.commit()
     try:
         async with ocr_slot:
             text = await ocr_space(await asyncio.to_thread(downscale_for_ocr, raw))
     except Exception:
         require(False, 502, "OCR failed")
-    masked = mask(text).text[:2000]
+    await db.get(User, u.id, with_for_update=True)
+    await db.refresh(chat, with_for_update=True)
+    await db.refresh(row, with_for_update=True)
+    if row.ocr is not None:
+        return dict(id=row.id, text=unseal(row.ocr, scope).decode(), cached=True)
+    zones = await pack_zones(db, chat.pack)
+    protected = mask(text, protect=protect_terms(zones))
+    masked = protected.text[:2000]
     row.ocr = seal(masked.encode(), scope)
+    if protected.risky or protected.entities:
+        await restrict_photo(db, chat)
     db.add(
         Audit(
             actor="AI_SYSTEM",
@@ -259,9 +281,118 @@ async def ocr(id: str, upload: str, consent: bool = False, db=DB, u=AUTH):
                 evidence=[row.id],
                 model="ocr.space-engine-2",
                 outcome="Masked text stored",
+                risky=protected.risky,
                 rationale="The uploader consented to recognition on this image.",
             ),
         )
     )
-    await emit(db, chat, "ocr", dict(id=row.id, text=masked))
-    return dict(id=row.id, text=masked, cached=False)
+    await emit(db, chat, "ocr", dict(id=row.id, text=masked, risky=protected.risky))
+    return dict(
+        id=row.id,
+        text=masked,
+        risky=bool(protected.risky or protected.entities),
+        cached=False,
+        version=chat.version,
+    )
+
+
+@router.post("/intake/sessions/{id}/evidence/{upload}/analyze")
+async def analyze_evidence(id: str, upload: str, body: Analyze, u=AUTH, auth_db=DB):
+    """Optional photo analysis (off | ocr_space | gemini | auto).
+
+    Explicit consent is required in the body. The database transaction is
+    committed and closed before any external HTTPS request, then a new
+    transaction stores the masked, schema-validated suggestion.
+    """
+    require(u.role == "citizen", 403)
+    await auth_db.commit()
+    provider = vision.resolve_provider()
+    async with sessions() as db:
+        chat = await scoped_chat(db, u, id)
+        row = await db.scalar(
+            select(Upload).where(Upload.chat == id, Upload.id == upload)
+        )
+        require(row and row.owner == u.id, 404)
+        require(row.complete, 409, "upload incomplete")
+        if row.analysis is not None:
+            saved = dict(row.analysis)
+            return dict(id=row.id, cached=True, **saved)
+        if provider == "off":
+            return dict(id=row.id, provider="off", cached=False, suggestion=None)
+        scope = id + row.digest
+        raw = unseal(row.encrypted, scope)
+        labels = await vision.safe_codes(db, chat.pack)
+        model = (
+            os.getenv("GEMINI_MODEL", vision.DEFAULT_MODEL)
+            if provider == "gemini"
+            else "ocr.space-engine-2"
+        )
+        # Audit the intent before anything leaves the process.
+        db.add(
+            Audit(
+                actor=u.id,
+                trace=id,
+                decision=dict(
+                    reason="vision requested",
+                    rule=chat.pack,
+                    evidence=[row.id],
+                    provider=provider,
+                    model=model,
+                    outcome="Consent recorded before external analysis",
+                    rationale="Citizen explicitly consented to cloud photo analysis.",
+                ),
+            )
+        )
+        await db.commit()
+    blob = await asyncio.to_thread(downscale_for_ocr, raw)
+    try:
+        async with vision_slot:
+            result = await vision.analyze(provider, blob, labels)
+            clean = vision.sanitize_analysis(result, labels)
+    except vision.VisionError as exc:
+        raise HTTPException(502, "Photo analysis failed: " + exc.code) from None
+    except Exception:
+        raise HTTPException(502, "Photo analysis failed") from None
+    stored = dict(
+        provider=result["provider"],
+        model=result["model"],
+        suggestion=clean,
+        risky=clean["risky"],
+    )
+    async with sessions.begin() as db:
+        chat = await scoped_chat(db, u, id, finalize=True)
+        row = await db.scalar(
+            select(Upload)
+            .where(Upload.chat == id, Upload.id == upload)
+            .with_for_update()
+        )
+        require(row and chat and chat.owner == u.id, 409)
+        if row.analysis is not None:
+            saved = dict(row.analysis)
+            return dict(id=row.id, cached=True, **saved)
+        row.analysis = stored
+        if clean["risky"]:
+            await restrict_photo(db, chat)
+        db.add(
+            Audit(
+                actor="AI_SYSTEM",
+                trace=id,
+                decision=dict(
+                    reason="vision analysis",
+                    rule=chat.pack,
+                    evidence=[row.id],
+                    provider=provider,
+                    model=result["model"],
+                    outcome="Masked suggestion stored",
+                    risky=clean["risky"],
+                    rationale="Photo suggestions are advisory and editable.",
+                ),
+            )
+        )
+        await emit(
+            db,
+            chat,
+            "vision.suggestion",
+            dict(id=row.id, provider=provider, model=result["model"], **clean),
+        )
+    return dict(id=upload, cached=False, **stored)

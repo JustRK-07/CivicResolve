@@ -1,14 +1,32 @@
 const { ipcMain, safeStorage, app } = require("electron");
 const { DatabaseSync } = require("node:sqlite");
+const fs = require("node:fs");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
 module.exports = function setup(window, origin) {
-  const db = new DatabaseSync(
-    path.join(app.getPath("userData"), "offline.sqlite"),
-  );
+  const file = path.join(app.getPath("userData"), "offline.sqlite");
+  const prevUmask = process.umask(0o077);
+  let db;
+  try {
+    db = new DatabaseSync(file);
+    try {
+      fs.chmodSync(file, 0o600);
+    } catch {
+      /* best effort on non-POSIX filesystems */
+    }
+  } finally {
+    process.umask(prevUmask);
+  }
   db.exec(
-    "CREATE TABLE IF NOT EXISTS cache(scope TEXT PRIMARY KEY, blob BLOB NOT NULL)",
+    "PRAGMA secure_delete = ON; CREATE TABLE IF NOT EXISTS cache(scope TEXT PRIMARY KEY, blob BLOB NOT NULL)",
   );
+  app.on("will-quit", () => {
+    try {
+      db.close();
+    } catch {
+      /* already closed */
+    }
+  });
   ipcMain.handle("vault", (event, account, value) => {
     if (
       event.sender !== window.webContents ||

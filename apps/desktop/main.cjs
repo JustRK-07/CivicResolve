@@ -2,6 +2,7 @@ const { app, BrowserWindow, session } = require("electron");
 const path = require("node:path");
 const index = path.join(__dirname, "dist/index.html");
 const origin = require("node:url").pathToFileURL(index).href;
+app.enableSandbox();
 app.whenReady().then(() => {
   const win = new BrowserWindow({
     icon: path.join(__dirname, "build/icon.png"),
@@ -21,9 +22,10 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((w, p, answer, d) =>
     answer(
       trusted(w) &&
-        ((p === "clipboard-sanitized-write" &&
-          d.isMainFrame &&
-          d.requestingUrl === origin) ||
+        d.isMainFrame &&
+        d.requestingUrl === origin &&
+        (p === "clipboard-sanitized-write" ||
+          p === "geolocation" ||
           (p === "media" &&
             d.mediaTypes?.length === 1 &&
             d.mediaTypes[0] === "audio")),
@@ -32,12 +34,19 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionCheckHandler(
     (w, p, _origin, d) =>
       trusted(w) &&
+      d?.isMainFrame !== false &&
+      (!d?.requestingUrl || d.requestingUrl === origin) &&
       (p === "clipboard-sanitized-write" ||
-        (p === "media" && d.mediaType === "audio")),
+        p === "geolocation" ||
+        (p === "media" && d?.mediaType === "audio")),
   );
+  session.defaultSession.setDevicePermissionHandler(() => false);
   session.defaultSession.on("will-download", (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", (e) => e.preventDefault());
+  win.webContents.on("will-frame-navigate", (e) => e.preventDefault());
+  win.webContents.on("will-redirect", (e) => e.preventDefault());
+  win.webContents.on("will-attach-webview", (e) => e.preventDefault());
   require("./vault.cjs")(win, origin);
   win.loadFile(index);
 });
