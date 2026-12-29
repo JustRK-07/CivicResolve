@@ -59,6 +59,7 @@ async def pairing(db=DB, u=AUTH):
     if not link:
         link = TelegramLink(owner=u.id)
         db.add(link)
+    link.cursor = await db.scalar(select(func.max(Event.seq))) or 0
     code = secrets.token_urlsafe(18)
     link.code = digest("code:" + code)
     link.expires = now() + timedelta(minutes=5)
@@ -207,14 +208,10 @@ async def next_notice(db, link):
     rows = await db.execute(
         select(Event)
         .join(Case, Case.chat == Event.chat)
-        .join(Category, Case.category == Category.id)
         .where(
             Event.seq > link.cursor,
             Event.owner == link.owner,
             Case.owner == link.owner,
-            ~Case.restricted,
-            ~Category.hidden,
-            ~Category.sensitive,
             Event.kind.in_(
                 ["status", "case.message", "case.escalated", "receipt", "eta"]
             ),
@@ -224,6 +221,10 @@ async def next_notice(db, link):
     )
     for event in rows.scalars():
         data = event.payload
+        case = await db.get(Case, data.get("ref"))
+        category = await db.get(Category, case.category) if case and case.category else None
+        if not case or case.restricted or not category or category.hidden or category.sensitive:
+            continue
         link.cursor = event.seq
         if event.kind == "case.message" and data.get("sender") not in (
             "officer",

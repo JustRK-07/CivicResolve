@@ -408,3 +408,38 @@ class AdvisoryNote(Record, Base):
     advisory: M[str] = col(ForeignKey("regional_advisories.id"), index=True)
     owner: M[str] = col(ForeignKey("accounts.id"))
     body: M[str]
+
+
+class NotificationPreference(Base):
+    __tablename__ = "notification_preferences"
+    owner: M[str] = col(ForeignKey("accounts.id"), primary_key=True)
+    email_encrypted: M[bytes | None]
+    phone_encrypted: M[bytes | None]
+    email_opt_in: M[bool] = col(default=False)
+    sms_opt_in: M[bool] = col(default=False)
+    email_verified: M[bool] = col(default=False)
+    sms_verified: M[bool] = col(default=False)
+    verification_channel: M[str | None]
+    verification_code_hash: M[str | None]
+    verification_expires: M[datetime | None]
+
+
+class NotificationOutbox(Record, Base):
+    __tablename__ = "notification_outbox"
+    owner: M[str] = col(ForeignKey("accounts.id"), index=True)
+    ref: M[str | None] = col(ForeignKey("grievances.id"), index=True)
+    event: M[str]
+    channels: M[list]
+    state: M[str] = col(default="pending")
+    attempts: M[int] = col(default=0)
+    due: M[datetime] = col(default=now)
+
+
+class NotificationDelivery(Record, Base):
+    __tablename__ = "notification_deliveries"
+    outbox: M[str] = col(ForeignKey("notification_outbox.id"), index=True)
+    owner: M[str] = col(ForeignKey("accounts.id"), index=True)
+    channel: M[str]
+    status: M[str]
+    provider: M[str]
+    detail: M[str | None]

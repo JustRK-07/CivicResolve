@@ -208,7 +208,7 @@ def audit(db, c, actor, reason, **fields):
                 model=fields.pop(
                     "model", "policy-v1" if actor == "AI_SYSTEM" else "human-v1"
                 ),
-                confidence=fields.pop("confidence", None),
+                confidence=fields.pop("confidence", 1.0 if actor == "AI_SYSTEM" else None),
                 evidence=fields.pop("evidence", []),
                 **fields,
             ),
@@ -449,6 +449,7 @@ async def submit(db, u, chat, d, sync_fp=None):
         locality=chat.draft.get("locality"),
         location_precision=chat.draft.get("location_precision"),
         deadline=now() + timedelta(hours=cat.hours),
+        trace=chat.id,
     )
     db.add(c)
     await db.flush()
@@ -477,4 +478,11 @@ async def submit(db, u, chat, d, sync_fp=None):
         dict(text=i18n.t("received", lang, ref=c.id), lang=lang, mode="confirmation"),
         c.trace,
     )
+    try:
+        from .telemetry import public_demo, public_trace_url
+
+        if public_demo(c):
+            receipt["trace_url"] = public_trace_url(c.trace)
+    except Exception:
+        pass
     return receipt

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import math
 import os
 from datetime import timedelta
 from typing import TypedDict
@@ -10,7 +11,7 @@ from sqlalchemy import select
 from .db import Action, Case, Chat, Incident, now, sessions, uid, utc
 from .domain import audit, current, emit, mapping, policy, require
 from .privacy import mask
-from .retrieval import retrieve, similarity
+from .retrieval import history_stats, retrieve, similarity
 
 
 class Result(TypedDict):
@@ -38,6 +39,32 @@ class State(TypedDict, total=False):
 NODES = ("retrieval", "duplicate", "jurisdiction", "impact", "sla")
 
 
+def _zone_coordinates():
+    raw = os.getenv("ZONE_COORDS_JSON", "")
+    if not raw:
+        return {}
+    try:
+        values = json.loads(raw)
+        return {
+            str(zone): (float(value[0]), float(value[1]))
+            for zone, value in values.items()
+            if isinstance(value, (list, tuple)) and len(value) == 2
+        }
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return {}
+
+
+def _distance_km(a, b):
+    lat1, lon1 = map(math.radians, a)
+    lat2, lon2 = map(math.radians, b)
+    dlat, dlon = lat2 - lat1, lon2 - lon1
+    hav = (
+        math.sin(dlat / 2) ** 2
+        + math.cos(lat1) * math.cos(lat2) * math.sin(dlon / 2) ** 2
+    )
+    return 6371 * 2 * math.asin(math.sqrt(hav))
+
+
 async def read(name, c):
     async with sessions() as db:
         if name == "retrieval":
@@ -58,6 +85,10 @@ async def read(name, c):
             )
             best = 0
             result = {}
+            coordinates = _zone_coordinates()
+            proximity_km = float(os.getenv("ZONE_PROXIMITY_KM", "15"))
+            zone = c.details["zone"]
+            current_coords = coordinates.get(zone)
             for incident in rows:
                 anchor = await db.get(Case, incident.anchor)
                 if (
@@ -75,8 +106,25 @@ async def read(name, c):
                 age = (
                     abs((utc(c.created) - utc(anchor.created)).total_seconds()) / 172800
                 )
-                score = 0.65 * sim + 0.2 + 0.15 * (1 - age)
-                if sim >= 0.72 and age <= 1 and score >= 0.8 and score > best:
+                anchor_zone = anchor.details["zone"]
+                anchor_coords = coordinates.get(anchor_zone)
+                if zone == anchor_zone:
+                    geo = 1.0
+                elif current_coords and anchor_coords:
+                    distance = _distance_km(current_coords, anchor_coords)
+                    geo = max(0.0, 1.0 - distance / max(proximity_km, 1))
+                else:
+                    geo = 0.0
+                # Zone equality is the fallback. With configured coordinates,
+                # nearby zones also participate without exposing coordinates.
+                score = 0.65 * sim + 0.2 * geo + 0.15 * (1 - age)
+                if (
+                    sim >= 0.72
+                    and geo >= 0.5
+                    and age <= 1
+                    and score >= 0.8
+                    and score > best
+                ):
                     best = score
                     result = dict(
                         candidate=incident.id,
@@ -107,7 +155,20 @@ async def read(name, c):
                 ),
                 sentiment="distress" if "!" in c.details["description"] else "unknown",
             )
-        return dict(overdue=utc(c.deadline) <= now(), probability=None)
+        historical = await history_stats(db, c)
+        probability = (
+            historical["breach_rate"]
+            if historical["sample"] >= 5 and historical["breach_rate"] is not None
+            else None
+        )
+        return dict(
+            overdue=utc(c.deadline) <= now(),
+            probability=probability,
+            probability_source=(
+                "completed_history_breach_rate" if probability is not None else None
+            ),
+            historical=historical,
+        )
 
 
 async def synthesize(state, cat_code, restricted):
@@ -187,15 +248,9 @@ async def synthesize(state, cat_code, restricted):
 
 
 def public_fixture(c):
-    # Only the bundled HackFusion fixture runner may mark observations public.
-    return (
-        os.getenv("MODE") == "development"
-        and os.getenv("LANGFUSE_PUBLIC_DEMO") == "1"
-        and c.owner == "citizen"
-        and c.pack == "df7fe9183b4e070bb0fc5a379c1778372bf46cf27e6ed75ed34862a207544880"
-        and c.details["description"]
-        in {"digital receipt", "Threat reported", "water pipe burst near market square"}
-    )
+    from .telemetry import public_demo
+
+    return public_demo(c)
 
 
 async def export(state, *, public=False):

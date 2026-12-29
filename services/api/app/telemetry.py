@@ -1,10 +1,128 @@
 """Convert the graph's allowlisted trace and span events to OTLP/HTTP JSON."""
 
 import json
+import os
 from datetime import datetime
 from uuid import UUID
 
 import httpx
+
+
+def public_demo(c):
+    return (
+        os.getenv("MODE") == "development"
+        and os.getenv("LANGFUSE_PUBLIC_DEMO") == "1"
+        and c.owner == "citizen"
+        and c.pack == "df7fe9183b4e070bb0fc5a379c1778372bf46cf27e6ed75ed34862a207544880"
+        and c.details["description"]
+        in {"digital receipt", "Threat reported", "water pipe burst near market square"}
+    )
+
+
+def public_trace_url(trace):
+    host = (os.getenv("LANGFUSE_PUBLIC_BASE_URL") or os.getenv("LANGFUSE_BASE_URL") or os.getenv("LANGFUSE_HOST", "")).rstrip("/")
+    project = os.getenv("LANGFUSE_PROJECT_ID", "")
+    if not host or not project:
+        return None
+    return f"{host}/project/{project}/traces/{trace}"
+
+
+async def export_intake(
+    *,
+    trace,
+    chat,
+    model,
+    confidence,
+    reason,
+    language,
+    category,
+    zone,
+    missing,
+):
+    host = (os.getenv("LANGFUSE_BASE_URL") or os.getenv("LANGFUSE_HOST", "")).rstrip("/")
+    pub = os.getenv("LANGFUSE_PUBLIC_KEY")
+    sec = os.getenv("LANGFUSE_SECRET_KEY")
+    if not (host and pub and sec):
+        return
+    now = datetime.now().astimezone().isoformat()
+    trace_id = UUID(trace).hex
+    span_id = UUID(chat).hex[:16]
+    output = json.dumps(
+        {
+            "model": model,
+            "confidence": confidence,
+            "reason": reason,
+            "category": category,
+            "zone": zone,
+            "missing": missing,
+        }
+    )
+    if not (host.endswith(".langfuse.com") or os.getenv("LANGFUSE_OTLP") == "1"):
+        events = [
+            {
+                "id": span_id,
+                "timestamp": now,
+                "type": "span-create",
+                "body": {
+                    "id": span_id,
+                    "traceId": trace,
+                    "name": "intake",
+                    "startTime": now,
+                    "endTime": now,
+                    "input": {"language": language},
+                    "output": json.loads(output),
+                    "metadata": {
+                        "actor": "AI_SYSTEM",
+                        "model": model,
+                        "confidence": confidence,
+                    },
+                },
+            }
+        ]
+        async with httpx.AsyncClient(timeout=3, trust_env=False) as client:
+            response = await client.post(
+                host + "/api/public/ingestion",
+                auth=(pub, sec),
+                json={"batch": events},
+            )
+            response.raise_for_status()
+        return
+    body = dict(
+        resourceSpans=[
+            dict(
+                resource=dict(attributes=attributes({"service.name": "civicresolve"})),
+                scopeSpans=[
+                    dict(
+                        scope=dict(name="civicresolve.intake"),
+                        spans=[
+                            dict(
+                                traceId=trace_id,
+                                spanId=span_id,
+                                name="intake",
+                                kind=1,
+                                startTimeUnixNano=nanos(now),
+                                endTimeUnixNano=nanos(now),
+                                attributes=attributes(
+                                    {
+                                        "langfuse.trace.name": "civicresolve-intake",
+                                        "langfuse.observation.type": "span",
+                                        "langfuse.observation.input": json.dumps(
+                                            {"language": language}
+                                        ),
+                                        "langfuse.observation.output": output,
+                                        "langfuse.observation.metadata.actor": "AI_SYSTEM",
+                                        "langfuse.observation.metadata.source_trace": trace,
+                                    }
+                                ),
+                                status=dict(code=1),
+                            )
+                        ],
+                    )
+                ],
+            )
+        ]
+    )
+    await send_otlp(host, pub, sec, body)
 
 
 def nanos(value):
@@ -89,3 +207,104 @@ async def send_otlp(host, project, secret, body):
             r.json().get("partialSuccess", {}).get("rejectedSpans", 0)
         ):
             raise ValueError("Rejected spans")
+
+
+async def export_action(
+    *,
+    trace,
+    ref,
+    name,
+    event,
+    outcome,
+    provider,
+    detail=None,
+):
+    """Export a single webhook/notification action into the existing case trace."""
+    host = (os.getenv("LANGFUSE_BASE_URL") or os.getenv("LANGFUSE_HOST", "")).rstrip("/")
+    pub = os.getenv("LANGFUSE_PUBLIC_KEY")
+    sec = os.getenv("LANGFUSE_SECRET_KEY")
+    if not (host and pub and sec):
+        return
+    now = datetime.now().astimezone().isoformat()
+    raw = ref.replace("CR-", "").replace("-", "")
+    span_id = UUID(raw[:32].ljust(32, "0")).hex[:16]
+    output = json.dumps(
+        {
+            "ref": ref,
+            "event": event,
+            "outcome": outcome,
+            "provider": provider,
+            "detail": detail,
+        }
+    )
+    if not (host.endswith(".langfuse.com") or os.getenv("LANGFUSE_OTLP") == "1"):
+        event_id = UUID(span_id).hex
+        body = {
+            "batch": [
+                {
+                    "id": event_id,
+                    "timestamp": now,
+                    "type": "span-create",
+                    "body": {
+                        "id": span_id,
+                        "traceId": trace,
+                        "name": name,
+                        "startTime": now,
+                        "endTime": now,
+                        "input": {"event": event, "provider": provider},
+                        "output": json.loads(output),
+                        "metadata": {
+                            "actor": "AI_SYSTEM",
+                            "action": "webhook_or_notification",
+                        },
+                    },
+                }
+            ]
+        }
+        async with httpx.AsyncClient(timeout=3, trust_env=False) as client:
+            response = await client.post(
+                host + "/api/public/ingestion",
+                auth=(pub, sec),
+                json=body,
+            )
+            response.raise_for_status()
+        return
+    otlp_body = {
+        "resourceSpans": [
+            {
+                "resource": {
+                    "attributes": attributes({"service.name": "civicresolve"})
+                },
+                "scopeSpans": [
+                    {
+                        "scope": {"name": "civicresolve.action"},
+                        "spans": [
+                            {
+                                "traceId": UUID(trace).hex,
+                                "spanId": span_id,
+                                "name": name,
+                                "kind": 1,
+                                "startTimeUnixNano": nanos(now),
+                                "endTimeUnixNano": nanos(now),
+                                "attributes": attributes(
+                                    {
+                                        "langfuse.observation.type": "tool",
+                                        "langfuse.observation.input": json.dumps(
+                                            {"event": event, "provider": provider}
+                                        ),
+                                        "langfuse.observation.output": output,
+                                        "langfuse.observation.metadata.actor": "AI_SYSTEM",
+                                        "langfuse.observation.metadata.source_trace": trace,
+                                    }
+                                ),
+                                "status": {
+                                    "code": 1 if outcome in {"delivered", "sent"} else 2
+                                },
+                            }
+                        ],
+                    }
+                ],
+            }
+        ]
+    }
+    await send_otlp(host, pub, sec, otlp_body)

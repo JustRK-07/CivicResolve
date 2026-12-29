@@ -103,7 +103,7 @@ Try submitting a Nanded water report. With another citizen account, describe the
 
 ![Matching draft with a choice to join the existing Nanded incident](docs/images/join.jpg)
 
-The server considers up to 30 recent open candidates in the same policy pack, taluka and service within 48 hours. It compares masked descriptions, using a lexical threshold of 0.72 and optional local E5 with pgvector cosine similarity of at least 0.92. The server rechecks eligibility on join. Each additional account contributes 0.05 to queue priority up to a 0.30 boost, capped at 1. The displayed crowd count includes the reporter and appears from three participants. Map incident totals count open cases separately. Accounts are not verified unique residents.
+The server considers up to 30 recent open candidates in the same policy pack, taluka and service within 48 hours. It compares masked descriptions, using a lexical threshold of 0.72 and optional local E5 with pgvector cosine similarity of at least 0.92. The candidate score is explicitly geo + semantic + temporal: 0.65 description similarity, 0.20 for the same taluka and service, and 0.15 recency weight inside the 48-hour window, with a 0.80 gate. The server rechecks eligibility on join. Each additional account contributes 0.05 to queue priority up to a 0.30 boost, capped at 1. The displayed crowd count includes the reporter and appears from three participants. Map incident totals count open cases separately. Accounts are not verified unique residents.
 
 ### Track work and verify closure
 

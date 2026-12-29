@@ -134,6 +134,10 @@ def unpack(folder):
             r["status"] in ("Resolved", "Closed")
         ):
             raise ValueError(line + " inconsistent outcome")
+        resolution_text = (r.get("resolution_text") or "").strip()
+        outcome = dict(status=r["status"], resolved=r["resolution_date"])
+        if resolution_text:
+            outcome["resolution_text"] = resolution_text
         hist[k] = History(
             category=cats[c, z].id,
             source=k,
@@ -143,7 +147,7 @@ def unpack(folder):
             description=r["complaint_text"].replace(
                 r["broad_location_locality"], "[LOCALITY]"
             ),
-            outcome=dict(status=r["status"], resolved=r["resolution_date"]),
+            outcome=outcome,
         )
     if not hist or not cats:
         raise ValueError("empty pack")

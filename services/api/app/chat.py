@@ -1094,13 +1094,29 @@ async def intake_message(id, body, db, u, call: HelplineDraft | None = None):
         model=model,
         rule=chat.pack,
         reason="draft only",
-        confidence=ml_meta.get("ml_confidence"),
+        confidence=ml_meta.get("ml_confidence", 1.0),
         evidence=[],
         **ml_meta,
     )
     if phraser:
         decision["phraser"] = phraser
     db.add(Audit(actor="AI_SYSTEM", trace=id, decision=decision))
+    try:
+        from .telemetry import export_intake
+
+        await export_intake(
+            trace=id,
+            chat=chat.id,
+            model=model,
+            confidence=decision["confidence"],
+            reason=decision["reason"],
+            language=lang,
+            category=code or "",
+            zone=zone or "",
+            missing=missing,
+        )
+    except Exception:
+        pass
     return dict(snapshot(chat), matches=candidates)
 
 

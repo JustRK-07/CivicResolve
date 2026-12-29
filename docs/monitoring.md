@@ -4,6 +4,13 @@
 
 The dashboard is a snapshot of the 27 December 2026 synthetic run on an isolated PostgreSQL, Redis, API, Celery and Langfuse stack. Anyone with the links can read the traces without joining the project. The recording replays captured API responses with explanatory text. No real department received a message.
 
+For a newly captured public demo, set `LANGFUSE_PROJECT_ID` and
+`LANGFUSE_PUBLIC_BASE_URL` in the worker/API environment. A public fixture
+submission includes `trace_url` in its receipt. The URL is generated only for
+the three explicitly allowed synthetic fixture descriptions and only when
+`LANGFUSE_PUBLIC_DEMO=1`. Verify every newly generated URL in a signed-out
+browser/incognito session before publishing it.
+
 | Public Langfuse trace | What to check in the trace and run file |
 |---|---|
 | [Routine receipt](https://cloud.langfuse.com/project/cmy5mewvf00v4ad0ewrfux4ag/traces/94a3b8925b8044bfae78098bba4329dc) | Five successful checks and the MOCK_ONLY gate. The work order, acknowledgement, digital receipt and verification are distinct. The worker recorded RESOLVED and the citizen accepted it, yielding CLOSED. |

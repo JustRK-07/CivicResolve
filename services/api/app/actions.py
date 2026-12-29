@@ -1,6 +1,10 @@
 """Durable, private command handlers. Never accept a tool name over HTTP."""
 
+import hashlib
+import hmac
+import json
 import logging
+import os
 import random
 from datetime import timedelta
 from typing import Literal
@@ -39,6 +43,7 @@ from .domain import (
     view,
 )
 from .graph import run_graph
+from .notification import enqueue_notification
 
 Tool = Literal["triage", "dispatch", "perform", "verify"]
 
@@ -63,6 +68,7 @@ async def status(db, c, state, actor="AI_SYSTEM"):
     audit(db, c, actor, state)
     await notify_followers(db, c, state)
     await emit(db, await db.get(Chat, c.chat), "status", view(c), c.trace)
+    await enqueue_notification(db, c, "case_status")
 
 
 async def record(db, c, kind, payload, actor="AI_SYSTEM", notify=True):
@@ -117,8 +123,10 @@ async def record(db, c, kind, payload, actor="AI_SYSTEM", notify=True):
             ),
             c.trace,
         )
+    if kind in {"breach", "pre_breach", "officer_eta", "closure_alert"}:
+        await enqueue_notification(db, c, kind)
     if (
-        kind in ("work_order", "officer_eta", "delay_update", "admin_review")
+        kind in ("work_order", "officer_eta", "delay_update", "admin_review", "breach")
         or kind in sla.STEPS
     ):
         await notify_followers(db, c, kind)
@@ -134,6 +142,89 @@ async def find(db, c, kind):
     return await db.scalar(
         select(Action).where(Action.key == f"{c.id}:{c.episode}:{kind}")
     )
+
+
+async def _post(url, headers, body, timeout):
+    import httpx
+
+    async with httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
+        return await client.post(url, headers=headers, json=body)
+
+
+async def webhook(db, c, event, extra=None):
+    """Signed outbound dispatch to the configured department endpoint (n8n/Zapier/mock).
+
+    Only minimal, already-masked fields leave the system. Delivery is recorded
+    as an audited action; a failure is logged and never blocks the workflow.
+    """
+    url = os.getenv("DEPT_WEBHOOK_URL")
+    if not url:
+        return
+    body = dict(
+        event=event,
+        ref=c.id,
+        episode=c.episode,
+        state=c.state,
+        category=c.details["category"],
+        zone=c.details["zone"],
+        deadline=utc(c.deadline).isoformat() if c.deadline else None,
+        **(extra or {}),
+    )
+    secret = os.getenv("WEBHOOK_SECRET") or os.environ["JWT_KEY"]
+    signature = (
+        "sha256="
+        + hmac.new(
+            secret.encode(), json.dumps(body, sort_keys=True).encode(), hashlib.sha256
+        ).hexdigest()
+    )
+    ok, detail = True, ""
+    try:
+        r = await _post(
+            url,
+            {"Content-Type": "application/json", "X-Civic-Signature": signature},
+            body,
+            5,
+        )
+        ok = r.status_code < 300
+        detail = f"HTTP {r.status_code}"
+    except Exception as exc:
+        ok, detail = False, type(exc).__name__
+    key = f"{c.id}:{c.episode}:webhook:{event}"
+    if await db.scalar(select(Action.id).where(Action.key == key)):
+        return
+    a = Action(
+        id=uid(),
+        ref=c.id,
+        kind="webhook",
+        key=key,
+        payload=dict(ok=ok, detail=detail, **body),
+    )
+    db.add(a)
+    audit(
+        db,
+        c,
+        "AI_SYSTEM",
+        "webhook",
+        target=url,
+        evidence=[a.id],
+        outcome="delivered" if ok else "failed",
+        receipt=a.id,
+    )
+    try:
+        from .telemetry import export_action
+
+        await export_action(
+            trace=c.trace,
+            ref=c.id,
+            name="department_webhook",
+            event=event,
+            outcome="delivered" if ok else "failed",
+            provider="n8n/zapier/webhook",
+            detail=detail,
+        )
+    except Exception:
+        log.exception("action telemetry export failed ref=%s", c.id)
+    log.info("webhook event=%s ref=%s ok=%s %s", event, c.id, ok, detail)
 
 
 def enqueue(db, c, kind: Tool):
@@ -184,6 +275,7 @@ async def dispatch(db, c, rule, result, cat, dept):
         order and order.payload["dept"] == dept.code and rule in ("ASSIGN", "MOCK_ONLY")
     )
     await record(db, c, "mock_ack", dict(order=order.id))
+    await webhook(db, c, "work_order", dict(dept=dept.code))
     if rule == "MOCK_ONLY":
         enqueue(db, c, "perform")
 
@@ -416,6 +508,7 @@ async def reopen(db, c, cat, reason, actor, *, preserve_deadline=False):
     await status(db, c, "REOPENED", actor)
     role = "reviewer" if c.restricted else "supervisor"
     await record(db, c, "closure_alert", dict(reason=reason, role=role, simulated=True))
+    await webhook(db, c, "escalation", dict(reason=reason, role=role, dept=dept.code))
     for account in await db.scalars(
         select(User.id).where(
             User.role == role, User.zone == dept.zone, User.dept == dept.code

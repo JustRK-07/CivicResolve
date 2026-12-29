@@ -19,6 +19,7 @@ from .domain import RateLimited
 from .metrics import latency, requests
 from .metrics import router as metrics_router
 from .news import router as news_router
+from .notification import router as notification_router
 from .participation import router as participation_router
 from .regions import router as regions_router
 from .sync import router as sync_router
@@ -62,6 +63,7 @@ app.add_middleware(
 app.include_router(router)
 app.include_router(community_router)
 app.include_router(telegram_router)
+app.include_router(notification_router)
 app.include_router(participation_router)
 app.include_router(metrics_router)
 limits = defaultdict(deque)
