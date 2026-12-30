@@ -59,6 +59,7 @@ async def pairing(db=DB, u=AUTH):
     if not link:
         link = TelegramLink(owner=u.id)
         db.add(link)
+    link.cursor = await db.scalar(select(func.max(Event.seq))) or 0
     code = secrets.token_urlsafe(18)
     link.code = digest("code:" + code)
     link.expires = now() + timedelta(minutes=5)

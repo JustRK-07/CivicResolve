@@ -490,4 +490,11 @@ async def submit(db, u, chat, d, sync_fp=None):
         dict(text=i18n.t("received", lang, ref=c.id), lang=lang, mode="confirmation"),
         c.trace,
     )
+    try:
+        from .telemetry import public_demo, public_trace_url
+
+        if public_demo(c):
+            receipt["trace_url"] = public_trace_url(c.trace)
+    except Exception:
+        pass
     return receipt

@@ -11,6 +11,8 @@ Staff responses, callback revoke (`callback-revoke`) and officer contact views a
 never rate-limited.
 """
 
+import hashlib
+import hmac
 import json
 import math
 import os
@@ -48,6 +50,7 @@ from .domain import (
     previous,
     require,
 )
+from .notification import enqueue_notification
 from .privacy import mask, seal, unseal
 
 router = APIRouter(prefix="/api/v1")
@@ -243,6 +246,77 @@ def _mock_notify(db, c, target, message_id, kind):
                 message=message_id,
                 delivered=False,
                 simulated=True,
+            ),
+        )
+    )
+
+
+async def _external_notify(db, c, target, message_id, kind):
+    url = os.getenv("NOTIFY_WEBHOOK_URL")
+    if not url:
+        return
+    body = dict(
+        event=kind,
+        ref=c.id,
+        episode=c.episode,
+        state=c.state,
+        target=target,
+        message=message_id,
+    )
+    secret = os.getenv("NOTIFY_WEBHOOK_SECRET") or os.environ["JWT_KEY"]
+    signature = (
+        "sha256="
+        + hmac.new(
+            secret.encode(), json.dumps(body, sort_keys=True).encode(), hashlib.sha256
+        ).hexdigest()
+    )
+    ok, detail = True, ""
+    try:
+        import httpx
+
+        async with httpx.AsyncClient(timeout=5, trust_env=False) as client:
+            response = await client.post(
+                url,
+                headers={
+                    "Content-Type": "application/json",
+                    "X-Civic-Signature": signature,
+                },
+                json=body,
+            )
+        ok = response.status_code < 300
+        detail = f"HTTP {response.status_code}"
+    except Exception as exc:
+        ok, detail = False, type(exc).__name__
+    receipt = uid()
+    db.add(
+        Action(
+            id=receipt,
+            ref=c.id,
+            kind="notification",
+            key=f"{c.id}:notify:{message_id}:external",
+            payload=dict(
+                channel="signed_webhook",
+                target=target,
+                event=kind,
+                message=message_id,
+                delivered=ok,
+                detail=detail,
+            ),
+        )
+    )
+    db.add(
+        Audit(
+            actor="AI_SYSTEM",
+            ref=c.id,
+            trace=c.trace,
+            decision=dict(
+                rule=c.pack,
+                reason="notification",
+                simulated=False,
+                receipt=receipt,
+                evidence=[receipt],
+                outcome="delivered" if ok else "failed",
+                target=target,
             ),
         )
     )
@@ -629,6 +703,7 @@ async def staff_send(ref: str, body: ThreadMessage, db=DB, u=AUTH):
         dict(ref=c.id, id=msg.id, sender=u.role, text=masked.text, kind="message"),
         c.trace,
     )
+    await enqueue_notification(db, c, "officer_message")
     receipt = _msg_view(msg, mine=True)
     await _save_operation(db, u, body.operation, fp, receipt)
     return receipt
@@ -737,6 +812,7 @@ async def escalate_case(ref: str, body: Escalate, db=DB, u=AUTH):
         ),
         c.trace,
     )
+    await enqueue_notification(db, c, "escalation")
     receipt = _msg_view(msg, mine=True)
     await _save_operation(db, u, body.operation, fp, receipt)
     return receipt
@@ -795,6 +871,7 @@ async def request_callback(ref: str, body: CallbackRequest, db=DB, u=AUTH):
         dict(ref=c.id, id=msg.id, sender=u.role, text=note_text),
         c.trace,
     )
+    await enqueue_notification(db, c, "callback_request")
     receipt = _msg_view(msg, mine=True)
     await _save_operation(db, u, body.operation, fp, receipt)
     return receipt
@@ -866,6 +943,7 @@ async def share_callback(ref: str, body: CallbackConsent, db=DB, u=AUTH):
         dict(ref=c.id, id=msg.id, expires=expires.isoformat()),
         c.trace,
     )
+    await enqueue_notification(db, c, "callback_shared")
     receipt = dict(shared=True, expires=expires.isoformat(), message=msg.id)
     await _save_operation(db, u, body.operation, fp, receipt)
     return receipt
@@ -910,6 +988,7 @@ async def revoke_callback(ref: str, body: CallbackRevoke, db=DB, u=AUTH):
         dict(ref=c.id, id=msg.id),
         c.trace,
     )
+    await enqueue_notification(db, c, "callback_revoked")
     receipt = dict(shared=False, message=msg.id)
     await _save_operation(db, u, body.operation, fp, receipt)
     return receipt

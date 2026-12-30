@@ -43,6 +43,7 @@ from .domain import (
 )
 from .geo import ZONE_ALIASES, snap_pin
 from .privacy import mask
+from .retrieval import breach_rates
 
 router = APIRouter(prefix="/api/v1")
 
@@ -398,7 +399,13 @@ async def region_detail(db, zone, lang="en", viewer_id=None):
     )
 
 
-def radar(groups, at, scope=None):
+def radar(groups, at, scope=None, hist=None):
+    """Live deadline-pressure radar.
+
+    `hist` maps service code to the historical breach fraction for the pack
+    (completed rows only, min 5 samples). It is blended as a small diagnostic
+    weight and never shown as a probability or used for automated actions.
+    """
     risks = []
     for code, g in groups.items():
         if scope and g["department"] != scope:
@@ -412,10 +419,12 @@ def radar(groups, at, scope=None):
             at - timedelta(days=2) <= t < at - timedelta(days=1) for t in g["arrivals"]
         )
         growth = max(0, recent - previous) / g["count"]
+        rate = (hist or {}).get(code)
         score = round(
             100 * (0.65 * late + 0.45 * soon) / g["count"]
             + 20 * growth
             + 15 * min(g["count"] / 20, 1)
+            + (10 * rate if rate else 0)
         )
         level = (
             "overdue"
@@ -432,6 +441,7 @@ def radar(groups, at, scope=None):
                 score=score,
                 department=g["department"],
                 category=code,
+                historical_breach_rate=rate,
                 trend="rising"
                 if recent > previous
                 else "falling"
@@ -464,6 +474,7 @@ async def region_list(db, u=None):
         )
     )
     stats = await _zone_cluster_stats(db, pack)
+    hist = await breach_rates(db, pack)
     out = []
     for zone in zones:
         advs = [a for a in rows if a.zone == zone]
@@ -495,8 +506,8 @@ async def region_list(db, u=None):
         out.append(
             dict(
                 zone=zone,
-                radar=radar(stats.get(zone, {}), at),
-                staff_radar=radar(stats.get(zone, {}), at, u.dept)
+                radar=radar(stats.get(zone, {}), at, hist=hist),
+                staff_radar=radar(stats.get(zone, {}), at, u.dept, hist)
                 if u and u.role in ("officer", "supervisor") and u.zone == zone
                 else None,
                 headline={

@@ -120,18 +120,37 @@ def parse(folder):
             eligible=a == "true",
             hours=int(hours),
         )
-    for r, line in rows(
-        "mock_grievance_history", "id category zone opened description"
+    history_path = folder / "mock_grievance_history.csv"
+    history_header = (
+        history_path.read_text(encoding="utf-8-sig").splitlines()[0].split(",")
+    )
+    if history_header not in (
+        ["id", "category", "zone", "opened", "description"],
+        ["id", "category", "zone", "opened", "description", "resolution_text"],
     ):
-        key, code, zone, opened, desc = r.values()
+        raise ValueError("mock_grievance_history: bad headers")
+    for r, line in rows(
+        "mock_grievance_history",
+        "id category zone opened description"
+        if len(history_header) == 5
+        else "id category zone opened description resolution_text",
+    ):
+        values = list(r.values())
+        key, code, zone, opened, desc = values[:5]
+        resolution_text = values[5] if len(values) == 6 else ""
         try:
             date = datetime.fromisoformat(opened)
         except ValueError:
             raise ValueError(line + " invalid date") from None
         if date.tzinfo is None or key in hist or (code, zone) not in cats:
             raise ValueError(line + " invalid history")
+        outcome = {"resolution_text": resolution_text} if resolution_text else None
         hist[key] = History(
-            category=cats[code, zone].id, source=key, opened=date, description=desc
+            category=cats[code, zone].id,
+            source=key,
+            opened=date,
+            description=desc,
+            outcome=outcome,
         )
     if not cats:
         raise ValueError("empty policy")

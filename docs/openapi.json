@@ -901,6 +901,189 @@
         ]
       }
     },
+    "/api/v1/notifications/preferences": {
+      "get": {
+        "summary": "Preferences",
+        "operationId": "preferences_api_v1_notifications_preferences_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "put": {
+        "summary": "Update Preferences",
+        "operationId": "update_preferences_api_v1_notifications_preferences_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreferencesInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/notifications/preferences/opt-out": {
+      "post": {
+        "summary": "Opt Out",
+        "operationId": "opt_out_api_v1_notifications_preferences_opt_out_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChannelOptOutInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/notifications/preferences/verify/request": {
+      "post": {
+        "summary": "Request Verification",
+        "operationId": "request_verification_api_v1_notifications_preferences_verify_request_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/notifications/preferences/verify/confirm": {
+      "post": {
+        "summary": "Confirm Verification",
+        "operationId": "confirm_verification_api_v1_notifications_preferences_verify_confirm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/intake/sessions/{id}/matches": {
       "get": {
         "summary": "Match",
@@ -3400,6 +3583,155 @@
           }
         }
       }
+    },
+    "/helpline/voice": {
+      "post": {
+        "tags": [
+          "helpline-voice"
+        ],
+        "summary": "Voice Welcome",
+        "description": "Entry point for incoming Twilio Voice calls.",
+        "operationId": "voice_welcome_helpline_voice_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/helpline/voice/language": {
+      "post": {
+        "tags": [
+          "helpline-voice"
+        ],
+        "summary": "Voice Language",
+        "description": "Handles language digit selection and starts complaint recording.",
+        "operationId": "voice_language_helpline_voice_language_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/helpline/voice/recorded": {
+      "post": {
+        "tags": [
+          "helpline-voice"
+        ],
+        "summary": "Voice Recorded",
+        "description": "Downloads Twilio recording, transcribes it, and asks caller to confirm.",
+        "operationId": "voice_recorded_helpline_voice_recorded_post",
+        "parameters": [
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "en",
+              "title": "Lang"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/helpline/voice/confirm": {
+      "post": {
+        "tags": [
+          "helpline-voice"
+        ],
+        "summary": "Voice Confirm",
+        "description": "Confirms submission, logs audit record, and optionally sends SMS reference.",
+        "operationId": "voice_confirm_helpline_voice_confirm_post",
+        "parameters": [
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "en",
+              "title": "Lang"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/helpline/voice/outbound": {
+      "post": {
+        "tags": [
+          "helpline-voice"
+        ],
+        "summary": "Trigger Outbound Call",
+        "description": "Initiate an outbound Twilio call pointing to TWILIO_TWIML_URL.",
+        "operationId": "trigger_outbound_call_helpline_voice_outbound_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -3585,6 +3917,20 @@
         ],
         "title": "CallbackRevoke"
       },
+      "ChannelOptOutInput": {
+        "properties": {
+          "channel": {
+            "type": "string",
+            "pattern": "^(email|sms|all)$",
+            "title": "Channel"
+          }
+        },
+        "type": "object",
+        "required": [
+          "channel"
+        ],
+        "title": "ChannelOptOutInput"
+      },
       "Chunk": {
         "properties": {
           "photo_gps": {
@@ -3710,6 +4056,27 @@
           "confirm"
         ],
         "title": "Confirm"
+      },
+      "ConfirmInput": {
+        "properties": {
+          "channel": {
+            "type": "string",
+            "pattern": "^(email|sms)$",
+            "title": "Channel"
+          },
+          "code": {
+            "type": "string",
+            "maxLength": 12,
+            "minLength": 6,
+            "title": "Code"
+          }
+        },
+        "type": "object",
+        "required": [
+          "channel",
+          "code"
+        ],
+        "title": "ConfirmInput"
       },
       "Correction": {
         "properties": {
@@ -4458,6 +4825,34 @@
         ],
         "title": "PhotoCoordinates"
       },
+      "PreferencesInput": {
+        "properties": {
+          "email": {
+            "type": "string",
+            "maxLength": 254,
+            "title": "Email",
+            "default": ""
+          },
+          "phone": {
+            "type": "string",
+            "maxLength": 32,
+            "title": "Phone",
+            "default": ""
+          },
+          "email_opt_in": {
+            "type": "boolean",
+            "title": "Email Opt In",
+            "default": false
+          },
+          "sms_opt_in": {
+            "type": "boolean",
+            "title": "Sms Opt In",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "PreferencesInput"
+      },
       "Publish": {
         "properties": {
           "title_en": {
@@ -4928,6 +5323,20 @@
           "operation"
         ],
         "title": "Verify"
+      },
+      "VerifyInput": {
+        "properties": {
+          "channel": {
+            "type": "string",
+            "pattern": "^(email|sms)$",
+            "title": "Channel"
+          }
+        },
+        "type": "object",
+        "required": [
+          "channel"
+        ],
+        "title": "VerifyInput"
       }
     },
     "securitySchemes": {

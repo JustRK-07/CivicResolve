@@ -52,7 +52,7 @@ npm run desktop
 3. Select **Nanded** for water maintenance, **Bhokar** for a delayed repair or **Loha** for a completed streetlight job. Seeded estimates run from the time of first import.
 4. For a conversation with an officer, submit a water complaint in Nanded using category `C004`. Sign out and sign back in as `water` to reply. The development accounts share the generated password.
 
-The API binds to `127.0.0.1:8741`. Check [readiness](http://127.0.0.1:8741/health/ready) and the [development API explorer](http://127.0.0.1:8741/docs). Swagger, ReDoc and the live schema are disabled outside development. A [static OpenAPI snapshot](docs/openapi.json) covers 73 paths.
+The API binds to `127.0.0.1:8741`. Check [readiness](http://127.0.0.1:8741/health/ready) and the [development API explorer](http://127.0.0.1:8741/docs). Swagger, ReDoc and the live schema are disabled outside development. A [static OpenAPI snapshot](docs/openapi.json) covers 82 paths.
 
 ~~~sh
 docker compose -f compose.yaml -f compose.demo.yaml ps
@@ -112,7 +112,7 @@ Try submitting a Nanded water report. With another citizen account, describe the
 
 ![Matching draft with a choice to join the existing Nanded incident](docs/images/join.jpg)
 
-The server considers up to 30 recent open candidates in the same policy pack, taluka and service within 48 hours. It compares masked descriptions, using a lexical threshold of 0.72 and optional local E5 with pgvector cosine similarity of at least 0.92. The server rechecks eligibility on join. Each additional account contributes 0.05 to queue priority up to a 0.30 boost, capped at 1. The displayed crowd count includes the reporter and appears from three participants. Map incident totals count open cases separately. Accounts are not verified unique residents.
+The server considers up to 30 recent open candidates in the same policy pack, taluka and service within 48 hours. It compares masked descriptions, using a lexical threshold of 0.72 and optional local E5 with pgvector cosine similarity of at least 0.92. The candidate score is explicitly geo + semantic + temporal: 0.65 description similarity, 0.20 for the same taluka and service, and 0.15 recency weight inside the 48-hour window, with a 0.80 gate. The server rechecks eligibility on join. Each additional account contributes 0.05 to queue priority up to a 0.30 boost, capped at 1. The displayed crowd count includes the reporter and appears from three participants. Map incident totals count open cases separately. Accounts are not verified unique residents.
 
 ### Track work and verify closure
 

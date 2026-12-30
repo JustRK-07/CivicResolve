@@ -382,6 +382,25 @@ def test_alembic_upgrade_downgrade(tmp_path):
         "distance_to_case_m",
         "geotag_mismatch",
     }
+
+    def table_names():
+        with sqlite3.connect(db) as conn:
+            return {
+                r[0]
+                for r in conn.execute(
+                    "select name from sqlite_master where type='table'"
+                )
+            }
+
+    notif_tables = {
+        "notification_preferences",
+        "notification_outbox",
+        "notification_deliveries",
+    }
+    assert notif_tables <= table_names()
+    assert fields <= location_columns()
+    run("downgrade", "-1")
+    assert not notif_tables & table_names()
     assert fields <= location_columns()
     run("downgrade", "-1")
     assert not fields & location_columns()
@@ -395,7 +414,8 @@ def test_alembic_upgrade_downgrade(tmp_path):
     assert {"incident_support", "completion_photos"} <= tables
     assert {"telegram_links", "telegram_offsets"} <= tables
     assert {"repair_checks", "local_recognition"} <= tables
-    assert ver == "ab289ce42a71"
+    assert notif_tables <= tables
+    assert ver == "fa31b84a91cc"
     con.execute("""insert into audit(id,created,actor,trace,decision,seq,previous,checksum)
         values('a',CURRENT_TIMESTAMP,'staff','t','{}',1,'start','end')""")
     for stmt in (

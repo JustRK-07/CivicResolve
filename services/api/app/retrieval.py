@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import re
+from datetime import datetime, timedelta, timezone
 from difflib import SequenceMatcher
 
 from sqlalchemy import select, text
@@ -94,6 +95,101 @@ def similarity(a, b):
     )
 
 
+def precedent(source, description, outcome):
+    """Evidence entry: precedent id, snippet and the recorded past resolution.
+
+    Retrieved history is supporting context only — never the final decision.
+    """
+    outcome = outcome or {}
+    return dict(
+        id=source,
+        text=(description or "")[:160],
+        status=outcome.get("status"),
+        resolved=outcome.get("resolved"),
+        resolution_text=(outcome.get("resolution_text") or "")[:500],
+    )
+
+
+async def history_stats(db, c):
+    """Historical resolution duration vs SLA for this category and zone.
+
+    Diagnostic context for reviewers and traces, clearly labelled; it must
+    never authorize automated actions or be shown as a live probability.
+    """
+    rows = (
+        await db.execute(
+            select(History, Category.hours)
+            .join(Category, History.category == Category.id)
+            .join(Department, Category.department == Department.id)
+            .where(
+                Department.pack == c.pack,
+                Category.code == c.details["category"],
+                Department.zone == c.details["zone"],
+                ~Category.sensitive,
+                ~Category.hidden,
+            )
+        )
+    ).all()
+    durations, breaches, completed = [], 0, 0
+    for h, hours in rows:
+        if not h.outcome or not h.outcome.get("resolved"):
+            continue
+        resolved = datetime.fromisoformat(h.outcome["resolved"])
+        if resolved.tzinfo is None:
+            resolved = resolved.replace(tzinfo=h.opened.tzinfo or timezone.utc)
+        durations.append((resolved - h.opened).total_seconds() / 3600)
+        breaches += int(resolved > h.opened + timedelta(hours=hours))
+        completed += 1
+    if not completed:
+        return dict(
+            sample=0,
+            breach_rate=None,
+            avg_resolution_hours=None,
+            usage="DIAGNOSTIC_ONLY",
+        )
+    return dict(
+        sample=completed,
+        breach_rate=round(breaches / completed, 3),
+        avg_resolution_hours=round(sum(durations) / len(durations), 1),
+        usage="DIAGNOSTIC_ONLY",
+    )
+
+
+async def breach_rates(db, pack):
+    """Per-service historical breach fraction over completed rows (min 5 samples).
+
+    Blended into the live radar as a small diagnostic weight. Empty when the
+    pack carries no completed history, so demos on sparse packs are unaffected.
+    """
+    rows = (
+        await db.execute(
+            select(Category.code, History.opened, History.outcome, Category.hours)
+            .join(Category, History.category == Category.id)
+            .join(Department, Category.department == Department.id)
+            .where(
+                Department.pack == pack,
+                ~Category.sensitive,
+                ~Category.hidden,
+            )
+        )
+    ).all()
+    counts = {}
+    for code, opened, outcome, hours in rows:
+        if not outcome or not outcome.get("resolved"):
+            continue
+        resolved = datetime.fromisoformat(outcome["resolved"])
+        if resolved.tzinfo is None:
+            resolved = resolved.replace(tzinfo=opened.tzinfo)
+        tallies = counts.setdefault(code, [0, 0])
+        tallies[1] += 1
+        tallies[0] += int(resolved > opened + timedelta(hours=hours))
+    return {
+        code: round(late / total, 2)
+        for code, (late, total) in counts.items()
+        if total >= 5
+    }
+
+
 async def reindex():
     version = os.environ["E5_VERSION"]
     async with sessions.begin() as db:
@@ -140,7 +236,8 @@ async def reindex():
             )
 
 
-async def retrieve(db, c):
+async def retrieve_detailed(db, c):
+    """Return structured precedent evidence dicts (never alters retrieve() IDs)."""
     desc = mask(c.details["description"])
     if c.restricted or desc.risky:
         return []
@@ -157,7 +254,7 @@ async def retrieve(db, c):
                         text(
                             """SELECT DISTINCT ON (h.description) h.source,
                                       1 - (v.embedding <=> cast(:v as vector)) AS score,
-                                      h.description
+                                      h.description, h.outcome
                                FROM history h
                                JOIN precedent_vectors v ON h.id = v.id
                                JOIN categories p ON p.id = h.category
@@ -177,14 +274,21 @@ async def retrieve(db, c):
                 ).all()
             if rows:
                 ranked = sorted(
-                    ((float(s), k) for k, s, hdesc in rows if not mask(hdesc).risky),
+                    ((float(s), k, d, o) for k, s, d, o in rows if not mask(d).risky),
                     reverse=True,
                 )
-                return [
-                    k
-                    for s, k in ranked[:3]
-                    if s >= float(os.getenv("E5_MIN_SCORE", "0.78"))
-                ]
+                floor = float(os.getenv("E5_MIN_SCORE", "0.78"))
+                entries = []
+                for s, k, d, o in ranked[:3]:
+                    if s >= floor:
+                        entry = precedent(k, d, o)
+                        entry["score"] = round(s, 3)
+                        entry["method"] = "pgvector_e5"
+                        entry["reason"] = (
+                            f"Semantic match (cosine {round(s, 3)}) from non-sensitive precedent {k}"
+                        )
+                        entries.append(entry)
+                return entries
         except Exception:
             log.warning("pgvector retrieval unavailable; using lexical fallback")
     # Search all non-sensitive, non-hidden history across the active pack (not a single taluka).
@@ -212,8 +316,24 @@ async def retrieve(db, c):
         score = similarity(desc.text, h.description)
         if suggest(desc.text) == suggest(h.description) == c.details["category"]:
             score = max(0.4, score)
-        matches.append((score, h.source))
-    return [k for s, k in sorted(matches, reverse=True)[:3] if s >= 0.32]
+        matches.append((score, h))
+    ranked = sorted(matches, key=lambda m: m[0], reverse=True)[:3]
+    entries = []
+    for s, h in ranked:
+        if s >= 0.32:
+            entry = precedent(h.source, h.description, h.outcome)
+            entry["score"] = round(s, 3)
+            entry["method"] = "lexical"
+            entry["reason"] = (
+                f"Lexical/category match (score {round(s, 3)}) from non-sensitive precedent {h.source}"
+            )
+            entries.append(entry)
+    return entries
+
+
+async def retrieve(db, c):
+    """Keep returning precedent source IDs so audit evidence stays string-typed."""
+    return [row["id"] for row in await retrieve_detailed(db, c)]
 
 
 if __name__ == "__main__":

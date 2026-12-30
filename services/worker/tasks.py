@@ -7,6 +7,10 @@ from dotenv import load_dotenv
 
 from services.api.app.actions import deliver, reserve, scan
 from services.api.app.db import engine
+from services.api.app.notification import (
+    deliver_notification,
+    reserve_notifications,
+)
 
 log = logging.getLogger("civic.worker")
 
@@ -19,6 +23,7 @@ app.conf.update(
             "pump": "maintenance",
             "check": "sla",
             "send": "dispatch",
+            "notify": "dispatch",
             "index": "indexing",
         }.items()
     },
@@ -27,6 +32,10 @@ app.conf.update(
     task_time_limit=55,
     beat_schedule={
         "outbox": {"task": "services.worker.tasks.pump", "schedule": 2.0},
+        "notifications": {
+            "task": "services.worker.tasks.notification_pump",
+            "schedule": 2.0,
+        },
         "deadline": {"task": "services.worker.tasks.check", "schedule": 60.0},
     },
 )
@@ -54,6 +63,18 @@ def pump():
 @app.task
 def send(id):
     run(deliver(id))
+
+
+@app.task
+def notification_pump():
+    ids = run(reserve_notifications())
+    for id in ids:
+        notify.delay(id)
+
+
+@app.task
+def notify(id):
+    run(deliver_notification(id))
 
 
 @app.task
