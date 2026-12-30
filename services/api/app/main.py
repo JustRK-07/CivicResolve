@@ -26,6 +26,7 @@ from .sync import router as sync_router
 from .telegram import router as telegram_router
 from .thread import router as thread_router
 from .tools import router as tools_router
+from .voice_call import router as voice_call_router
 
 log = logging.getLogger("civic.api")
 
@@ -150,3 +151,4 @@ app.include_router(sync_router)
 app.include_router(thread_router)
 app.include_router(regions_router)
 app.include_router(news_router)
+app.include_router(voice_call_router)
