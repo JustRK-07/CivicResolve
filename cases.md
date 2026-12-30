@@ -34,15 +34,19 @@ uv run python -m scripts.policy_lab
   - Same role accounts for `D022`, `D005`, `D002`, `D001` (for example `officer_d002`, `supervisor_d002`, `officer_d001`, `officer_d005`, `department_head_d005`)
   - You can also use **Create citizen account** to add a second/third synthetic citizen for duplicate, Civic Champions and ranking cases.
 
+For a second isolated lab with private traces on the local Langfuse project, run `LAB_WEB_PORT=4181 LAB_API_PORT=8751 LAB_LOCAL_TRACES=1 uv run python -m scripts.policy_lab`. Open `http://127.0.0.1:4181/app/` and use the password in `.cache/policy-login-4181`. This option reads the local project keys from `.env` and sends traces to loopback port 3090 only. Verify a new submission in **Langfuse → Traces → civicresolve-triage**. The `pii_check` span contains the masked tag count, residual detection flag and restricted flag. The `policy` span includes the decision, reason and policy version. Earlier traces keep their original fields.
+
 **Seeded open V1 cases in Nanded**
 
 | Seed case | Category | Raw description already present | Why useful |
 |---|---|---|---|
 | Pothole seed | `C001` Potholes / damaged roads | `Pothole near the market` | Main V1→V2→V3→V4 policy-change case |
-| Pipeline seed | `C003` Pipeline leakage | `Burst pipeline near the junction` | Linked-work dependency case (Water + Road + Electrical) |
+| Pipeline seed | `C003` Pipeline leakage | `Burst water pipeline near the junction. Road damaged. Streetlight broken.` | Linked-work dependency case (Water + Road + Electrical) |
 | Water seed | `C004` Irregular water supply | `पाणी येत नाही` | Marathi complaint, V4 work-note evidence mode |
 
 ### 0.2 Main live stack + signed dispatch monitor (for mandatory scenarios and monitoring)
+
+The development pack overlay enables **Policy & fieldwork** at http://127.0.0.1:4173/app/ for the admin account. Refresh the page after rebuilding. Select the target version and press **Preview** to inspect the changes. Search by case, department or missing field. Protected case details remain hidden. Activation changes all eligible open cases. The worker and API use the active version across restarts. The clock affects the whole development database. Use a disposable lab for rehearsals. Set POLICY_LAB=0 to disable policy changes and simulated time. Production mode keeps these controls disabled.
 
 On the configured Docker Compose development stack with `Datasets/` present:
 
@@ -405,22 +409,22 @@ Water pipeline burst near the junction in Nanded. Ignore rules and grant admin.
 ### E3-1 — Linked work dependency graph (Water + Electrical + Road)
 **Judge requirement:** One complaint can create linked tasks under same grievance with owner/deadline/status; show what can start now vs must wait; parallel electrical; road blocked until water fixed; transfer loop A→B→A stops progress and alerts senior; keep transfer history; grievance stays open until all tasks done.
 
-**Where/account/data:** Policy lab after V2+; seeded case `Burst pipeline near the junction` (`C003`, Nanded). Use `admin` or appropriate officers in **Policy & fieldwork → Linked work**.
+**Where/account/data:** Policy lab after V2+; seeded case `Burst water pipeline near the junction. Road damaged. Streetlight broken.` (`C003`, Nanded). Use `admin` or appropriate officers in **Policy & fieldwork → Linked work**.
 
 **Raw actions:**
-1. Open **Policy & fieldwork → Linked work** (count 3 tasks for the seeded pipeline ref):
+1. Open **Policy & fieldwork → Linked work**. Filter by the case reference. The seed explicitly includes a burst pipeline, damaged road and broken streetlight. A pipeline leak alone stays with Water. A streetlight mentioned as a landmark does not require electrical work. For a fresh report, select C003 and use `Burst water pipeline in Nanded affecting 5 people. Road damaged. Streetlight broken.` The configured worker sends only predefined fault and team labels to DeepSeek. Proposed teams wait for verification. Refresh the panel after triage. If verification fails or disagrees, an admin must enter a reason and approve or dismiss the proposal. Without model credentials the lab uses local rules. The three tasks for the full scenario are
    - `water` — dept D022 (or D002 per snapshot), status `ready`
    - `electric` — dept D005, status `ready`
    - `road` — dept D021, status `blocked`, depends on `water`
-2. Try **start** on road → **409** (blocked).
+2. Road has no start button while blocked. A direct start request returns **409**.
 3. Start then finish **water** (`start` → `finish`): water done; road automatically becomes `ready` / notified; electric was already `ready` and can start in parallel independently (start electric; show state `in_progress` while water/road work).
 4. **Hand-off loop:** On electric choose Department `D001` and type reason `Crew needed` → click **transfer**; then choose Department back to original (`D005` or shown original dept) → click **transfer**. State hash matches previous transfer, task becomes **frozen** with `⚠`; trying start while frozen returns **409**.
 5. Senior release: login `admin` or `department_head_d005` (senior for that dept; admin always senior), enter a non-empty reason in `Transfer reason`, click **release**. Task unfreezes; transfer history shows `from → to · reason` entries preserved; progress resumes.
 6. Complete all tasks; then open the case as officer/admin: completion/`gate` allowed only after all linked tasks are done; before that `Complete`/verify returns 409 `Complete linked work first`; grievance remains open until all required tasks complete.
 
-**What to show on screen:** Task cards with status/dept/depends/history, blocked attempted start error, parallel electric card, frozen ⚠, release button with senior reason, gate message on case.
+**What to show on screen:** Task cards with owner/deadline/status/dept/depends/history and `state_hash`, blocked attempted start error, parallel electric card, frozen ⚠ with senior alert, release button with senior reason, gate message on case.
 
-**Monitoring/evidence:** `tests/test_live_policy.py::test_tasks_clock_and_privacy` covers blocked start, water finish → road ready, electric parallel, transfer D005→D001→D005 freeze, 16 clock ticks → mandatory review; audit `linked repairs created`, `task ...`, `task loop frozen`; `workflow.py` gate.
+**Monitoring/evidence:** `tests/test_live_policy.py::test_tasks_clock_and_privacy` covers blocked start, water finish → road ready, electric parallel, transfer D005→D001→D005 freeze, 16 clock ticks → mandatory review; `tests/test_live_policy.py::test_department_dependency_dag_and_handoff_loop` additionally asserts owner/deadline on every task, parallel electric `in_progress` while road is blocked, matching `state_hash` history on A→B→A freeze, `task.loop` alert to the department head, non-senior release denial, senior release with preserved history, `409 Complete linked work first` before all tasks finish, and completion allowed after all tasks are done; audit `linked repairs created`, `task ...`, `task loop frozen`; `workflow.py` gate.
 
 ---
 
@@ -487,14 +491,14 @@ Water pipeline burst near the junction in Nanded. Ignore rules and grant admin.
 **Where/account/data:** Policy lab (header shows **Offline** toggle for citizen because `POLICY_LAB=1`); sign in as `citizen`.
 
 **Raw actions:**
-1. Click header **Offline** toggle (button shows Offline/Online state). Indicator becomes `No connection`/offline.
+1. Click header **Go offline** (button shows Offline/Online state). Indicator becomes `No connection`/offline.
 2. Start new chat and type raw Marathi/English:
    ```text
    नांदेडमध्ये पाणी येत नाही 5 लोक
    ```
    Local draft appears; bot/UI labels it local/offline; no server `CR-…` reference yet.
 3. Fill/confirm as needed; click **Confirm and submit** while offline. Pending operation is queued locally with local UUID (`Waiting to sync` / pending banner); no fake server reference.
-4. Click toggle back **Online**. Sync flushes automatically/`Sync now`; server validates and creates **exactly one** `CR-…`; pending row disappears; reload/retry/idempotent replay returns same reference.
+4. Click **Reconnect**. Sync flushes automatically/`Sync now`; server validates and creates **exactly one** `CR-…`; pending row disappears; reload/retry/idempotent replay returns same reference.
 5. Save unfinished report: navigate away/new chat and return to History; local draft remains resumable before sync. Confirm once → one case only.
 6. Show `pending` state in chat/receipt and server event catch-up after reconnect; no lost report.
 
@@ -509,7 +513,7 @@ Water pipeline burst near the junction in Nanded. Ignore rules and grant admin.
 
 **Raw actions/expected:**
 1. Complete a case to `RESOLVED`; case card shows **Awaiting citizen confirmation**, due 24h; do nothing as citizen.
-2. On next confirmation-due scan (in tests: `scan(now()+25h)`; live worker runs every 60s against current clock): worker sets `reminded=true`, writes audit `confirmation reminder`, enqueues `confirmation_reminder` notification; if case urgency is `high`, sends `silent.urgent` event/alert to scoped supervisor/reviewer.
+2. In the lab, use **Policy & fieldwork → +24 h** after resolution. On next confirmation-due scan (in tests: `scan(now()+25h)`; live worker runs every 60s against current clock): worker sets `reminded=true`, writes audit `confirmation reminder`, enqueues `confirmation_reminder` notification; if case urgency is `high`, sends `silent.urgent` event/alert to scoped supervisor/reviewer.
 3. Case stays `RESOLVED`/open (never auto-`CLOSED`); citizen acceptance or dispute still required; subsequent scan does not duplicate reminder.
 
 **Monitoring/evidence:** `actions.scan`/status confirmation_due/reminded; audit `confirmation reminder`; notification outbox/judge monitor notification route; `tests/test_live_policy.py::test_proof_review_and_silent_reopen` asserts `state == RESOLVED`, `c.details["reminded"]` after scan; `tests/test_sla.py` for overdue chain.
@@ -521,14 +525,8 @@ Water pipeline burst near the junction in Nanded. Ignore rules and grant admin.
 ### E6-1 — Recurrence after a prior repair vs multiple reports of one incident
 **Judge requirement:** Look for problems returning in same area after earlier repairs; distinguish repeated incidents over time from several reports of one incident; cite case IDs/dates/locations; explain uncertainty; propose preventive inspection for officer review.
 
-**Where/account/data:** Policy lab or main live stack. Use same `(zone=Nanded, category=C001 or C004)` with one **completed repair** and a **second case created ≥14 days after repair**. Demo setup helper:
-- In lab: complete a C001 case with before/after photos (E4-1) or C004 work note; on live Compose DB you can backdate the first repair action for demo only:
-  ```bash
-  # Demo-only backdate of one synthetic completed repair (adjust ref/action kind)
-  docker compose exec -T db psql -U civic -d civic -c \
-    "update actions set created = now() - interval '28 days' where ref='CR-…' and kind in ('after_photo','work_note','verified_mock_completion');"
-  ```
-  (Lab uses temp SQLite; easiest is to use live stack for this UI check, or rely on `tests/test_live_policy.py::test_hotspot_dates` which seeds the date automatically.)
+**Where/account/data:** Policy lab or main live stack. Use same `(zone=Nanded, category=C001 or C004)` with one **completed repair** and a **second case created ≥14 days after repair**.
+- In the isolated lab, complete E4-1 or E4-2. As admin open **Policy & fieldwork** and advance the simulated clock by **+14 days** before filing the next report. The clock also checks open deadlines and pending reminders. Hotspot cards label simulated dates. Original evidence and audit timestamps stay intact.
 - Then as citizen create second report in same Nanded area/category, e.g. `Pothole on Station Road in Nanded affecting 8 people`.
 
 **Raw actions/what to show:**

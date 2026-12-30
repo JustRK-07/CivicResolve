@@ -138,7 +138,7 @@ sequenceDiagram
   end
   W->>W: Fresh policy gate + optional redacted synthesis
   W->>DB: Persist Analysis Action + Work Order + Audit + Events
-  W->>LF: POST /api/public/ingestion (trace-create + 6 spans)
+  W->>LF: POST /api/public/ingestion (trace-create + PII check, allowed branches and policy spans)
   O->>API: GET /api/v1/officer/queue (scoped dept + taluka + role)
   API-->>O: Evidence IDs, priority, synthesis summary, duplicate alert
 ```
