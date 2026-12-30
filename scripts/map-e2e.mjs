@@ -2,9 +2,17 @@
 // Electron renderer against the local stack (Datasets pack + demo advisories).
 // Run after: make pack (or compose up) + python -m services.api.app.advisories --seed-demo
 import { _electron as electron } from "playwright";
+import { execSync } from "node:child_process";
 import { resolve } from "node:path";
 import assert from "node:assert/strict";
 process.loadEnvFile();
+
+// Restore the two demo advisories this script mutates so repeat runs start
+// from the same baseline as a freshly seeded stack.
+execSync(
+  `docker compose exec -T db psql -U civic -d civic -v ON_ERROR_STOP=1 -q -c "delete from advisory_feedback where advisory_id in ('demo-nanded-water','demo-bhokar-road'); update regional_advisories a set version=1, updated=now(), verified_at=now(), estimated_completion_at=now() + case a.id when 'demo-nanded-water' then interval '6 hours' else interval '-3 hours' end, status=case a.id when 'demo-nanded-water' then 'IN_PROGRESS' else 'DELAYED' end, resolved_at=null, confirm_count=0, audit_id=coalesce((select id from audit where trace=a.id and decision->>'reason'='demo seed advisory' order by created desc limit 1), a.audit_id) where a.id in ('demo-nanded-water','demo-bhokar-road')"`,
+  { stdio: "inherit" },
+);
 
 const app = await electron.launch({
   args: [
@@ -39,10 +47,7 @@ async function openDrawerAdvisory(text) {
 }
 async function ensureRail() {
   if ((await page.getByRole("button", { name: /· Sign out/ }).count()) === 0) {
-    await page
-      .locator("header")
-      .getByRole("button", { name: "History" })
-      .click();
+    await page.locator("header button[aria-expanded]").first().click();
     await pause(600);
   }
 }

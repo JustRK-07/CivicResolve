@@ -365,6 +365,7 @@ async def set_eta(ref: str, body: Estimate, db=DB, u=AUTH):
 
 
 class Finish(Confirm):
+    note: str = Field(default="", max_length=1000)
     lat: float | None = None
     lon: float | None = None
     accuracy_m: float | None = Field(default=None, ge=0, allow_inf_nan=False)
@@ -424,22 +425,42 @@ async def complete(ref: str, body: Finish, db=DB, u=AUTH):
         409,
         "Delay update or administrative review required",
     )
+    from .workflow import gate, signal
+
+    await gate(db, c)
+    mode = (cat.policy_data or {}).get("evidence")
+    if mode == "officer_note":
+        from .privacy import mask
+
+        require(len(body.note.strip()) >= 10, 422, "Work note required")
+        c.details = dict(c.details, work_note=mask(body.note).text)
+        await record(db, c, "work_note", dict(episode=c.episode), u.id)
+        await status(db, c, "RESOLVED", u.id)
+        return await save_receipt(db, u, c, body, fp)
     if not body.photo:
         await reopen(db, c, cat, "missing proof", u.id, preserve_deadline=True)
         return await save_receipt(db, u, c, body, fp)
     require(len(body.photo) <= 6666668, 413)
     jpeg = await asyncio.to_thread(sanitize, body.photo)
     digest = hashlib.sha256(jpeg).hexdigest()
-    before = await db.scalars(
-        select(Upload).where(Upload.chat == c.chat, Upload.complete)
+    before = list(
+        await db.scalars(select(Upload).where(Upload.chat == c.chat, Upload.complete))
     )
     require(
         all(jpeg != unseal(row.encrypted, c.chat + row.digest) for row in before),
         422,
         "Use a new after photo",
     )
+    pending = False
+    if mode == "before_after":
+        from .inspection import classify
+
+        pending = await classify(db, c, body, jpeg, before, mismatch) != "Matched"
     require(
-        not await db.scalar(select(Completion.id).where(Completion.digest == digest)),
+        pending
+        or not await db.scalar(
+            select(Completion.id).where(Completion.digest == digest)
+        ),
         422,
         "Photo already used",
     )
@@ -461,7 +482,15 @@ async def complete(ref: str, body: Finish, db=DB, u=AUTH):
     await record(
         db, c, "after_photo", dict(episode=c.episode, geotag_mismatch=mismatch), u.id
     )
-    await status(db, c, "RESOLVED", u.id)
+    if pending:
+        from .domain import mapping
+
+        _, dept = await mapping(db, c.pack, c.details)
+        c.details = dict(
+            c.details, verification=dict(c.details["verification"], pending=True)
+        )
+        await signal(db, c, "reviewer", dept.code, "proof.review")
+    await status(db, c, "HUMAN_REVIEW" if pending else "RESOLVED", u.id)
     return await save_receipt(db, u, c, body, fp)
 
 

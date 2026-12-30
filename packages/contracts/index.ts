@@ -6,7 +6,12 @@ export async function health(base: string) {
   }
 }
 import { useEffect, useState, useRef } from "react";
+export * from "./lab";
 export type Draft = {
+  answers?: import("./lab").Answers;
+  assisted?: import("./lab").Assistant;
+  filed_by?: { helper: boolean; role: string };
+
   lang?: "en" | "mr" | "hi";
   channel?: string;
   description: string;
@@ -55,6 +60,23 @@ export type SlaAlert = {
   acknowledged: boolean;
 };
 export type Ticket = {
+  followup?: string[];
+  policy_version?: string;
+  evidence_mode?: string;
+  level?: number;
+  needs_human_intervention?: boolean;
+  awaiting_confirmation?: boolean;
+  verification?: {
+    pending?: boolean;
+    verdict: string;
+    similarity: number;
+    has_gps: boolean;
+    mismatch: boolean;
+    weak: boolean;
+    timestamp: boolean;
+    paired: boolean;
+  };
+
   route_hint?: { category: string; department: string };
   completion_max_distance_m?: number;
   urgency?: string;
@@ -186,8 +208,10 @@ export type Activity = {
   };
 };
 export type Catalog = {
+  lab?: boolean;
   pack: string;
   items: {
+    questions?: Record<string, import("./lab").Question>;
     label: string;
     aliases?: string[];
     code: string;
@@ -640,6 +664,8 @@ const empty = (): Cache => ({
 });
 export function fields(d: Partial<Draft>): Draft {
   return {
+    ...(d.answers ? { answers: d.answers } : {}),
+    ...(d.assisted ? { assisted: d.assisted } : {}),
     description: d.description ?? "",
     category: d.category ?? "",
     zone: d.zone ?? "",
@@ -697,6 +723,13 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     [text, type] = useState(""),
     [secure, protect] = useState(false),
     [snapshot, render] = useState(empty);
+  const paused = useRef(false);
+  function simulateOffline() {
+    if (!catalog?.lab || auth?.role !== "citizen") return;
+    paused.current = !paused.current;
+    connect(!paused.current);
+    if (!paused.current) void sync();
+  }
   const cache = useRef(snapshot),
     user = useRef<Session | undefined>(undefined),
     writing = useRef(Promise.resolve()),
@@ -765,6 +798,7 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     fail("");
     setErrorCode(undefined);
     wait(false);
+    paused.current = false;
     connect(true);
     ready.current = false;
     user.current = undefined;
@@ -784,6 +818,7 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     data?: object,
     method = data ? "POST" : "GET",
   ): Promise<T> {
+    if (paused.current) throw Error("Offline");
     const form = data instanceof FormData;
     const controller = new AbortController(),
       timer = setTimeout(
@@ -1030,6 +1065,7 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
           /* transient; next poll retries */
         }
       }
+      if (paused.current) return;
       connect(true);
       let changed = false;
       for (const item of cache.current.pending) {
@@ -1557,6 +1593,8 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     error,
     errorCode,
     busy,
+    simulateOffline,
+    simulated: paused.current,
     online,
     text,
     type,
@@ -1643,9 +1681,11 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
       r: Ticket,
       photo: string,
       tag?: import("@civic/design/mapTiles").GeoTag,
+      note?: string,
     ) => {
       await request("officer/" + r.ref + "/complete", {
         photo,
+        note,
         ...tag,
         version: r.version,
         confirm: true,

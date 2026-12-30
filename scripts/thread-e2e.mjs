@@ -140,10 +140,7 @@ async function login(name) {
 }
 async function ensureRail() {
   if ((await page.getByRole("button", { name: /· Sign out/ }).count()) === 0) {
-    await page
-      .locator("header")
-      .getByRole("button", { name: "History" })
-      .click();
+    await page.locator("header button[aria-expanded]").first().click();
     await pause(600);
   }
 }

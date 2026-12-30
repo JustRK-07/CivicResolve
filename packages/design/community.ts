@@ -43,9 +43,9 @@ const words = {
     "मैं जानकारी और फोटो की निजी समीक्षा के लिए सहमत हूँ।",
   ],
   explain: [
-    "10 points for a verified finding. Automated screening comes first. A supervisor must check the site. Only one award per repair attempt.",
-    "पडताळणी झाल्यास १० गुण. प्राथमिक स्वयंचलित तपासणीनंतर पर्यवेक्षकांनी स्थळ तपासणे आवश्यक आहे. प्रत्येक दुरुस्तीसाठी एकच बक्षीस.",
-    "सत्यापन पर १० अंक। स्वचालित जाँच के बाद पर्यवेक्षक को स्थल जाँचना होगा। हर मरम्मत पर केवल एक पुरस्कार।",
+    "20 points for a verified finding. Automated screening comes first. A supervisor must check the site. Only one award per repair attempt.",
+    "पडताळणी झाल्यास २० गुण. प्राथमिक स्वयंचलित तपासणीनंतर पर्यवेक्षकांनी स्थळ तपासणे आवश्यक आहे. प्रत्येक दुरुस्तीसाठी एकच बक्षीस.",
+    "सत्यापन पर २० अंक। स्वचालित जाँच के बाद पर्यवेक्षक को स्थल जाँचना होगा। हर मरम्मत पर केवल एक पुरस्कार।",
   ],
   send: ["Submit for verification", "तपासणीसाठी पाठवा", "जाँच के लिए भेजें"],
   submittedCheck: [

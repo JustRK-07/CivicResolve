@@ -160,8 +160,15 @@ async def read(name, c):
                 (cat.policy_data or {}).get("default_priority"), 0.5
             )
             return dict(
-                priority=round(
-                    0.5 * severity + 0.3 * urgency + 0.2 * min(count / 100, 1), 2
+                priority=min(
+                    1,
+                    round(
+                        0.5 * severity
+                        + 0.3 * urgency
+                        + 0.2 * min(count / 100, 1)
+                        + 0.1 * int(c.restricted or c.details.get("risk", False)),
+                        2,
+                    ),
                 ),
                 sentiment="distress" if "!" in c.details["description"] else "unknown",
             )
@@ -234,8 +241,12 @@ async def synthesize(state, cat_code, restricted):
             if raw.startswith("```"):
                 raw = raw.strip("`").removeprefix("json").strip()
             parsed = json.loads(raw)
-            summary = str(parsed.get("summary", ""))[:400]
-            next_step = str(parsed.get("next_step", ""))[:240]
+            from .guard import COMMAND
+
+            if COMMAND.search(raw):
+                return None
+            summary = mask(str(parsed.get("summary", ""))[:400]).text
+            next_step = mask(str(parsed.get("next_step", ""))[:240]).text
             if not summary:
                 return None
             return dict(

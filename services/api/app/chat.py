@@ -508,6 +508,13 @@ async def intake_message(id, body, db, u, call: HelplineDraft | None = None):
     cat = await catalog(db, u)
     codes = sorted(set(i["code"] for i in cat["items"]))
     zones = {i["zone"] for i in cat["items"]}
+    from .guard import guard
+
+    clean = guard(db, chat, body.text)
+    if clean != body.text and clean.casefold() in ("", "close", "and close"):
+        chat.draft = dict(chat.draft, risk=True)
+        clean = "Report an issue"
+    body = body.model_copy(update={"text": clean})
     p = protect_text(body.text, zones)
     require(
         len(p.text.strip()) >= 2

@@ -93,7 +93,7 @@ async def test_report_to_recognition(client):
     await login(client, "officer")
     assert (await client.get(review)).status_code == 403
     await login(client, "supervisor")
-    assert (await client.post(review, json=decision)).json()["points"] == 10
+    assert (await client.post(review, json=decision)).json()["points"] == 20
     assert (await client.post(review, json=decision)).status_code == 409
     async with sessions() as db:
         c = await db.get(Case, ref)
@@ -107,7 +107,7 @@ async def test_report_to_recognition(client):
         assert all(body["observation"].encode() not in r.encrypted for r in checks)
     client.headers["authorization"] = citizen
     profile = (await client.get("community?zone=Central")).json()
-    assert profile["points"] == 10 and not profile["opted"]
+    assert profile["points"] == 20 and not profile["opted"]
     assert (
         await client.post("community/enroll", json=dict(zone="Central", opted=True))
     ).is_success

@@ -12,6 +12,7 @@ from ml.pipeline import embeddings
 
 from .db import Category, Department, History, sessions
 from .domain import current
+from .guard import COMMAND
 from .lexicon import suggest
 from .privacy import mask
 
@@ -110,6 +111,15 @@ def precedent(source, description, outcome):
     )
 
 
+async def historical(db, pack):
+    from .db import Revision
+
+    return (
+        await db.scalar(select(Revision.history_pack).where(Revision.pack == pack))
+        or pack
+    )
+
+
 async def history_stats(db, c):
     """Historical resolution duration vs SLA for this category and zone.
 
@@ -122,7 +132,7 @@ async def history_stats(db, c):
             .join(Category, History.category == Category.id)
             .join(Department, Category.department == Department.id)
             .where(
-                Department.pack == c.pack,
+                Department.pack == await historical(db, c.pack),
                 Category.code == c.details["category"],
                 Department.zone == c.details["zone"],
                 ~Category.sensitive,
@@ -167,7 +177,7 @@ async def breach_rates(db, pack):
             .join(Category, History.category == Category.id)
             .join(Department, Category.department == Department.id)
             .where(
-                Department.pack == pack,
+                Department.pack == await historical(db, pack),
                 ~Category.sensitive,
                 ~Category.hidden,
             )
@@ -207,13 +217,17 @@ async def reindex():
                 .join(Category, History.category == Category.id)
                 .join(Department, Category.department == Department.id)
                 .where(
-                    Department.pack == await current(db),
+                    Department.pack == await historical(db, await current(db)),
                     ~Category.sensitive,
                     ~Category.hidden,
                 )
             )
         ).all()
-        rows = [(h, cat) for h, cat in rows if not mask(h.description).risky]
+        rows = [
+            (h, cat)
+            for h, cat in rows
+            if not COMMAND.search(h.description) and not mask(h.description).risky
+        ]
 
         def contextual(h, cat):
             pd = cat.policy_data or {}
@@ -266,7 +280,7 @@ async def retrieve_detailed(db, c):
                                ORDER BY h.description, score DESC"""
                         ),
                         dict(
-                            pack=c.pack,
+                            pack=await historical(db, c.pack),
                             v=json.dumps(v.tolist()),
                             model=os.environ["E5_VERSION"],
                         ),
@@ -274,7 +288,11 @@ async def retrieve_detailed(db, c):
                 ).all()
             if rows:
                 ranked = sorted(
-                    ((float(s), k, d, o) for k, s, d, o in rows if not mask(d).risky),
+                    (
+                        (float(s), k, d, o)
+                        for k, s, d, o in rows
+                        if not COMMAND.search(d) and not mask(d).risky
+                    ),
                     reverse=True,
                 )
                 floor = float(os.getenv("E5_MIN_SCORE", "0.78"))
@@ -297,7 +315,7 @@ async def retrieve_detailed(db, c):
         .join(Category, History.category == Category.id)
         .join(Department, Category.department == Department.id)
         .where(
-            Department.pack == c.pack,
+            Department.pack == await historical(db, c.pack),
             ~Category.sensitive,
             ~Category.hidden,
         )
@@ -306,7 +324,11 @@ async def retrieve_detailed(db, c):
     matches = []
     seen = set()
     for h in rows:
-        if h.description in seen or mask(h.description).risky:
+        if (
+            h.description in seen
+            or COMMAND.search(h.description)
+            or mask(h.description).risky
+        ):
             continue
         seen.add(h.description)
         if not set(normalized(desc.text).split()).intersection(

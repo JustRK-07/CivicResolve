@@ -1,3 +1,5 @@
+import { PolicyPanel } from "./Policy";
+import { labels as labLabels } from "@civic/contracts";
 import {
   BarChart3,
   Clock,
@@ -228,6 +230,7 @@ export function OfficerMap({
   scope?: { department?: string; zone?: string };
   header?: ReactNode;
 }) {
+  const [lab, showLab] = useState(false);
   const q = useQueue(c, scope),
     k = intakeLabelSet(lang),
     wide = useMedia("(min-width:1024px)");
@@ -653,6 +656,16 @@ export function OfficerMap({
     <section className={"officerShell" + (header ? " hasHeader" : "")}>
       <nav className="officerRail" aria-label={j(lang, "queue")}>
         <button
+          aria-label={labLabels(lang).title}
+          title={labLabels(lang).title}
+          onClick={() => showLab(true)}
+        >
+          <SlidersHorizontal />
+          <span>
+            {lang === "en" ? "Policy" : lang === "hi" ? "नीति" : "धोरण"}
+          </span>
+        </button>
+        <button
           type="button"
           aria-pressed={isMapView && !only}
           onClick={() => {
@@ -713,6 +726,15 @@ export function OfficerMap({
         </button>
       </nav>
       <div className="officerStage">
+        {lab && (
+          <Drawer
+            lang={lang}
+            title={labLabels(lang).title}
+            close={() => showLab(false)}
+          >
+            <PolicyPanel {...{ c, lang }} />
+          </Drawer>
+        )}
         {header}
         {kpiBar}
         {mobileTabs}

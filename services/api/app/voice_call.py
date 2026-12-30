@@ -16,17 +16,22 @@ import hashlib
 import hmac
 import logging
 import os
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from html import escape
 from urllib.parse import quote
+from uuid import NAMESPACE_URL, uuid5
 
 import httpx
+from argon2 import PasswordHasher
 from fastapi import APIRouter, HTTPException, Request, Response
+from sqlalchemy import select
 
 from .api import AUTH
-from .db import Audit, sessions
-from .domain import require
+from .db import Case, Chat, User, sessions
+from .domain import Confirm, Draft, audit, current, edit, pack_zones, require, submit
+from .geo import detect_zone
 from .lexicon import suggest
 from .notification import send_sms
 
@@ -70,9 +75,9 @@ _PROMPTS = {
         "en": "We understood your {cat} complaint as: {summary}. Press 1 to submit, or press 2 to record again.",
     },
     "done": {
-        "mr": "Dhanyawad. Tumcha sandarbh kramank aahe {ref}. SMS pathavla jael.",
-        "hi": "Dhanyawad. Aapka sandarbh kramank hai {ref}. SMS bhej diya gaya hai.",
-        "en": "Thank you. Your grievance reference number is {ref}. An SMS confirmation will be sent shortly.",
+        "mr": "Dhanyawad. Tumcha sandarbh kramank aahe {ref}.",
+        "hi": "Dhanyawad. Aapka sandarbh kramank hai {ref}.",
+        "en": "Thank you. Your grievance reference number is {ref}.",
     },
 }
 
@@ -129,6 +134,10 @@ def _verify_twilio_signature(request: Request, form_data: dict[str, str]) -> boo
     if not token or not signature:
         return False
     url = str(request.url)
+    if os.getenv("TWILIO_TWIML_URL", "").strip():
+        url = _base_url(request) + request.url.path
+        if request.url.query:
+            url += "?" + request.url.query
     payload = url + "".join(f"{k}{form_data[k]}" for k in sorted(form_data.keys()))
     digest = hmac.new(token.encode(), payload.encode(), hashlib.sha1).digest()
     expected = base64.b64encode(digest).decode()
@@ -138,12 +147,22 @@ def _verify_twilio_signature(request: Request, form_data: dict[str, str]) -> boo
 async def _fetch_recording(recording_url: str) -> tuple[bytes, str]:
     sid = os.getenv("TWILIO_ACCOUNT_SID", "")
     token = os.getenv("TWILIO_AUTH_TOKEN", "")
+    # Only send Basic credentials to this account's Twilio recordings.
+    if (
+        not token
+        or not re.fullmatch(r"AC[0-9a-fA-F]{32}", sid)
+        or not re.fullmatch(
+            rf"https://api\.twilio\.com/2010-04-01/Accounts/{sid}/Recordings/RE[0-9a-fA-F]{{32}}(?:\.(?:mp3|wav))?",
+            recording_url,
+        )
+    ):
+        raise ValueError("Invalid Twilio recording source")
     url = (
         recording_url
         if recording_url.endswith((".mp3", ".wav"))
         else f"{recording_url}.mp3"
     )
-    auth = (sid, token) if sid and token else None
+    auth = (sid, token)
     async with httpx.AsyncClient(timeout=20, trust_env=False) as client:
         resp = await client.get(url, auth=auth)
         resp.raise_for_status()
@@ -232,7 +251,7 @@ async def voice_recorded(request: Request, lang: str = "en"):
         blob, content_type = await _fetch_recording(recording_url)
         transcript, provider = await _transcribe_bytes(blob, content_type, lang)
     except Exception as exc:
-        log.warning("voice call transcription failed sid=%s: %s", call_sid, exc)
+        log.warning("voice call transcription failed: %s", type(exc).__name__)
         transcript, provider = "", "unavailable"
 
     if not transcript:
@@ -242,13 +261,32 @@ async def voice_recorded(request: Request, lang: str = "en"):
         )
         return _twiml(inner)
 
-    category = suggest(transcript) or "general civic"
-    summary = transcript[:180]
+    from .db import Category, Department
+    from .guard import extract
+    from .privacy import mask
+
+    async with sessions() as db:
+        pack = await current(db)
+        zone = detect_zone(transcript, await pack_zones(db, pack))
+        active = set(
+            await db.scalars(
+                select(Category.code).join(Department).where(Department.pack == pack)
+            )
+        )
+    category = suggest(extract(transcript), active)
+    if not category or not zone or not form.get("CallSid"):
+        return _twiml(
+            f"{_say(_PROMPTS['record'][lang], lang)}"
+            + f'<Redirect method="POST">{escape(base)}/helpline/voice</Redirect>'
+        )
+    summary = mask(extract(transcript)).text[:180]
     _PENDING_CALLS[call_sid] = {
         "lang": lang,
         "caller": caller,
         "masked_caller": _mask_phone(caller),
-        "transcript": transcript,
+        "transcript": transcript[:2000],
+        "zone": zone,
+        "pack": pack,
         "category": category,
         "provider": provider,
         "created_at": datetime.now(timezone.utc),
@@ -273,58 +311,90 @@ async def voice_confirm(request: Request, lang: str = "en"):
         raise HTTPException(status_code=403, detail="invalid twilio signature")
     lang = lang if lang in ("mr", "hi", "en") else "en"
     call_sid = str(form.get("CallSid", ""))
-    digit = str(form.get("Digits", "1")).strip()
+    digit = str(form.get("Digits", "")).strip()
     base = _base_url(request)
 
-    if digit == "2":
+    if digit != "1":
         _PENDING_CALLS.pop(call_sid, None)
         return _twiml(
             f'<Redirect method="POST">{escape(base)}/helpline/voice</Redirect>'
         )
 
-    draft = _PENDING_CALLS.pop(call_sid, None)
-    if not draft:
-        return _twiml(
-            f"{_say(_PROMPTS['no_audio'][lang], lang)}"
-            f'<Redirect method="POST">{escape(base)}/helpline/voice</Redirect>'
-        )
-
-    ref = f"CRV-{secrets.token_hex(3).upper()}"
-    try:
-        async with sessions() as db:
-            async with db.begin():
-                db.add(
-                    Audit(
-                        actor="HELPLINE_VOICE",
-                        ref=None,
-                        trace=call_sid or ref,
-                        decision={
-                            "source": "twilio_voice",
-                            "voice_ref": ref,
-                            "lang": draft["lang"],
-                            "category": draft["category"],
-                            "provider": draft["provider"],
-                            "caller": draft["masked_caller"],
-                            "reason": "citizen confirmed via IVR key press",
-                            "rule": "helpline_voice_intake",
-                            "confidence": None,
-                            "evidence": [],
-                        },
-                    )
-                )
-    except Exception as exc:
-        log.warning("failed to write helpline audit ref=%s: %s", ref, exc)
-
-    caller = draft.get("caller", "")
-    if caller and os.getenv("TWILIO_ACCOUNT_SID") and os.getenv("TWILIO_AUTH_TOKEN"):
-        try:
-            await send_sms(
-                caller,
-                f"CivicResolve: Your {draft['category']} complaint was recorded. Reference: {ref}.",
+    _cleanup_drafts()
+    draft = _PENDING_CALLS.get(call_sid)
+    if not call_sid or len(call_sid) > 100:
+        raise HTTPException(422, "Missing call reference")
+    operation = uuid5(NAMESPACE_URL, "civic:ivr:" + call_sid)
+    chat_id = str(operation)
+    async with sessions.begin() as db:
+        saved = await db.scalar(select(Case).where(Case.chat == chat_id))
+        if saved:
+            spoken = " ".join(saved.id.replace("-", " "))
+            return _twiml(
+                _say(_PROMPTS["done"][lang].format(ref=spoken), lang) + "<Hangup/>"
             )
+        if not draft or draft["pack"] != await current(db):
+            return _twiml(
+                f'<Redirect method="POST">{escape(base)}/helpline/voice</Redirect>'
+            )
+        # An unlinked caller cannot impersonate an existing account.
+        owner = User(
+            id="ivr-" + operation.hex,
+            password=await asyncio.to_thread(
+                PasswordHasher().hash, secrets.token_urlsafe(36)
+            ),
+            role="citizen",
+        )
+        db.add(owner)
+        await db.flush()
+        chat = Chat(
+            id=chat_id,
+            owner=owner.id,
+            pack=draft["pack"],
+            draft={"lang": draft["lang"], "channel": "voice"},
+        )
+        db.add(chat)
+        await db.flush()
+        await edit(
+            db,
+            owner,
+            chat,
+            Draft(
+                version=0,
+                description=draft["transcript"],
+                zone=draft["zone"],
+                category=draft["category"],
+                urgency="unknown",
+            ),
+        )
+        receipt = await submit(
+            db,
+            owner,
+            chat,
+            Confirm(operation=operation, confirm=True, version=chat.version),
+        )
+        ref = receipt["ref"]
+        c = await db.get(Case, ref)
+        audit(
+            db,
+            c,
+            "HELPLINE_VOICE",
+            "citizen confirmed via IVR key press",
+            provider=draft["provider"],
+        )
+    _PENDING_CALLS.pop(call_sid, None)
+    caller = draft.get("caller")
+    if (
+        caller
+        and not c.restricted
+        and os.getenv("TWILIO_VALIDATE_SIGNATURE", "1") != "0"
+        and os.getenv("TWILIO_ACCOUNT_SID")
+        and os.getenv("TWILIO_AUTH_TOKEN")
+    ):
+        try:
+            await send_sms(caller, f"CivicResolve demo receipt {ref}")
         except Exception as exc:
-            log.warning("helpline SMS confirmation skipped ref=%s: %s", ref, exc)
-
+            log.warning("IVR receipt unavailable: %s", type(exc).__name__)
     spoken_ref = " ".join(ref.replace("-", " "))
     inner = f"{_say(_PROMPTS['done'][lang].format(ref=spoken_ref), lang)}<Hangup/>"
     return _twiml(inner)

@@ -107,7 +107,7 @@ try {
   await panel
     .getByText("Local recognition recorded", { exact: false })
     .waitFor();
-  await panel.getByText("Points · 10").waitFor();
+  await panel.getByText("Points · 20").waitFor();
   await citizen.screenshot({ path: ".cache/community-award.png" });
   console.log(
     "Citizen check, supervisor verification, points and local recognition passed.",

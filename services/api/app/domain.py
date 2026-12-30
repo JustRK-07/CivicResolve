@@ -38,7 +38,16 @@ class Input(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
+class Assisted(Input):
+    role: Literal["neighbor", "family", "anganwadi", "volunteer"]
+    consent: Literal[True]
+    alias: str = Field(default="", max_length=80)
+    phone: str = Field(default="", pattern=r"^(?:\+?[0-9]{8,15})?$")
+
+
 class Draft(Input):
+    answers: dict | None = None
+    assisted: Assisted | None = None
     description: str = Field(min_length=2, max_length=2000)
     category: str = Field(max_length=64)
     zone: str = Field(max_length=64)
@@ -115,7 +124,9 @@ def policy(cat, d, verified=False):
     if cat.hidden or cat.sensitive or d.get("risk", True):
         return "RESTRICTED"
     if (
-        d["urgency"] in ("high", "unknown")
+        (cat.policy_data or {}).get("review")
+        or d.get("followup")
+        or d["urgency"] in ("high", "unknown")
         or not d.get("affected")
         or cat.code == "other"
         or (cat.policy_data and d.get("confidence", 0) < 0.9)
@@ -244,6 +255,17 @@ def view(c):
         trace=c.trace,
         restricted=c.restricted,
     )
+    for key in (
+        "evidence_mode",
+        "followup",
+        "policy_version",
+        "level",
+        "needs_human_intervention",
+        "verification",
+        "awaiting_confirmation",
+    ):
+        if key in c.details:
+            data[key] = c.details[key]
     # Exact coordinates stay with the owner and scoped staff only; never in
     # public feeds and never for restricted cases.
     if not c.restricted and (c.lat is not None or c.locality):
@@ -312,12 +334,40 @@ async def edit(db, u, chat, d, *, estimate=None):
         "draft changed",
     )
     pack = await current(db)
-    data = d.model_dump(exclude={"version", "consent"})
+    from .guard import guard
+    from .policy_pack import missing
+    from .updates import clean_answers
+
+    d = d.model_copy(update={"description": guard(db, chat, d.description)})
+    data = d.model_dump(exclude={"version", "consent", "assisted", "answers"})
     data.update(intake_context(chat.draft, private=True))
     zones = await pack_zones(db, pack)
     require(not needs_issue(d.description, zones), 422, "Describe the issue")
     apply_location(data, zones)
     cat, _ = await mapping(db, pack, data)
+    meta = cat.policy_data or {}
+    if meta.get("version"):
+        saved = (
+            chat.draft.get("answers", {})
+            if chat.draft.get("category") == cat.code
+            else {}
+        )
+        values = clean_answers(meta, d.answers or {}, saved)
+        data.update(
+            answers=values,
+            followup=missing(meta, values),
+            policy_version=meta["version"],
+        )
+    if d.assisted:
+        import base64
+
+        data.update(
+            channel="assisted",
+            filed_by=dict(helper=True, role=d.assisted.role, consent=True),
+            on_behalf_of=base64.b64encode(
+                seal(d.assisted.model_dump_json().encode(), "assisted:" + chat.id)
+            ).decode(),
+        )
     protect = protect_terms(zones)
     protected = mask(d.description, protect=protect)
     locality_risky = False
@@ -447,6 +497,15 @@ async def submit(db, u, chat, d, sync_fp=None):
         "Describe the issue",
     )
     cat, _ = await mapping(db, chat.pack, chat.draft)
+    from .policy_pack import missing
+
+    meta = cat.policy_data or {}
+    if meta.get("version"):
+        chat.draft = dict(
+            chat.draft,
+            policy_version=meta["version"],
+            followup=missing(meta, chat.draft.get("answers", {})),
+        )
     rule = policy(cat, chat.draft)
     c = Case(
         id="CR-" + uid().replace("-", "")[:16].upper(),
@@ -456,7 +515,7 @@ async def submit(db, u, chat, d, sync_fp=None):
         category=cat.id,
         state="HUMAN_REVIEW" if rule in ("RESTRICTED", "MANUAL") else "SUBMITTED",
         restricted=rule == "RESTRICTED",
-        details=chat.draft,
+        details=dict(chat.draft, evidence_mode=meta.get("evidence", "original")),
         lat=chat.draft.get("lat"),
         lon=chat.draft.get("lon"),
         locality=chat.draft.get("locality"),
@@ -465,6 +524,9 @@ async def submit(db, u, chat, d, sync_fp=None):
     )
     db.add(c)
     await db.flush()
+    from .workflow import start_tasks
+
+    await start_tasks(db, c)
     receipt = view(c)
     db.add(Operation(owner=u.id, key=str(d.operation), fingerprint=fp, receipt=receipt))
     db.add(Outbox(ref=c.id, key=c.id, kind="triage", version=1))

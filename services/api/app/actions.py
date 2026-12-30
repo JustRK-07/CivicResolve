@@ -65,6 +65,15 @@ async def notify_followers(db, c, stage):
 async def status(db, c, state, actor="AI_SYSTEM"):
     c.version += 1
     c.state = state
+    if state == "RESOLVED":
+        c.details = dict(
+            c.details,
+            awaiting_confirmation=True,
+            confirmation_due=(now() + timedelta(hours=24)).isoformat(),
+            reminded=False,
+        )
+    elif state == "CLOSED":
+        c.details = dict(c.details, awaiting_confirmation=False)
     audit(db, c, actor, state)
     await notify_followers(db, c, state)
     await emit(db, await db.get(Chat, c.chat), "status", view(c), c.trace)
@@ -158,7 +167,13 @@ async def webhook(db, c, event, extra=None):
     as an audited action; a failure is logged and never blocks the workflow.
     """
     url = os.getenv("DEPT_WEBHOOK_URL")
-    if not url:
+    if not url or c.restricted:
+        return
+    cat, _ = await mapping(db, c.pack, c.details)
+    if cat.hidden or cat.sensitive:
+        return
+    key = f"{c.id}:{c.episode}:webhook:{event}"
+    if await db.scalar(select(Action.id).where(Action.key == key)):
         return
     body = dict(
         event=event,
@@ -189,9 +204,6 @@ async def webhook(db, c, event, extra=None):
         detail = f"HTTP {r.status_code}"
     except Exception as exc:
         ok, detail = False, type(exc).__name__
-    key = f"{c.id}:{c.episode}:webhook:{event}"
-    if await db.scalar(select(Action.id).where(Action.key == key)):
-        return
     a = Action(
         id=uid(),
         ref=c.id,
@@ -205,7 +217,7 @@ async def webhook(db, c, event, extra=None):
         c,
         "AI_SYSTEM",
         "webhook",
-        target=url,
+        target="department webhook",
         evidence=[a.id],
         outcome="delivered" if ok else "failed",
         receipt=a.id,
@@ -434,7 +446,26 @@ async def scan(at=None):
         )
         for c in missing:
             cat, _ = await mapping(db, c.pack, c.details)
-            await reopen(db, c, cat, "missing proof", "AI_SYSTEM")
+            if not c.details.get("work_note"):
+                await reopen(db, c, cat, "missing proof", "AI_SYSTEM")
+        for c in await db.scalars(
+            select(Case)
+            .where(Case.pack == await current(db), Case.state == "RESOLVED")
+            .with_for_update(skip_locked=True)
+        ):
+            if (
+                c.details.get("confirmation_due")
+                and c.details["confirmation_due"] <= utc(at).isoformat()
+                and not c.details.get("reminded")
+            ):
+                c.details = dict(c.details, reminded=True)
+                await enqueue_notification(db, c, "confirmation_reminder")
+                audit(db, c, "AI_SYSTEM", "confirmation reminder")
+                if c.details.get("urgency") == "high":
+                    from .workflow import signal
+
+                    _, dept = await mapping(db, c.pack, c.details)
+                    await signal(db, c, "supervisor", dept.code, "silent.urgent")
         expired = select(Vault.id).where(Vault.expires <= at)
 
         await db.execute(update(Chat).where(Chat.vault.in_(expired)).values(vault=None))
@@ -455,6 +486,10 @@ async def scan(at=None):
 
 async def escalate_due(db, c, at):
     # A case row lock and unique action keys protect overlapping scheduler runs.
+    if c.details.get("policy_version") in ("V2", "V3", "V4"):
+        from .workflow import advance
+
+        return await advance(db, c, at)
     steps = sla.due(c, at)
     if not steps:
         return
@@ -503,12 +538,23 @@ async def reopen(db, c, cat, reason, actor, *, preserve_deadline=False):
         .values(result="superseded", decided=now())
     )
     c.episode += 1
-    if not preserve_deadline:
+    c.details = dict(c.details, awaiting_confirmation=False, work_note=None)
+    if c.details.get("policy_version") in ("V2", "V3", "V4") and not preserve_deadline:
+        from .workflow import advance
+
+        await advance(db, c, now(), True)
+    elif not preserve_deadline:
         c.deadline = now() + timedelta(hours=cat.hours)
     await status(db, c, "REOPENED", actor)
-    role = "reviewer" if c.restricted else "supervisor"
+    role = (
+        "reviewer"
+        if c.restricted
+        else ("department_head" if c.details.get("level", 0) >= 2 else "supervisor")
+    )
     await record(db, c, "closure_alert", dict(reason=reason, role=role, simulated=True))
     await webhook(db, c, "escalation", dict(reason=reason, role=role, dept=dept.code))
+    if c.details.get("level") and not preserve_deadline:
+        return
     for account in await db.scalars(
         select(User.id).where(
             User.role == role, User.zone == dept.zone, User.dept == dept.code
@@ -541,7 +587,11 @@ async def resolution(db, c, u, body, dispute, sync_fp=None):
             Completion.ref == c.id, Completion.episode == c.episode
         )
     )
-    missing = not photo and not await find(db, c, "verified_mock_completion")
+    missing = (
+        not photo
+        and not c.details.get("work_note")
+        and not await find(db, c, "verified_mock_completion")
+    )
     await record(
         db,
         c,

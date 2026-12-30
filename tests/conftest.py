@@ -11,6 +11,13 @@ os.environ.update(
     DEMO_PASSWORD="test",
     OPENBLAS_NUM_THREADS="1",
     # Hermetic: optional providers stay off so tests never call external APIs.
+    DEPT_WEBHOOK_URL="",
+    NOTIFY_WEBHOOK_URL="",
+    TWILIO_ACCOUNT_SID="",
+    TWILIO_AUTH_TOKEN="",
+    TWILIO_TWIML_URL="",
+    TWILIO_VALIDATE_SIGNATURE="1",
+    SMTP_HOST="",
     SARVAM_API_KEY="",
     OCR_SPACE_KEY="",
     CMD_API_KEY="",

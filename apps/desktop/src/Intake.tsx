@@ -1,3 +1,4 @@
+import { Additional } from "./Policy";
 import { CivicMap } from "./CivicMap";
 import { Drawer } from "./OfficerMap";
 import { StreetLayer } from "./StreetLayer";
@@ -876,7 +877,13 @@ export function DraftContents({ c, t, lang, onCollapse }: Props) {
 
   function update<K extends keyof Draft>(key: K, value: Draft[K]) {
     touchedRef.current[key as string] = true;
-    setD((prev) => ({ ...prev, [key]: value }));
+    setD((prev) => ({
+      ...prev,
+      [key]: value,
+      ...(key === "category" && prev.category !== value
+        ? { answers: undefined }
+        : {}),
+    }));
   }
   function pickPin(p: Picked) {
     touchedRef.current.zone = true;
@@ -893,6 +900,7 @@ export function DraftContents({ c, t, lang, onCollapse }: Props) {
     update("location_precision", p.precision ?? "pin");
   }
   const valid =
+    (!d.assisted || d.assisted.consent) &&
     d.description.trim().length >= 2 &&
     items.some((i) => i.code === d.category && i.zone === d.zone) &&
     !!d.affected &&
@@ -1251,6 +1259,14 @@ export function DraftContents({ c, t, lang, onCollapse }: Props) {
             {t[31]}
           </label>
         )}
+        <Additional
+          {...{ c, lang, d }}
+          set={(next) => {
+            touchedRef.current.answers = true;
+            touchedRef.current.assisted = true;
+            setD(next);
+          }}
+        />
         {d.zone && (
           <NewsStrip
             c={c}

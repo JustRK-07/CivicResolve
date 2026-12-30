@@ -397,6 +397,10 @@ def test_alembic_upgrade_downgrade(tmp_path):
         "notification_outbox",
         "notification_deliveries",
     }
+    workflow_tables = {"case_workflow", "policy_revisions"}
+    assert workflow_tables <= table_names()
+    run("downgrade", "-1")
+    assert not workflow_tables & table_names()
     assert notif_tables <= table_names()
     assert fields <= location_columns()
     run("downgrade", "-1")
@@ -415,7 +419,8 @@ def test_alembic_upgrade_downgrade(tmp_path):
     assert {"telegram_links", "telegram_offsets"} <= tables
     assert {"repair_checks", "local_recognition"} <= tables
     assert notif_tables <= tables
-    assert ver == "fa31b84a91cc"
+    assert workflow_tables <= tables
+    assert ver == "fb439120abcd"
     con.execute("""insert into audit(id,created,actor,trace,decision,seq,previous,checksum)
         values('a',CURRENT_TIMESTAMP,'staff','t','{}',1,'start','end')""")
     for stmt in (

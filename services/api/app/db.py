@@ -443,3 +443,18 @@ class NotificationDelivery(Record, Base):
     status: M[str]
     provider: M[str]
     detail: M[str | None]
+
+
+class Revision(Record, Base):
+    __tablename__ = "policy_revisions"
+    version: M[str]
+    pack: M[str] = col(ForeignKey("packs.id"), unique=True)
+    history_pack: M[str] = col(ForeignKey("packs.id"))
+
+
+class Workflow(Record, Base):
+    __tablename__ = "case_workflow"
+    ref: M[str] = col(ForeignKey("grievances.id"), index=True)
+    kind: M[str]
+    data: M[dict]
+    key: M[str] = col(unique=True)

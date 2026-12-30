@@ -389,3 +389,19 @@ Select a queue pin or case row to open the action drawer. On mobile, tap the pre
 Offline streets require no key. Optional imagery uses `MAP_TILE_URL`, `MAP_TILE_ATTRIBUTION` and `MAP_TILE_MAX_ZOOM` (default 18). Leave the URL blank for offline builds. See [map configuration and verification](docs/map.md#officer-workspace-and-imagery).
 
 In a report draft, select **View all** for local articles and verified advisories. Citizens can confirm whether an issue persists. Staff can read the counts. The authenticated news endpoint accepts `lang`, `category`, `source_kind` (`advisory` or `local_news`), `offset` and `limit`.
+
+## Local judging demo
+
+On the development stack with Docker Compose, uv, a configured `.env` and the three participant CSVs in the ignored `Datasets/` directory, run `./scripts/judges.sh`. It rebuilds the backend and switches the API and worker webhook destinations to a local mock receiver. It creates separate signing keys in the ignored `.env.judges` file. Keep both files and the participant data private.
+
+Open the [dispatch monitor](http://127.0.0.1:5679/). To replay, run `uv run python -m scripts.judge_demo` from the repository root, then select **Refresh receipts**. Each run uses a fresh temporary database, calls the application in process, executes its queued jobs and delivers signed HTTP requests to the running receiver. Its synthetic cases appear in the monitor only. The receiver keeps the latest 80 receipts in memory. The latest successful audit summary stays in `.cache/judges/`.
+
+1. Follow **पाणी येत नाही** through Marathi helpline read-back, water supply routing and an officer reply. Match the reference suffix in the receipt table, then scroll to the verified decision passport. The read-back uses text and requires no phone call.
+2. Follow the resolved complaint into **Reopened**. The demo repeats the same dispute and checks that only one escalation was delivered.
+3. Review **Reviewer only**. The demo advances the SLA check by 73 hours beyond the deadline, checks the reviewer queue against officer, district and admin queues, and verifies that no receipt contains the protected reference.
+
+The mock replaces both n8n webhook routes while this overlay is active. Existing external provider settings remain in `.env`. To restore the previous destinations, recreate the API and worker with your usual Compose files and model versions, omitting `compose.judges.yaml`. Stop the monitor with `docker stop civicresolve-judge-hooks-1`.
+
+## HackFusion live policy lab
+
+See the [nine walkthroughs, API changes, migration notes and verification commands](docs/hackfusion.md). Run `npm run build -w desktop` followed by `uv run python -m scripts.policy_lab` for an isolated local rehearsal. This leaves the main database unchanged.

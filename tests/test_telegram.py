@@ -24,6 +24,13 @@ def update(index, text, peer=7701, kind="private"):
 
 async def test_telegram_bridge(client, monkeypatch):
     monkeypatch.setenv("TELEGRAM_USERNAME", "test_bot")
+    # Workers process all queued cases, including earlier tests. Give this
+    # subscriber an independent inbox instead of assuming eight polls suffice.
+    owner = "bridge_" + uuid4().hex
+    auth = await client.post("signup", json={"account": owner, "password": uuid4().hex})
+    auth.raise_for_status()
+    token = "Bearer " + auth.json()["token"]
+    client.headers["authorization"] = token
     sent = []
 
     def respond(req):
@@ -68,33 +75,48 @@ async def test_telegram_bridge(client, monkeypatch):
                 json={"operation": str(uuid4()), "text": "This is a private note"},
             )
         ).is_success
-        for _ in range(8):
-            await deliver(bot, "citizen")
+        # Drain through the actual reply sequence. Every poll must advance,
+        # and the final notice must correspond to this specific complaint.
+        async with sessions() as db:
+            reply = await db.scalar(
+                select(Event.seq).where(
+                    Event.owner == owner, Event.kind == "case.message"
+                )
+            )
+            cursor = (await db.get(TelegramLink, owner)).cursor
+        assert reply and reply > cursor
+        while cursor < reply:
+            await deliver(bot, owner)
+            async with sessions() as db:
+                advanced = (await db.get(TelegramLink, owner)).cursor
+            assert advanced > cursor
+            cursor = advanced
+        assert ref in sent[-1]["text"]
         assert sent[-1]["chat_id"] == 7701
         assert "Officer replied" in sent[-1]["text"] and "private note" not in str(sent)
         n = len(sent)
-        await deliver(bot, "citizen")
+        await deliver(bot, owner)
         assert len(sent) == n
-        await login(client)
+        client.headers["authorization"] = token
         private = await create(client, "harassment", "Central", "private report")
         async with sessions.begin() as db:
             db.add(
                 Event(
-                    owner="citizen",
+                    owner=owner,
                     chat=private["chat"],
                     kind="case.message",
                     trace="hidden",
                     payload={"sender": "officer", "ref": private["ref"]},
                 )
             )
-        await deliver(bot, "citizen")
+        await deliver(bot, owner)
         assert len(sent) == n
         assert "private" in await post(10, "/status " + private["ref"])
         assert "stopped" in await post(11, "/stop")
         assert not (await client.get("telegram")).json()["connected"]
         expired = (await client.post("telegram/code", json={})).json()["code"]
         async with sessions.begin() as db:
-            link = await db.get(TelegramLink, "citizen")
+            link = await db.get(TelegramLink, owner)
             link.expires = now() - timedelta(seconds=1)
         assert "Invalid" in await post(12, "/link " + expired)
         await client.post("telegram/unlink", json={})
@@ -137,3 +159,39 @@ async def test_nanded_telegram_demo(client):
     finally:
         await chat("/stop")
         await activate(seed=True)
+
+
+async def test_reply_after_filtered_page(client):
+    from sqlalchemy import func
+
+    from services.api.app.db import Case
+    from services.api.app.telegram import next_notice
+
+    ref = (await create(client))["ref"]
+    async with sessions() as db:
+        case = await db.get(Case, ref)
+        cursor = await db.scalar(select(func.max(Event.seq)))
+        link = TelegramLink(owner=case.owner, lang="en", cursor=cursor)
+
+        def event(name, **data):
+            return Event(
+                owner=case.owner,
+                chat=case.chat,
+                trace=ref,
+                kind=name,
+                payload=dict(ref=ref, **data),
+            )
+
+        db.add_all(event("status", state="ASSIGNED") for _ in range(9))
+        db.add_all(event("receipt", kind="work_order") for _ in range(100))
+        reply = event("case.message", sender="officer")
+        db.add(reply)
+        await db.flush()
+        for _ in range(9):
+            assert "Assigned" in await next_notice(db, link)
+        before = link.cursor
+        assert await next_notice(db, link) is None
+        assert before < link.cursor < reply.seq
+        assert "Officer replied" in await next_notice(db, link)
+        assert link.cursor == reply.seq
+        assert await next_notice(db, link) is None

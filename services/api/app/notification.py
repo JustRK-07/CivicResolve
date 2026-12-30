@@ -281,7 +281,16 @@ async def deliver_notification(id):
             return
         c = await db.get(Case, row.ref)
         pref = await db.get(NotificationPreference, row.owner)
-        if not c or not pref or c.restricted:
+        cat = await db.get(Category, c.category) if c and c.category else None
+        if (
+            not c
+            or c.owner != row.owner
+            or not pref
+            or c.restricted
+            or not cat
+            or cat.hidden
+            or cat.sensitive
+        ):
             row.state = "dead"
             return
         email = (
@@ -295,8 +304,21 @@ async def deliver_notification(id):
             else None
         )
         use_n8n = bool(os.getenv("NOTIFY_WEBHOOK_URL"))
+        delivered = set(
+            await db.scalars(
+                select(NotificationDelivery.channel).where(
+                    NotificationDelivery.outbox == row.id,
+                    NotificationDelivery.status == "sent",
+                )
+            )
+        )
+        # Consent can be withdrawn while a job is pending. Never retry a
+        # successful channel after only the other channel failed.
+        allowed = {"email": email, "sms": phone}
         results = []
         for channel in row.channels:
+            if not allowed.get(channel) or channel in delivered:
+                continue
             provider = "n8n"
             status = "failed"
             detail = None
@@ -350,7 +372,9 @@ async def deliver_notification(id):
                 pass
             results.append(status)
         row.attempts += 1
-        if all(x == "sent" for x in results):
+        if not results and not delivered:
+            row.state = "dead"
+        elif all(x == "sent" for x in results):
             row.state = "sent"
         elif row.attempts >= 5:
             row.state = "dead"

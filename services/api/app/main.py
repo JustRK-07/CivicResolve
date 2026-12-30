@@ -11,6 +11,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import select
 
+from . import inspection as inspection
+from . import workflow as workflow
 from .admin import router as admin_router
 from .api import router
 from .chat import router as chat_router
@@ -27,6 +29,7 @@ from .sync import router as sync_router
 from .telegram import router as telegram_router
 from .thread import router as thread_router
 from .tools import router as tools_router
+from .updates import router as updates_router
 from .voice_call import router as voice_call_router
 
 log = logging.getLogger("civic.api")
@@ -154,3 +157,4 @@ app.include_router(thread_router)
 app.include_router(regions_router)
 app.include_router(news_router)
 app.include_router(voice_call_router)
+app.include_router(updates_router)

@@ -4687,3 +4687,50 @@ textarea::placeholder {
   padding-block: 12px;
   font-size: 14px;
 }
+.policyPanel {
+  display: grid;
+  gap: 12px;
+  background: var(--paper);
+  border: 1px solid var(--edge);
+  padding: 16px;
+  border-radius: 16px;
+  margin-block: 12px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.policyPanel label,
+.policyPanel article {
+  display: block;
+  font-weight: 500;
+}
+.policyPanel input:not([type="checkbox"]),
+.policyPanel select,
+.policyPanel textarea {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  padding: 10px;
+  margin-top: 4px;
+}
+.policyPanel input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  vertical-align: middle;
+  accent-color: var(--t);
+}
+.policyPanel article {
+  border-top: 1px solid var(--edge);
+  padding-top: 12px;
+}
+.policyPanel small {
+  display: block;
+  color: var(--mute);
+}
+.policyPanel button[aria-pressed="true"] {
+  background: var(--t);
+  color: var(--paper);
+}
+.policyPanel h3,
+.policyPanel p {
+  margin: 0;
+}

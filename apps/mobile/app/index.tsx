@@ -1,3 +1,4 @@
+import { Lab, Assisted, PolicyCase } from "../Lab";
 import { OfficerMap, CompletionCard, StaffProof } from "../OfficerMap";
 import { AdminPanel, RoutingPanel } from "../AdminPanel";
 import { Chip, CivicMap } from "../CivicMap";
@@ -1115,6 +1116,7 @@ function CaseReview({ c, r, lang }: { c: Client; r: Ticket; lang: Locale }) {
           />
         </>
       )}
+      <PolicyCase {...{ c, lang, r }} />
       <CaseThread c={c} t={t} lang={lang} r={r} role="citizen" />
       {!r.hidden && !r.restricted && <Tracking c={c} r={r} lang={lang} />}
     </View>
@@ -1237,7 +1239,9 @@ function Editor({
             )}
             <Button
               primary
-              disabled={!valid || c.busy}
+              disabled={
+                !valid || c.busy || (!!d.assisted && !d.assisted.consent)
+              }
               title={dirty ? t[2] : t[3]}
               press={() => {
                 if (dirty) {
@@ -1310,6 +1314,9 @@ function Editor({
                   set((prev) => ({
                     ...prev,
                     [pick]: k,
+                    ...(pick === "category" && prev.category !== k
+                      ? { answers: undefined }
+                      : {}),
                     ...(pick === "zone"
                       ? {
                           lat: null,
@@ -1330,6 +1337,7 @@ function Editor({
             {draftCompletion(d).filled}/5 · {dirty ? k.edited : k.saved} ·{" "}
             {valid ? k.ready : k.draftTitle}
           </Text>
+          <Assisted {...{ c, lang, d, set }} />
           {changed && (
             <Text accessibilityLiveRegion="polite">{k.justFilled}</Text>
           )}
@@ -2846,6 +2854,12 @@ function Connected({ endpoint }: { endpoint: string }) {
         behavior={Platform.OS === "ios" ? "padding" : "height"}
       >
         <View style={s.bar}>
+          {c.auth.role === "citizen" && c.catalog?.lab && (
+            <Button
+              title={c.simulated ? j(lang, "online") : t[28]}
+              press={c.simulateOffline}
+            />
+          )}
           <Tool name="history" label={t[12]} press={() => show("history")} />
           {c.auth.role === "citizen" && (
             <View>
@@ -2954,7 +2968,10 @@ function Connected({ endpoint }: { endpoint: string }) {
             lang={lang}
             scope={board.scope}
             header={
-              admin ? <AdminPanel board={board} lang={lang} /> : undefined
+              <>
+                <Lab {...{ c, lang }} />{" "}
+                {admin && <AdminPanel board={board} lang={lang} />}
+              </>
             }
             tools={
               <>
@@ -3031,7 +3048,8 @@ function Connected({ endpoint }: { endpoint: string }) {
                         )}
                       {r.state === "IN_PROGRESS" &&
                         !r.sla?.needs_update &&
-                        !r.sla?.needs_review && (
+                        !r.sla?.needs_review &&
+                        r.evidence_mode !== "officer_note" && (
                           <CompletionCard c={c} r={r} lang={lang} />
                         )}
                       {r.state === "RESOLVED" && (
@@ -3070,6 +3088,7 @@ function Connected({ endpoint }: { endpoint: string }) {
                           press={() => c.action(r, "review")}
                         />
                       )}
+                      <PolicyCase {...{ c, lang, r }} />
                       <CaseThread c={c} t={t} lang={lang} r={r} role="staff" />
                     </>
                   )}

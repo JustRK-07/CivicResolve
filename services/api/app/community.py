@@ -12,7 +12,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException
 from PIL import Image
 from pydantic import Field
-from sqlalchemy import func, select, update
+from sqlalchemy import case, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import defer
 
@@ -29,6 +29,7 @@ from .db import (
     RepairCheck,
     Upload,
     User,
+    Workflow,
     now,
     uid,
     utc,
@@ -38,7 +39,8 @@ from .participation import sanitize
 from .privacy import mask, seal, unseal
 
 router = APIRouter(prefix="/api/v1/community")
-POINTS = 10
+POINTS = 20
+VALUE = case((RepairCheck.award.like("v2:%"), POINTS), else_=10)
 
 
 def places():
@@ -69,7 +71,7 @@ async def ranking(db, pack, zone):
     scores = (
         select(
             RepairCheck.owner.label("owner"),
-            func.count().label("wins"),
+            func.sum(VALUE).label("wins"),
             func.max(RepairCheck.decided).label("last"),
         )
         .join(Case, Case.id == RepairCheck.ref)
@@ -162,7 +164,7 @@ async def dashboard(zone: str = "", ref: str = "", offset: int = 0, db=DB, u=AUT
     leaders = [
         dict(
             code=r.id,
-            points=n * POINTS,
+            points=n,
             mine=r.owner == u.id,
             recognized=bool(r.recognized),
             program=r.program,
@@ -192,8 +194,8 @@ async def dashboard(zone: str = "", ref: str = "", offset: int = 0, db=DB, u=AUT
         .where(Case.pack == pack, RepairCheck.owner == u.id, RepairCheck.zone == zone)
     )
     wins = await db.scalar(
-        select(func.count()).select_from(
-            history.where(RepairCheck.award.is_not(None)).subquery()
+        history.with_only_columns(func.coalesce(func.sum(VALUE), 0)).where(
+            RepairCheck.award.is_not(None)
         )
     )
     checks = list(
@@ -218,13 +220,17 @@ async def dashboard(zone: str = "", ref: str = "", offset: int = 0, db=DB, u=AUT
     )
     return dict(
         **result,
-        points=wins * POINTS,
+        points=wins,
         opted=bool(member and member.opted),
         recognized=bool(member and member.recognized),
         recognition=member.program if member else None,
         more=len(rows) > 10,
         history=[
-            dict(ref=x.ref, result=x.result, points=POINTS if x.award else 0)
+            dict(
+                ref=x.ref,
+                result=x.result,
+                points=(POINTS if x.award.startswith("v2:") else 10) if x.award else 0,
+            )
             for x in checks
         ],
         items=[
@@ -309,6 +315,36 @@ async def report(ref: str, body: Report, db=DB, u=AUTH):
         select(Upload).where(Upload.chat == c.chat, Upload.complete)
     ):
         require(jpeg != unseal(upload.encrypted, c.chat + upload.digest), 409)
+    from .domain import completion_distance_limit
+    from .geo import distance_m, valid_pin
+    from .inspection import compare, hashes
+    from .sync import photo_coordinates
+
+    if await db.scalar(
+        select(RepairCheck.id).where(
+            RepairCheck.owner == u.id,
+            RepairCheck.result == "rejected",
+            RepairCheck.decided > now() - timedelta(minutes=10),
+            RepairCheck.ref == ref,
+        )
+    ):
+        require(False, 429, "Please wait before trying again")
+    proof = await db.scalar(
+        select(Completion).where(Completion.ref == ref, Completion.episode == c.episode)
+    )
+    if proof:
+        old = unseal(proof.encrypted, f"{ref}:{c.episode}")
+        require(
+            compare(hashes(old)[0], hashes(jpeg)[0]) > 5, 409, "Use a new site photo"
+        )
+    with Image.open(io.BytesIO(base64.b64decode(body.photo))) as im:
+        gps = photo_coordinates(im)
+    if gps and valid_pin(c.lat, c.lon):
+        require(
+            distance_m(*gps, c.lat, c.lon) <= completion_distance_limit(),
+            422,
+            "Check the repair location",
+        )
     key = uid()
     data = json.dumps(dict(note=note, photo=base64.b64encode(jpeg).decode())).encode()
     db.add(
@@ -398,7 +434,15 @@ async def decide(key: str, body: Decision, db=DB, u=AUTH):
     check.result = body.outcome
     check.decided = now()
     if body.outcome == "confirmed":
-        check.award = f"{c.id}:{c.episode}"
+        check.award = f"v2:{c.id}:{c.episode}"
+        db.add(
+            Workflow(
+                key=check.award,
+                kind="credit",
+                ref=c.id,
+                data=dict(check=check.id, points=POINTS),
+            )
+        )
     await flush(db)
     audit(
         db,

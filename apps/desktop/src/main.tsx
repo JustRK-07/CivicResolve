@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { CasePolicy } from "./Policy";
 import {
   OfficerMap,
   CaseLocation,
@@ -818,6 +819,7 @@ function Receipt({
           </div>
         </div>
       )}
+      <CasePolicy {...{ c, lang, r }} />
       <CaseThread c={c} lang={lang} r={r} role="citizen" />
       {!r.restricted && !r.hidden && (
         <Timeline
@@ -1377,7 +1379,10 @@ function Staff({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
               )}
               {r.state === "IN_PROGRESS" &&
                 !r.sla?.needs_update &&
-                !r.sla?.needs_review && <Finish c={c} r={r} lang={lang} />}
+                !r.sla?.needs_review &&
+                r.evidence_mode !== "officer_note" && (
+                  <Finish c={c} r={r} lang={lang} />
+                )}
               <details>
                 <summary>{k.evidence}</summary>
                 <StaffProof c={c} r={r}>
@@ -1418,6 +1423,7 @@ function Staff({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
                 </Drawer>
               )}
               <Passport c={c} r={r} lang={lang} />
+              <CasePolicy {...{ c, lang, r }} />
               <CaseThread c={c} lang={lang} r={r} role="staff" />
               {r.duplicate && !r.incident && r.state === "HUMAN_REVIEW" && (
                 <button onClick={() => c.action(r, "link")}>
@@ -3358,6 +3364,14 @@ function App() {
                   >
                     <FileCheck2 />
                     <span>{draftCompletion(c.current.draft).percent}%</span>
+                  </button>
+                )}
+                {c.catalog?.lab && !staff && (
+                  <button
+                    onClick={c.simulateOffline}
+                    aria-pressed={c.simulated}
+                  >
+                    {c.simulated ? j(lang, "online") : t[28]}
                   </button>
                 )}
                 <small className="connection">

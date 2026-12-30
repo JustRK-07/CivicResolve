@@ -158,6 +158,7 @@ async def catalog(db=DB, u=AUTH):
     ).all()
     return dict(
         pack=pack,
+        lab=os.getenv("MODE") == "development" and os.getenv("POLICY_LAB") == "1",
         items=[
             dict(
                 code=c.code,
@@ -165,6 +166,7 @@ async def catalog(db=DB, u=AUTH):
                 department=d.code,
                 hours=c.hours,
                 aliases=aliases(c.code),
+                questions=(c.policy_data or {}).get("questions", {}),
                 label=(c.policy_data or {}).get("subcategory", c.code),
             )
             for c, d in rows
@@ -467,6 +469,7 @@ async def review(ref: str, body: Confirm, db=DB, u=AUTH):
     c, _ = await authorized(db, u, ref)
     require(
         c.version == body.version
+        and not c.details.get("verification", {}).get("pending")
         and c.state in ("ASSIGNED", "HUMAN_REVIEW", "REOPENED"),
         409,
     )
