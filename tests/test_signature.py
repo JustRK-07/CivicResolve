@@ -271,3 +271,49 @@ async def test_protected_sync_and_passport_privacy(client):
         r["actor"] == "AI_SYSTEM" and r["run"] and not r["branches"]
         for r in response.json()
     )
+
+
+async def test_private_trace_exports_checks_and_distinct_deliveries(
+    client, monkeypatch
+):
+    import httpx
+
+    from services.api.app import telemetry
+    from services.api.app.graph import export, run_graph
+
+    row = await create(client, "water", "Central", "No water. Call 9876543210")
+    state = await run_graph(row["ref"], 1)
+    monkeypatch.setenv("LANGFUSE_BASE_URL", "http://127.0.0.1:3090")
+    monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "test")
+    monkeypatch.setenv("LANGFUSE_SECRET_KEY", "test")
+    monkeypatch.setenv("LANGFUSE_OTLP", "0")
+    batches = []
+
+    async def capture(self, url, *, auth, json):
+        batches.append(json["batch"])
+        return httpx.Response(200, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", capture)
+    await export(state)
+    for name in ["department_webhook", "notification"]:
+        await telemetry.export_action(
+            trace=row["trace"],
+            ref=row["ref"],
+            name=name,
+            event="assigned",
+            outcome="sent",
+            provider="local",
+        )
+    assert "9876543210" not in str(batches)
+    assert batches[1][0]["body"]["id"] != batches[2][0]["body"]["id"]
+    assert batches[0][1]["body"]["output"]["masked_count"] == 1
+
+    async def capture_otlp(host, pub, sec, body):
+        spans = body["resourceSpans"][0]["scopeSpans"][0]["spans"]
+        assert {"pii_check", "policy"} <= {s["name"] for s in spans}
+        assert "9876543210" not in str(body)
+        return True
+
+    monkeypatch.setenv("LANGFUSE_OTLP", "1")
+    monkeypatch.setattr(telemetry, "send_otlp", capture_otlp)
+    assert await export(state)

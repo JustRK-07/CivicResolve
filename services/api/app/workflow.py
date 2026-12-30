@@ -10,7 +10,7 @@ from pydantic import Field
 from sqlalchemy import select
 
 from .api import AUTH, DB, authorized
-from .db import Case, Category, Department, Event, User, Workflow, now, utc
+from .db import Audit, Case, Category, Department, Event, User, Workflow, now, utc
 from .domain import Input, audit, current, mapping, require
 from .privacy import mask
 from .updates import router
@@ -26,7 +26,7 @@ async def rows(db, c, kind):
     )
 
 
-async def signal(db, c, role, dept, kind):
+async def signal(db, c, role, dept, kind, extra: dict | None = None):
     if c.restricted:
         role = "reviewer"
     query = select(User.id).where(User.role == role, User.dept == dept)
@@ -38,16 +38,58 @@ async def signal(db, c, role, dept, kind):
                 owner=owner,
                 kind=kind,
                 trace=c.id,
-                payload=dict(ref=c.id, step=c.details.get("level", 0)),
+                payload=dict(
+                    ref=c.id,
+                    step=c.details.get("level", 0),
+                    **(extra or {}),
+                ),
             )
         )
 
 
+def task_state_hash(task, episode):
+    """Fingerprint the task progress state used to detect a hand-off loop."""
+    return hashlib.sha256(
+        json.dumps(
+            [task["status"], task.get("release"), episode], sort_keys=True
+        ).encode()
+    ).hexdigest()
+
+
+ESCALATION_KINDS = ("breach", "department_escalation", "mandatory_review")
+
+
 async def advance(db, c, at, dispute=False):
     from .actions import record, webhook
+    from .db import Action
 
     cat, dept = await mapping(db, c.pack, c.details)
     level = c.details.get("level", 0)
+    existing = set(
+        await db.scalars(
+            select(Action.kind).where(
+                Action.key.in_(
+                    [f"{c.id}:{c.episode}:{kind}" for kind in ESCALATION_KINDS]
+                )
+            )
+        )
+    )
+    derived = (
+        3
+        if "mandatory_review" in existing
+        else 2
+        if "department_escalation" in existing
+        else 1
+        if "breach" in existing
+        else 0
+    )
+    if derived > level:
+        level = derived
+        c.details = dict(
+            c.details,
+            level=level,
+            **({"needs_human_intervention": True} if level >= 3 else {}),
+        )
     if level >= 3 or not c.deadline or (not dispute and utc(at) < utc(c.deadline)):
         return
     windows = (cat.policy_data or {}).get("windows", [24, 12])
@@ -78,40 +120,96 @@ async def advance(db, c, at, dispute=False):
 
 
 async def start_tasks(db, c):
-    if c.details["category"] != "C003" or c.restricted:
+    from .coordination import FACTS, configured, work_needed
+
+    if c.restricted:
         return
-    for key, code, depends in (
-        ("water", "C003", None),
-        ("electric", "C009", None),
-        ("road", "C001", "water"),
-    ):
-        _, dept = await mapping(db, c.pack, dict(c.details, category=code))
+    proposed = work_needed(c.details["category"], c.details["description"])
+    if len(proposed) < 2:
+        return
+    teams = {}
+    for name, code in proposed.items():
+        cat, dept = await mapping(db, c.pack, dict(c.details, category=code))
+        if not cat.hidden and not cat.sensitive and dept.code not in teams.values():
+            teams[name] = dept.code
+    if len(teams) < 2:
+        return
+    primary = next(iter(teams))
+    verify = configured()
+    c.details = dict(c.details, linked_services=list(teams))
+    for name, dept in teams.items():
+        depends = (
+            next((n for n in ("water", "drainage") if n in teams), None)
+            if name == "road"
+            else None
+        )
+        pending = verify and name != primary
         data = dict(
-            name=key,
-            dept=dept.code,
+            name=name,
+            dept=dept,
+            owner=dept,
             depends=depends,
-            status="blocked" if depends else "ready",
+            primary=name == primary,
+            basis="Confirmed category" if name == primary else FACTS[name],
+            verification="pending" if pending else "rules",
+            status="proposed" if pending else "blocked" if depends else "ready",
             history=[],
             frozen=False,
             deadline=utc(c.deadline).isoformat(),
         )
-        db.add(Workflow(ref=c.id, key=c.id + ":task:" + key, kind="task", data=data))
-        if not depends:
-            await signal(db, c, "officer", dept.code, "task.ready")
-    audit(db, c, "AI_SYSTEM", "linked repairs created")
+        db.add(Workflow(ref=c.id, key=c.id + ":task:" + name, kind="task", data=data))
+        if data["status"] == "ready":
+            await signal(db, c, "officer", dept, "task.ready")
+    audit(db, c, "AI_SYSTEM", "linked repairs created", evidence=list(teams))
+
+
+async def authorize_task(db, c, t, source):
+    dep = t.data["depends"]
+    blocked = any(
+        row.data["name"] == dep and row.data["status"] not in ("done", "dismissed")
+        for row in await rows(db, c, "task")
+    )
+    t.data = dict(t.data, status="blocked" if blocked else "ready", verification=source)
+    if not blocked:
+        await signal(db, c, "officer", t.data["dept"], "task.ready")
+
+
+async def verify_tasks(db, c, check):
+    if c.restricted:
+        return
+    for t in await rows(db, c, "task"):
+        if t.data["status"] != "proposed":
+            continue
+        t.data = dict(
+            t.data, revision=t.data.get("revision", 0) + 1, verification=check["status"]
+        )
+        if t.data["name"] in check["confirmed"]:
+            await authorize_task(db, c, t, check["model"])
+    audit(
+        db,
+        c,
+        "AI_SYSTEM",
+        "department verification",
+        model=check["model"],
+        outcome=check["status"],
+        evidence=check["confirmed"],
+        attempts=check["attempts"],
+    )
 
 
 async def gate(db, c):
     require(not c.details.get("followup"), 409, "Complete policy questions first")
     require(
-        all(t.data["status"] == "done" for t in await rows(db, c, "task")),
+        all(
+            t.data["status"] in ("done", "dismissed") for t in await rows(db, c, "task")
+        ),
         409,
         "Complete linked work first",
     )
 
 
 class TaskChange(Input):
-    action: Literal["start", "finish", "transfer", "release"]
+    action: Literal["start", "finish", "transfer", "release", "approve", "dismiss"]
     department: str = ""
     reason: str = Field(default="", max_length=300)
     revision: int
@@ -131,6 +229,8 @@ async def inbox(db=DB, u=AUTH):
             Case.state.notin_(["CLOSED", "RESOLVED"]),
         )
     ):
+        if t.data["status"] in ("proposed", "dismissed") and u.role != "admin":
+            continue
         if u.role == "admin" or (
             u.dept == t.data["dept"]
             and (u.role == "department_head" or u.zone == c.details["zone"])
@@ -160,12 +260,34 @@ async def task(key: str, body: TaskChange, db=DB, u=AUTH):
             and u.zone == c.details["zone"]
         )
     )
-    require(body.revision == d.get("revision", 0) and d["status"] != "done", 409)
-    if body.action == "release":
+    require(
+        body.revision == d.get("revision", 0)
+        and d["status"] not in ("done", "dismissed"),
+        409,
+    )
+    if body.action in ("approve", "dismiss"):
+        legacy = (
+            body.action == "dismiss"
+            and "basis" not in d
+            and d["name"] in ("electric", "road")
+            and d["status"] in ("ready", "blocked")
+            and not d["frozen"]
+            and not d["history"]
+        )
+        require(
+            u.role == "admin" and (d["status"] == "proposed" or legacy) and body.reason
+        )
+        if body.action == "approve":
+            await authorize_task(db, c, t, "admin")
+            d = t.data
+        else:
+            d.update(status="dismissed", verification="admin")
+        d["review_reason"] = mask(body.reason).text
+    elif body.action == "release":
         require(senior and d["frozen"] and body.reason)
         d.update(frozen=False, release=body.revision)
     else:
-        require(not d["frozen"] and d["status"] != "blocked", 409)
+        require(not d["frozen"] and d["status"] not in ("blocked", "proposed"), 409)
         if body.action == "transfer":
             require(
                 body.reason
@@ -179,32 +301,36 @@ async def task(key: str, body: TaskChange, db=DB, u=AUTH):
                 ),
                 422,
             )
-            state = hashlib.sha256(
-                json.dumps(
-                    [d["status"], d.get("release"), c.episode], sort_keys=True
-                ).encode()
-            ).hexdigest()
+            state = task_state_hash(d, c.episode)
             loop = any(
                 h["from"] == body.department and h["state_hash"] == state
                 for h in d["history"]
             )
-            d["history"] = [
-                *d["history"],
-                {
-                    "from": d["dept"],
-                    "to": body.department,
-                    "reason": mask(body.reason).text,
-                    "at": now().isoformat(),
-                    "state_hash": state,
-                },
-            ]
-            d.update(dept=body.department, frozen=loop)
+            entry = {
+                "from": d["dept"],
+                "to": body.department,
+                "reason": mask(body.reason).text,
+                "at": now().isoformat(),
+                "state_hash": state,
+            }
+            d["history"] = [*d["history"], entry]
+            d.update(dept=body.department, owner=body.department, frozen=loop)
             await signal(
                 db,
                 c,
                 "department_head" if loop else "officer",
                 d["dept"],
                 "task.loop" if loop else "task.ready",
+                dict(
+                    task=d["name"],
+                    **{
+                        "from": entry["from"],
+                        "to": entry["to"],
+                        "state_hash": state,
+                    },
+                )
+                if loop
+                else None,
             )
         elif body.action == "start":
             require(d["status"] == "ready", 409)
@@ -212,14 +338,15 @@ async def task(key: str, body: TaskChange, db=DB, u=AUTH):
         else:
             require(d["status"] == "in_progress", 409)
             d["status"] = "done"
-            for other in await rows(db, c, "task"):
-                if other.data["depends"] == d["name"]:
-                    other.data = dict(
-                        other.data,
-                        status="ready",
-                        revision=other.data.get("revision", 0) + 1,
-                    )
-                    await signal(db, c, "officer", other.data["dept"], "task.ready")
+    if d["status"] in ("done", "dismissed"):
+        for other in await rows(db, c, "task"):
+            if other.data["depends"] == d["name"] and other.data["status"] == "blocked":
+                other.data = dict(
+                    other.data,
+                    status="ready",
+                    revision=other.data.get("revision", 0) + 1,
+                )
+                await signal(db, c, "officer", other.data["dept"], "task.ready")
     t.data = dict(d, revision=body.revision + 1)
     audit(
         db,
@@ -227,12 +354,17 @@ async def task(key: str, body: TaskChange, db=DB, u=AUTH):
         u.id,
         "task loop frozen" if d["frozen"] else "task " + body.action,
         evidence=[key],
+        task=d["name"],
+        frozen=d["frozen"],
+        rationale=mask(body.reason).text
+        if body.reason
+        else "Linked task " + body.action,
     )
     return t.data
 
 
 class Clock(Input):
-    hours: Literal[6, 24, 0]
+    hours: Literal[6, 24, 336, 0]
 
 
 @router.post("/packs/clock")
@@ -242,14 +374,27 @@ async def tick(body: Clock, db=DB, u=AUTH):
         and os.getenv("POLICY_LAB") == "1"
         and os.getenv("MODE") == "development"
     )
+    from .actions import remind_if_due
+
+    if body.hours:
+        db.add(
+            Audit(
+                actor=u.id,
+                trace="lab-clock",
+                decision=dict(reason="simulated time", hours=body.hours),
+            )
+        )
     for c in await db.scalars(
         select(Case)
-        .where(
-            Case.pack == await current(db), Case.state.notin_(["CLOSED", "RESOLVED"])
-        )
+        .where(Case.pack == await current(db), Case.state != "CLOSED")
         .with_for_update()
     ):
-        if c.details.get("policy_version") in ("V2", "V3", "V4"):
+        if c.state == "RESOLVED":
+            if not c.details.get("reminded"):
+                hours = c.details.get("reminder_hours", 0) + body.hours
+                c.details = dict(c.details, reminder_hours=hours)
+                await remind_if_due(db, c, now() + timedelta(hours=hours))
+        elif c.details.get("policy_version") in ("V2", "V3", "V4"):
             at = max(
                 now(), utc(c.created) + timedelta(hours=c.details.get("demo_hours", 0))
             ) + timedelta(hours=body.hours)
@@ -263,6 +408,19 @@ async def tick(body: Clock, db=DB, u=AUTH):
 @router.get("/hotspots")
 async def hotspots(db=DB, u=AUTH):
     require(u.role in ("officer", "supervisor", "admin", "district", "department_head"))
+    # Only the lab timeline advances. Never rewrite case or evidence timestamps.
+    ticks = []
+    if os.getenv("POLICY_LAB") == "1" and os.getenv("MODE") == "development":
+        ticks = [
+            (utc(a.created), a.decision["hours"])
+            for a in await db.scalars(select(Audit).where(Audit.trace == "lab-clock"))
+        ]
+
+    def event_time(at):
+        return utc(at) + timedelta(
+            hours=sum(hours for stamp, hours in ticks if stamp <= utc(at))
+        )
+
     groups = {}
     query = (
         select(Case, Department)
@@ -299,11 +457,13 @@ async def hotspots(db=DB, u=AUTH):
         )
         dates = {}
         for ref, at in repairs:
+            at = event_time(at)
             dates[ref] = max(at, dates.get(ref, at))
         recurring = any(
             a.id in dates
             and a.state in ("CLOSED", "RESOLVED", "REOPENED")
-            and utc(b.created) - utc(dates[a.id]) >= timedelta(days=14)
+            and a.id != b.id
+            and event_time(b.created) - dates[a.id] >= timedelta(days=14)
             and (not b.incident or a.incident != b.incident)
             for a in cases
             for b in cases
@@ -315,8 +475,14 @@ async def hotspots(db=DB, u=AUTH):
                 zone=zone,
                 category=category,
                 recurring=recurring,
+                simulated=bool(ticks),
                 cases=[
-                    dict(ref=c.id, at=c.created, repair=dates.get(c.id), state=c.state)
+                    dict(
+                        ref=c.id,
+                        at=event_time(c.created),
+                        repair=dates.get(c.id),
+                        state=c.state,
+                    )
                     for c in cases
                 ],
                 recommendation="Possible repeat failure. Field inspection required."

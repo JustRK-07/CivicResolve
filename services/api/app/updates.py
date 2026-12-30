@@ -10,7 +10,7 @@ from .api import AUTH, DB
 from .db import Audit, Case, Category, Current, Department, Outbox, Pack, Revision, utc
 from .domain import Input, audit, current, mapping, require
 from .notification import enqueue_alert
-from .policy_pack import load, missing
+from .policy_pack import load, missing, snapshots
 
 router = APIRouter(prefix="/api/v1")
 
@@ -42,7 +42,8 @@ async def revisions(db=DB, u=AUTH):
     return dict(
         pack=pack,
         version=rev.version if rev else "V1",
-        enabled=os.getenv("POLICY_LAB") == "1",
+        enabled=os.getenv("POLICY_LAB") == "1" and os.getenv("MODE") == "development",
+        snapshots=snapshots(),
         log=[dict(at=r.created, **r.decision) for r in rows],
     )
 
@@ -149,6 +150,8 @@ async def change(db, u, body, apply):
                     days=new.hours // 24,
                     previous_days=before.hours // 24,
                     due=due,
+                    evidence_mode=meta.get("evidence", "original"),
+                    escalation_hours=meta.get("windows", [24, 12]),
                     missing=questions,
                     review=meta.get("review", not new.eligible),
                 )
@@ -180,24 +183,28 @@ async def change(db, u, body, apply):
             followup=missing(meta, c.details.get("answers", {})),
             policy_version=body.version,
         )
+        from .coordination import SERVICES
         from .workflow import rows, signal
 
         for task in await rows(db, c, "task"):
             data = task.data
-            if data["status"] == "done":
+            if data["status"] in ("done", "dismissed"):
                 continue
-            service = {"road": "C001", "water": "C003", "electric": "C009"}[
-                data["name"]
-            ]
+            service = SERVICES[data["name"]]
             route = cats[service, c.details["zone"]]
             destination = (await db.get(Department, route.department)).code
             task.data = dict(
                 data,
                 dept=destination,
+                owner=destination,
                 revision=data.get("revision", 0) + 1,
                 deadline=c.deadline.isoformat(),
             )
-            if not c.restricted and data["status"] == "ready":
+            if (
+                not c.restricted
+                and not data.get("frozen")
+                and data["status"] == "ready"
+            ):
                 await signal(db, c, "officer", destination, "task.ready")
         c.version += 1
         if (
@@ -261,7 +268,7 @@ def clean_answers(meta, answers, previous):
     from .policy_pack import valid
     from .privacy import mask
 
-    values = dict(previous)
+    values = dict(previous or {})
     for key, value in answers.items():
         f = meta.get("questions", {}).get(key)
         require(f and valid(f, value), 422, "Invalid policy answer")
@@ -274,9 +281,22 @@ class Probe(Input):
 
 
 @router.post("/packs/check-input")
-async def probe(body: Probe, u=AUTH):
+async def probe(body: Probe, db=DB, u=AUTH):
     from .guard import simulate
 
     require(u.role == "admin")
     require(len(body.text) <= 2000, 422)
-    return simulate(body.text)
+    result = simulate(body.text)
+    if result["blocked"]:
+        db.add(
+            Audit(
+                trace="instruction-screening",
+                actor=u.id,
+                decision=dict(
+                    reason="injection_blocked",
+                    action="injection_blocked",
+                    scope="admin_probe",
+                ),
+            )
+        )
+    return result

@@ -451,19 +451,16 @@ async def complete(ref: str, body: Finish, db=DB, u=AUTH):
         422,
         "Use a new after photo",
     )
+    require(
+        not await db.scalar(select(Completion.id).where(Completion.digest == digest)),
+        422,
+        "Photo already used",
+    )
     pending = False
     if mode == "before_after":
         from .inspection import classify
 
         pending = await classify(db, c, body, jpeg, before, mismatch) != "Matched"
-    require(
-        pending
-        or not await db.scalar(
-            select(Completion.id).where(Completion.digest == digest)
-        ),
-        422,
-        "Photo already used",
-    )
     db.add(
         Completion(
             lat=body.lat,

@@ -34,7 +34,10 @@ async def seed():
         for i, (code, problem) in enumerate(
             [
                 ("C001", "Pothole near the market"),
-                ("C003", "Burst pipeline near the junction"),
+                (
+                    "C003",
+                    "Burst water pipeline near the junction. Road damaged. Streetlight broken.",
+                ),
                 ("C004", "पाणी येत नाही"),
             ]
         ):
@@ -85,7 +88,9 @@ async def worker(processes):
 def main():
     from scripts.judge_demo import configure
 
-    for port in (4180, 8750):
+    web_port = int(os.getenv("LAB_WEB_PORT", "4180"))
+    api_port = int(os.getenv("LAB_API_PORT", "8750"))
+    for port in (web_port, api_port):
         with socket.socket() as sock:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             sock.bind(("127.0.0.1", port))
@@ -93,12 +98,23 @@ def main():
         configure(folder, monitor=Path(".env.judges").exists())
         os.environ.update(
             POLICY_LAB="1",
-            PORT="4180",
-            SITE_API_PORT="8750",
+            PORT=str(web_port),
+            SITE_API_PORT=str(api_port),
             SITE_INBOX=folder + "/site.db",
             ORCH_LLM_URL="",
             DEMO_PASSWORD=secrets.token_urlsafe(12),
         )
+        if os.getenv("LAB_LOCAL_TRACES") == "1":
+            from dotenv import dotenv_values
+
+            env = dotenv_values(".env")
+            os.environ.update(
+                LANGFUSE_HOST="http://127.0.0.1:3090",
+                LANGFUSE_PUBLIC_KEY=env.get("LANGFUSE_PUBLIC_KEY") or "",
+                LANGFUSE_SECRET_KEY=env.get("LANGFUSE_SECRET_KEY") or "",
+                LANGFUSE_PUBLIC_DEMO="0",
+                LANGFUSE_OTLP="0",
+            )
         if not Path("apps/desktop/dist/index.html").exists():
             raise SystemExit("Build desktop first")
         subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], check=True)
@@ -115,20 +131,24 @@ def main():
                         "--host",
                         "127.0.0.1",
                         "--port",
-                        "8750",
+                        str(api_port),
                         "--no-access-log",
                     ]
                 )
             )
             processes.append(subprocess.Popen(["node", "apps/site/server.mjs"]))
-            target = Path(".cache/policy-login")
+            target = Path(
+                ".cache/policy-login"
+                if web_port == 4180
+                else f".cache/policy-login-{web_port}"
+            )
             target.parent.mkdir(exist_ok=True)
             with os.fdopen(
                 os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w"
             ) as f:
                 f.write(os.environ["DEMO_PASSWORD"] + "\n")
             print(
-                "http://127.0.0.1:4180/app/ • accounts admin, citizen, officer_d021, reviewer_d021 • password in .cache/policy-login",
+                f"http://127.0.0.1:{web_port}/app/ • accounts admin, citizen, officer_d021, reviewer_d021 • password in {target}",
                 flush=True,
             )
             asyncio.run(worker(processes))

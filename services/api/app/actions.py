@@ -71,6 +71,7 @@ async def status(db, c, state, actor="AI_SYSTEM"):
             awaiting_confirmation=True,
             confirmation_due=(now() + timedelta(hours=24)).isoformat(),
             reminded=False,
+            reminder_hours=0,
         )
     elif state == "CLOSED":
         c.details = dict(c.details, awaiting_confirmation=False)
@@ -88,12 +89,17 @@ async def status(db, c, state, actor="AI_SYSTEM"):
 
 
 async def record(db, c, kind, payload, actor="AI_SYSTEM", notify=True):
+    key = f"{c.id}:{c.episode}:{kind}" + (
+        f":{c.version}" if kind in ("delay_update", "admin_review") else ""
+    )
+    existing = await db.scalar(select(Action).where(Action.key == key))
+    if existing:
+        return existing
     a = Action(
         id=uid(),
         ref=c.id,
         kind=kind,
-        key=f"{c.id}:{c.episode}:{kind}"
-        + (f":{c.version}" if kind in ("delay_update", "admin_review") else ""),
+        key=key,
         payload=payload,
     )
     db.add(a)
@@ -430,6 +436,22 @@ async def reserve():
         return [r.id for r in rows]
 
 
+async def remind_if_due(db, c, at):
+    if (
+        c.details.get("confirmation_due")
+        and c.details["confirmation_due"] <= utc(at).isoformat()
+        and not c.details.get("reminded")
+    ):
+        c.details = dict(c.details, reminded=True)
+        await enqueue_notification(db, c, "confirmation_reminder")
+        audit(db, c, "AI_SYSTEM", "confirmation reminder")
+        if c.details.get("urgency") == "high":
+            from .workflow import signal
+
+            _, dept = await mapping(db, c.pack, c.details)
+            await signal(db, c, "supervisor", dept.code, "silent.urgent")
+
+
 async def scan(at=None):
     at = at or now()
     async with sessions.begin() as db:
@@ -463,19 +485,7 @@ async def scan(at=None):
             .where(Case.pack == await current(db), Case.state == "RESOLVED")
             .with_for_update(skip_locked=True)
         ):
-            if (
-                c.details.get("confirmation_due")
-                and c.details["confirmation_due"] <= utc(at).isoformat()
-                and not c.details.get("reminded")
-            ):
-                c.details = dict(c.details, reminded=True)
-                await enqueue_notification(db, c, "confirmation_reminder")
-                audit(db, c, "AI_SYSTEM", "confirmation reminder")
-                if c.details.get("urgency") == "high":
-                    from .workflow import signal
-
-                    _, dept = await mapping(db, c.pack, c.details)
-                    await signal(db, c, "supervisor", dept.code, "silent.urgent")
+            await remind_if_due(db, c, at)
         expired = select(Vault.id).where(Vault.expires <= at)
 
         await db.execute(update(Chat).where(Chat.vault.in_(expired)).values(vault=None))

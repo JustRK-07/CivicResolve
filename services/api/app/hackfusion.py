@@ -86,14 +86,22 @@ def unpack(folder):
                 eligible=a,
                 hours=int(days) * 24,
                 policy_data={
-                    k: r[k]
-                    for k in (
-                        "category",
-                        "subcategory",
-                        "responsible_department",
-                        "default_assignee",
-                        "default_priority",
-                    )
+                    "version": "V1",
+                    "department_id": d,
+                    "review": s or h or not a,
+                    "questions": {},
+                    "evidence": "original",
+                    "windows": [24, 12],
+                    **{
+                        k: r[k]
+                        for k in (
+                            "category",
+                            "subcategory",
+                            "responsible_department",
+                            "default_assignee",
+                            "default_priority",
+                        )
+                    },
                 },
             )
     for r, line in rows(

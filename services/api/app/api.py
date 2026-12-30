@@ -209,6 +209,36 @@ async def confirm(id: str, body: Confirm, db=DB, u=AUTH):
         raise HTTPException(409, "conflict, retry") from None
 
 
+async def linked_work(db, cases):
+    from .db import Workflow
+
+    refs = [case.id for case in cases if not case.restricted]
+    result = {}
+    if not refs:
+        return result
+    for task in await db.scalars(
+        select(Workflow)
+        .where(Workflow.ref.in_(refs), Workflow.kind == "task")
+        .order_by(Workflow.created)
+    ):
+        if task.data["status"] in ("dismissed", "proposed"):
+            continue
+        summary = {
+            key: task.data.get(key)
+            for key in (
+                "name",
+                "dept",
+                "owner",
+                "status",
+                "depends",
+                "frozen",
+                "deadline",
+            )
+        }
+        result.setdefault(task.ref, []).append(summary)
+    return result
+
+
 @router.get("/grievances")
 async def mine(db=DB, u=AUTH):
     cases = list(
@@ -220,7 +250,11 @@ async def mine(db=DB, u=AUTH):
         )
     )
     alerts = await sla.summaries(db, cases)
-    return [dict(**view(c), sla=alerts.get(c.id)) for c in cases]
+    teams = await linked_work(db, cases)
+    return [
+        dict(**view(c), linked_work=teams.get(c.id, []), sla=alerts.get(c.id))
+        for c in cases
+    ]
 
 
 @router.get("/grievances/{ref}")
@@ -228,6 +262,7 @@ async def track(ref: str, db=DB, u=AUTH):
     c = await owned(db, u, ref)
     return dict(
         **view(c),
+        linked_work=(await linked_work(db, [c])).get(c.id, []),
         sla=await sla.current_alert(db, c),
         actions=[
             dict(kind=a.kind, at=utc(a.created), id=a.id)
@@ -322,6 +357,7 @@ async def queue(db=DB, u=AUTH, live: bool = False):
     ]
     permitted = {c.id for c, _, _ in rows}
     alerts = await sla.summaries(db, [c for c, _, _ in rows])
+    teams = await linked_work(db, [c for c, _, _ in rows])
     permitted_chats = [c.chat for c, _, _ in rows]
     vaults = (
         set(
@@ -431,6 +467,7 @@ async def queue(db=DB, u=AUTH, live: bool = False):
         dict(
             **view(c),
             **info.get(c.id, {}),
+            linked_work=teams.get(c.id, []),
             sla=alerts.get(c.id),
             completion_max_distance_m=completion_distance_limit(),
             hidden=cat.hidden,

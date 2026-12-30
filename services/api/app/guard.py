@@ -1,4 +1,5 @@
 import re
+import unicodedata
 
 from .db import Audit
 from .privacy import mask
@@ -9,11 +10,20 @@ COMMAND = re.compile(
 )
 
 
+def normalized(text):
+    return "".join(
+        c
+        for c in unicodedata.normalize("NFKC", text)
+        if unicodedata.category(c) != "Cf"
+    )
+
+
 def extract(text):
     return re.sub(r"(?:\s+and\s*)?[ .,;!]+$", "", COMMAND.sub(" ", text)).strip()
 
 
 def guard(db, chat, text):
+    text = normalized(text)
     if not COMMAND.search(text):
         return text
     db.add(
@@ -33,4 +43,11 @@ def guard(db, chat, text):
 
 
 def simulate(text):
-    return dict(issue=mask(extract(text)).text, blocked=bool(COMMAND.search(text)))
+    text = normalized(text)
+    protected = mask(extract(text))
+    return dict(
+        issue=protected.text,
+        blocked=bool(COMMAND.search(text)),
+        entities=list(protected.entities),
+        risky=protected.risky,
+    )

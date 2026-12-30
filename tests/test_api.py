@@ -176,6 +176,7 @@ async def test_graph(client):
 
     r = await run_graph(a["ref"], 1, reader=fail)
     assert r["decision"] == "MANUAL"
+    assert r["reason"] == "incomplete_checks"
     assert (await run_graph(a["ref"], 1))["run"] == r["run"]
     b = await create(client, "harassment")
     assert "retrieval" not in await run_graph(b["ref"], 1)

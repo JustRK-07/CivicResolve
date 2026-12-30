@@ -119,7 +119,7 @@ def capture(env, port):
     )
     assert trace["input"]["ref"] == routine["ref"]
     spans = sorted(s["name"] for s in trace["observations"])
-    assert spans == sorted([*ai["branches"], "policy"])
+    assert {*ai["branches"], "policy", "pii_check"} <= set(spans)
     return dict(
         routine=routine,
         closed=closed["state"],

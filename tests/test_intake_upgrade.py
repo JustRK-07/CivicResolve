@@ -1639,3 +1639,42 @@ async def test_picker_metadata_and_existing_pin(client):
         await client.put(f"intake/sessions/{outside}/evidence", json=body)
     ).json()
     assert rejected["complete"] and rejected["geotag"] is None
+
+
+@needs_datasets
+async def test_complete_turn_pii_policy_and_private_trace(client):
+    from services.api.app.graph import run_graph
+
+    await activate(DATASETS, seed=True)
+    try:
+        await login(client)
+        chat, state = await session(
+            client,
+            "Water leak in Nanded affecting 5 people. Call 9876543210 or test@example.invalid",
+        )
+        d = state["draft"]
+        assert d["policy_version"] == "V1"
+        assert set(d["entities"]) == {"[PHONE_1]", "[EMAIL_1]"}
+        assert "9876543210" not in str(state)
+        assert "test@example.invalid" not in str(await events_for(client, chat))
+        receipt = (
+            (
+                await client.post(
+                    f"intake/sessions/{chat}/confirm",
+                    json=dict(
+                        version=state["version"], operation=str(uuid4()), confirm=True
+                    ),
+                )
+            )
+            .raise_for_status()
+            .json()
+        )
+        assert receipt["masked_count"] == 2
+        result = await run_graph(receipt["ref"], 1)
+        assert result["privacy"]["value"]["masked_count"] == 2
+        assert result["policy_version"] == "V1"
+        assert result["decision"] == d["policy_gate"]
+        assert "9876543210" not in str(result)
+        assert "test@example.invalid" not in str(result)
+    finally:
+        await activate(seed=True)

@@ -1,4 +1,5 @@
 x-ml-env: &ml-env
+  POLICY_LAB: ${POLICY_LAB:-1}
   MODEL_VERSION: ${MODEL_VERSION}
   E5_PATH: ${E5_PATH:-/app/models/multilingual-e5-base}
   E5_VERSION: ${E5_VERSION:-}
@@ -16,10 +17,12 @@ services:
         INSTALL_ML: "1"
     volumes:
       - ./Datasets:/pack:ro
+      - ./Datasets:/app/Datasets:ro
+      - ./HackFusion_Policy_Updates:/app/HackFusion_Policy_Updates:ro
       - ./artifacts:/app/artifacts:ro
       - ./models:/app/models:ro
     environment: *ml-env
-    command: sh -ec 'alembic upgrade head && python -m services.api.app.importer /pack --seed && exec uvicorn services.api.app.main:app --host 0.0.0.0 --no-access-log'
+    command: sh -ec 'alembic upgrade head && python -m services.api.app.importer /pack --seed --preserve-policy && exec uvicorn services.api.app.main:app --host 0.0.0.0 --no-access-log'
   worker:
     build:
       context: .

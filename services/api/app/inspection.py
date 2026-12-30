@@ -4,29 +4,47 @@ import base64
 import hashlib
 import io
 import json
+import math
+from statistics import median
 from typing import Literal
 
 from PIL import Image, ImageFilter, ImageStat
 from sqlalchemy import select
 
 from .api import AUTH, DB, authorized
-from .db import Completion, Workflow
+from .db import Workflow
 from .domain import Input, audit, completion_distance_limit, require
 from .geo import distance_m, valid_pin
 from .privacy import seal, unseal
 from .updates import router
 
+# Low-frequency 2-D DCT. Retain the original gradient hashes for older uploads.
+_BASIS = tuple(
+    tuple(math.cos((2 * x + 1) * k * math.pi / 64) for x in range(32)) for k in range(8)
+)
 
-def hashes(jpeg):
+
+def perceptual_hash(patch):
+    pixels = patch.resize((32, 32)).tobytes()
+    columns = [
+        tuple(math.sumprod(pixels[i : i + 32], wave) for i in range(0, 1024, 32))
+        for wave in _BASIS
+    ]
+    ac = [round(math.sumprod(col, wave), 5) for col in columns for wave in _BASIS][1:]
+    midpoint = median(ac)
+    return sum(1 << i for i, value in enumerate(ac) if value > midpoint)
+
+
+def hashes(jpeg, perceptual=None):
     result = []
     with Image.open(io.BytesIO(jpeg)) as image:
         grey = image.convert("L")
         w, h = grey.size
         for frac in (0, 0.05, 0.1, 0.15, 0.2, 0.25):
-            patch = grey.crop(
-                (w * frac, h * frac, w * (1 - frac), h * (1 - frac))
-            ).resize((9, 8))
-            data = list(patch.tobytes())
+            patch = grey.crop((w * frac, h * frac, w * (1 - frac), h * (1 - frac)))
+            if perceptual is not None:
+                perceptual.append(perceptual_hash(patch))
+            data = list(patch.resize((9, 8)).tobytes())
             result.append(
                 sum(
                     1 << (8 * y + x)
@@ -73,25 +91,26 @@ async def classify(db, c, body, jpeg, before, mismatch):
         except Exception:
             stamp = ""
     digest = hashlib.sha256(jpeg).hexdigest()
-    bits, weak = hashes(jpeg)
+    phashes = []
+    bits, weak = hashes(jpeg, phashes)
     minimum = 64
     for prior in await db.scalars(select(Workflow).where(Workflow.kind == "photo")):
-        minimum = min(minimum, compare(bits, prior.data["bits"]))
-    for photo in before:
         minimum = min(
             minimum,
-            compare(bits, hashes(unseal(photo.encrypted, c.chat + photo.digest))[0]),
+            compare(bits, prior.data["bits"]),
+            compare(phashes, prior.data.get("phashes", [])),
         )
+    for photo in before:
+        previous = []
+        gradients, _ = hashes(unseal(photo.encrypted, c.chat + photo.digest), previous)
+        minimum = min(minimum, compare(bits, gradients), compare(phashes, previous))
     if coords and valid_pin(c.lat, c.lon):
         mismatch = (
             mismatch or distance_m(*coords, c.lat, c.lon) > completion_distance_limit()
         )
-    duplicate = await db.scalar(
-        select(Completion.id).where(Completion.digest == digest)
-    )
     verdict = (
         "Suspicious"
-        if duplicate or minimum <= 5 or mismatch
+        if minimum <= 5 or mismatch
         else "Uncertain"
         if not coords or not stamp or weak or not valid_pin(c.lat, c.lon) or not before
         else "Matched"
@@ -114,6 +133,7 @@ async def classify(db, c, body, jpeg, before, mismatch):
             key=key,
             data=dict(
                 bits=bits,
+                phashes=phashes,
                 digest=digest,
                 metadata=base64.b64encode(seal(raw, key)).decode(),
                 **info,

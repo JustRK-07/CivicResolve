@@ -120,26 +120,36 @@ async def mapping(db, pack, data):
     return row
 
 
-def policy(cat, d, verified=False):
+def policy_result(cat, d, verified=False):
     if cat.hidden or cat.sensitive or d.get("risk", True):
-        return "RESTRICTED"
-    if (
-        (cat.policy_data or {}).get("review")
-        or d.get("followup")
-        or d["urgency"] in ("high", "unknown")
-        or not d.get("affected")
-        or cat.code == "other"
-        or d.get("photo_unresolved")
-        or (cat.policy_data and d.get("confidence", 0) < 0.9)
-    ):
-        return "MANUAL"
+        return "RESTRICTED", "protected_review"
+    checks = (
+        ((cat.policy_data or {}).get("review"), "policy_requires_review"),
+        (d.get("followup"), "missing_policy_answers"),
+        (d["urgency"] in ("high", "unknown"), "urgency_review"),
+        (not d.get("affected"), "missing_impact"),
+        (cat.code == "other", "unclassified"),
+        (d.get("photo_unresolved"), "unverified_photo"),
+        (cat.policy_data and d.get("confidence", 0) < 0.9, "low_confidence"),
+    )
+    for required, reason in checks:
+        if required:
+            return "MANUAL", reason
     if (
         cat.eligible
         and cat.code in ("receipt", "C028")
         and d.get("confidence", 0) >= 0.9
     ):
-        return "RESOLVE" if verified else "MOCK_ONLY"
-    return "ASSIGN"
+        return (
+            ("RESOLVE", "verified")
+            if verified
+            else ("MOCK_ONLY", "verification_required")
+        )
+    return "ASSIGN", "department_assignment"
+
+
+def policy(cat, d, verified=False):
+    return policy_result(cat, d, verified)[0]
 
 
 async def scoped_chat(db, u, id, *, finalize=False):
@@ -255,6 +265,7 @@ def view(c):
         episode=c.episode,
         trace=c.trace,
         restricted=c.restricted,
+        masked_count=len(c.details.get("entities") or []),
     )
     for key in (
         "evidence_mode",
@@ -264,6 +275,7 @@ def view(c):
         "needs_human_intervention",
         "verification",
         "awaiting_confirmation",
+        "reminded",
     ):
         if key in c.details:
             data[key] = c.details[key]
@@ -336,7 +348,7 @@ async def edit(db, u, chat, d, *, estimate=None):
     )
     pack = await current(db)
     from .guard import guard
-    from .policy_pack import missing
+    from .policy_pack import category_version, missing
     from .updates import clean_answers
 
     d = d.model_copy(update={"description": guard(db, chat, d.description)})
@@ -347,9 +359,10 @@ async def edit(db, u, chat, d, *, estimate=None):
     apply_location(data, zones)
     cat, _ = await mapping(db, pack, data)
     meta = cat.policy_data or {}
+    version = category_version(meta)
     if chat.draft.get("photo_unresolved") and cat.code == chat.draft.get("category"):
         data["photo_unresolved"] = True
-    if meta.get("version"):
+    if version:
         saved = (
             chat.draft.get("answers", {})
             if chat.draft.get("category") == cat.code
@@ -359,7 +372,7 @@ async def edit(db, u, chat, d, *, estimate=None):
         data.update(
             answers=values,
             followup=missing(meta, values),
-            policy_version=meta["version"],
+            policy_version=version,
         )
     if d.assisted:
         import base64
@@ -404,7 +417,13 @@ async def edit(db, u, chat, d, *, estimate=None):
         or bool(flagged)
         or cat.hidden
         or cat.sensitive,
-        entities=list(protected.entities) or chat.draft.get("entities", []),
+        entities=list(
+            dict.fromkeys(
+                tag
+                for tag in [*(chat.draft.get("entities") or []), *protected.entities]
+                if tag in protected.text[:2000]
+            )
+        ),
         confidence=1.0
         if (exact and cat.code == "receipt")
         or (
@@ -433,6 +452,7 @@ async def edit(db, u, chat, d, *, estimate=None):
         )
     if estimate:
         data["urgency_estimate"] = estimate
+    data["policy_gate"] = policy(cat, data)
     if d.consent and protected.entities and not cat.hidden:
         v = Vault(
             owner=u.id,
@@ -500,13 +520,14 @@ async def submit(db, u, chat, d, sync_fp=None):
         "Describe the issue",
     )
     cat, _ = await mapping(db, chat.pack, chat.draft)
-    from .policy_pack import missing
+    from .policy_pack import category_version, missing
 
     meta = cat.policy_data or {}
-    if meta.get("version"):
+    version = category_version(meta)
+    if version:
         chat.draft = dict(
             chat.draft,
-            policy_version=meta["version"],
+            policy_version=version,
             followup=missing(meta, chat.draft.get("answers", {})),
         )
     rule = policy(cat, chat.draft)

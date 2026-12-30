@@ -16,6 +16,150 @@ def check(ok, msg):
         raise ValueError(msg)
 
 
+SNAPSHOT_TITLES = {
+    "V1": "Original baseline",
+    "V2": "Local rules and routing",
+    "V3": "Field questions and evidence",
+    "V4": "Full catalog and escalation",
+}
+SNAPSHOT_EXAMPLES = ("C001", "C004", "C017")
+
+
+def category_version(meta):
+    """Return the effective snapshot label for a category policy row."""
+    if not meta:
+        return None
+    if meta.get("version"):
+        return str(meta["version"])
+    # Older V1 packs stored before snapshot metadata was added.
+    if meta.get("category") and meta.get("default_priority"):
+        return "V1"
+    return None
+
+
+def _csv_rows(path, required):
+    with path.open(encoding="utf-8-sig", newline="") as handle:
+        reader = csv.DictReader(handle)
+        columns = reader.fieldnames or []
+        check(set(required.split()) <= set(columns), path.name + ": missing columns")
+        return list(reader)
+
+
+def _snapshot_example(row, names, local, version):
+    code = row["category_id"]
+    override = local.get((code, "Nanded")) if version != "V1" else None
+    dept = (override or {}).get("department_id") or row["responsible_department_id"]
+    sla = int((override or {}).get("sla_days") or row["sla_days"])
+    sensitive = row["sensitive"] == "True"
+    hidden = row["identity_hiding"] == "True"
+    auto = row["auto_resolution_allowed"] == "True"
+    review_local = (override or {}).get("require_review") == "True"
+    required = [
+        field for field in (row.get("required_fields") or "").split("|") if field
+    ]
+    windows = [
+        int(value) for value in (row.get("escalation_hours") or "24|12").split("|")
+    ]
+    return dict(
+        code=code,
+        label=row["subcategory"],
+        category=row["category"],
+        zone="Nanded",
+        department=dept,
+        department_name=names.get(dept, dept),
+        sla_days=sla,
+        required_fields=required,
+        evidence_mode=row.get("evidence_mode") or "original",
+        escalation_hours=windows,
+        sensitive=sensitive,
+        identity_hiding=hidden,
+        review=sensitive or hidden or not auto or review_local,
+    )
+
+
+def snapshot_summary(version, root=None):
+    """Read one participant snapshot for display without touching the database."""
+    check(version in SNAPSHOT_TITLES, "unknown snapshot")
+    base = Path(root or os.getenv("POLICY_ROOT", "HackFusion_Policy_Updates"))
+    folder = Path("Datasets") if version == "V1" else base / version
+    if version == "V1":
+        departments = _csv_rows(
+            folder / "department_directory.csv",
+            "department_id department_name jurisdiction_mapping is_real_contact",
+        )
+        categories = _csv_rows(
+            folder / "grievance_category_master.csv",
+            "category_id category subcategory responsible_department_id "
+            "responsible_department sla_days sensitive identity_hiding "
+            "auto_resolution_allowed",
+        )
+        local = {}
+        field_rows = []
+    else:
+        departments = _csv_rows(
+            folder / "department_directory.csv",
+            "department_id department_name jurisdiction_mapping is_real_contact",
+        )
+        categories = _csv_rows(
+            folder / "grievance_category_master.csv",
+            "category_id category subcategory responsible_department_id "
+            "responsible_department sla_days sensitive identity_hiding "
+            "auto_resolution_allowed required_fields",
+        )
+        local = {
+            (row["category_id"], row["taluka"]): row
+            for row in _csv_rows(
+                folder / "local_rules.csv",
+                "category_id taluka department_id sla_days require_review",
+            )
+        }
+        field_rows = _csv_rows(folder / "fields.csv", "field_id prompt type constraint")
+    names = {row["department_id"]: row["department_name"] for row in departments}
+    by_code = {row["category_id"]: row for row in categories}
+    fields = [
+        dict(
+            id=row["field_id"],
+            prompt=row["prompt"],
+            type=row["type"],
+            constraint=row["constraint"],
+        )
+        for row in field_rows
+    ]
+    examples = [
+        _snapshot_example(by_code[code], names, local, version)
+        for code in SNAPSHOT_EXAMPLES
+        if code in by_code
+    ]
+    return dict(
+        version=version,
+        title=SNAPSHOT_TITLES[version],
+        source="Datasets"
+        if version == "V1"
+        else f"HackFusion_Policy_Updates/{version}",
+        departments=len(departments),
+        categories=len(categories),
+        local_rules=len(local),
+        fields=len(fields),
+        all_fields=fields,
+        protected_categories=sum(
+            1
+            for row in categories
+            if row["sensitive"] == "True" or row["identity_hiding"] == "True"
+        ),
+        examples=examples,
+    )
+
+
+def snapshots(root=None):
+    result = []
+    for version in SNAPSHOT_TITLES:
+        try:
+            result.append(snapshot_summary(version, root))
+        except (OSError, ValueError, KeyError, csv.Error):
+            continue
+    return result
+
+
 def valid(field, value):
     kind = field["type"]
     rule = field["constraint"]

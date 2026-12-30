@@ -3,7 +3,7 @@
 import json
 import os
 from datetime import datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 
@@ -234,8 +234,9 @@ async def export_action(
     if not (host and pub and sec):
         return
     now = datetime.now().astimezone().isoformat()
-    raw = ref.replace("CR-", "").replace("-", "")
-    span_id = UUID(raw[:32].ljust(32, "0")).hex[:16]
+    # A case can produce multiple deliveries and retries on the same trace.
+    event_id = uuid4().hex
+    span_id = event_id[:16]
     output = json.dumps(
         {
             "ref": ref,
@@ -246,7 +247,6 @@ async def export_action(
         }
     )
     if not (host.endswith(".langfuse.com") or os.getenv("LANGFUSE_OTLP") == "1"):
-        event_id = UUID(span_id).hex
         body = {
             "batch": [
                 {

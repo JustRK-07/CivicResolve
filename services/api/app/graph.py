@@ -9,7 +9,7 @@ from langgraph.graph import END, START, StateGraph
 from sqlalchemy import select
 
 from .db import Action, Case, Chat, Incident, now, sessions, uid, utc
-from .domain import audit, current, emit, mapping, policy, require
+from .domain import audit, current, emit, mapping, policy_result, require
 from .privacy import mask
 from .retrieval import history_stats, retrieve, similarity
 
@@ -34,6 +34,12 @@ class State(TypedDict, total=False):
     impact: Result
     sla: Result
     decision: str
+    reason: str
+    policy_version: str | None
+    privacy: Result
+    gate_start: str
+    gate_end: str
+    coordination: dict
 
 
 NODES = ("retrieval", "duplicate", "jurisdiction", "impact", "sla")
@@ -293,7 +299,7 @@ async def export(state, *, public=False):
             body=dict(
                 id=state["trace"],
                 name="civicresolve-triage",
-                timestamp=ts,
+                timestamp=state.get("privacy", {}).get("start", ts),
                 tags=["civicresolve"] + (["synthetic-demo"] if public else []),
                 **({"public": True} if public else {}),
                 input=dict(
@@ -303,6 +309,8 @@ async def export(state, *, public=False):
                 ),
                 output=dict(
                     decision=state["decision"],
+                    reason=state.get("reason"),
+                    policy_version=state.get("policy_version"),
                     branches={n: state[n]["ok"] for n in NODES if n in state},
                     synthesis=state.get("synthesis", {}).get("ok"),
                 ),
@@ -316,6 +324,23 @@ async def export(state, *, public=False):
             ),
         )
     ]
+    if privacy := state.get("privacy"):
+        events.append(
+            dict(
+                id=uid(),
+                timestamp=privacy["end"],
+                type="span-create",
+                body=dict(
+                    id=uid(),
+                    traceId=state["trace"],
+                    name="pii_check",
+                    metadata=dict(actor="AI_SYSTEM", scope="description"),
+                    startTime=privacy["start"],
+                    endTime=privacy["end"],
+                    output=privacy["value"],
+                ),
+            )
+        )
     for name in NODES:
         if name not in state:
             continue
@@ -343,6 +368,27 @@ async def export(state, *, public=False):
                         policy=state["decision"],
                         evidence=r["value"].get("evidence", []),
                     ),
+                ),
+            )
+        )
+    if check := state.get("coordination"):
+        events.append(
+            dict(
+                id=uid(),
+                timestamp=check["end"],
+                type="span-create",
+                body=dict(
+                    id=uid(),
+                    traceId=state["trace"],
+                    name="department_verification",
+                    startTime=check["start"],
+                    endTime=check["end"],
+                    output=dict(
+                        confirmed=check["confirmed"],
+                        status=check["status"],
+                        attempts=check["attempts"],
+                    ),
+                    metadata=dict(model=check["model"]),
                 ),
             )
         )
@@ -374,8 +420,8 @@ async def export(state, *, public=False):
                 id=uid(),
                 traceId=state["trace"],
                 name="policy",
-                startTime=ts,
-                endTime=ts,
+                startTime=state.get("gate_start", ts),
+                endTime=state.get("gate_end", ts),
                 output=gate,
                 metadata=dict(run=state["run"], policy=state["decision"]),
             ),
@@ -408,9 +454,26 @@ async def run_graph(ref, version, parallel=True, reader=read, persist=True):
             return saved.payload
         require(c and c.version == version and c.pack == await current(db), 409)
         cat, _ = await mapping(db, c.pack, c.details)
-        rule = policy(cat, c.details)
-        restricted = (
-            c.restricted or mask(c.details["description"]).risky or rule == "RESTRICTED"
+        from .policy_pack import category_version
+
+        started = now().isoformat()
+        protected = mask(c.details["description"])
+        rule, reason = policy_result(cat, c.details)
+        restricted = bool(
+            c.restricted
+            or protected.risky
+            or protected.entities
+            or rule == "RESTRICTED"
+        )
+        privacy = Result(
+            ok=not protected.entities,
+            start=started,
+            end=now().isoformat(),
+            value=dict(
+                masked_count=len(c.details.get("entities") or []),
+                residual_detected=bool(protected.entities),
+                restricted=restricted,
+            ),
         )
 
     async def progress(name, outcome, extra=None):
@@ -447,10 +510,24 @@ async def run_graph(ref, version, parallel=True, reader=read, persist=True):
         return execute
 
     async def gate(state: State):
+        start = now().isoformat()
         async with sessions() as db:
             fresh = c.pack == await current(db)
-        ok = fresh and not restricted and all(state[n]["ok"] for n in NODES)
-        return {"decision": rule if ok else "MANUAL"}
+        fallback = (
+            "protected_review"
+            if restricted
+            else "stale_policy"
+            if not fresh
+            else "incomplete_checks"
+            if not all(state[n]["ok"] for n in NODES)
+            else None
+        )
+        return dict(
+            decision="MANUAL" if fallback else rule,
+            reason=fallback or reason,
+            gate_start=start,
+            gate_end=now().isoformat(),
+        )
 
     graph = StateGraph(State)
     graph.add_node("policy", gate)
@@ -473,9 +550,16 @@ async def run_graph(ref, version, parallel=True, reader=read, persist=True):
         run=uid(),
         trace=c.trace,
         restricted=restricted,
+        privacy=privacy,
+        policy_version=category_version(cat.policy_data),
     )
     result = await app.ainvoke(initial, {"max_concurrency": 3})
     if persist:
+        from .coordination import configured, verify_work
+        from .workflow import verify_tasks
+
+        if not restricted and configured() and c.details.get("linked_services"):
+            result["coordination"] = await verify_work(c.details["linked_services"])
         syn = await synthesize(result, cat.code, restricted)
         if syn:
             result["synthesis"] = syn
@@ -485,6 +569,8 @@ async def run_graph(ref, version, parallel=True, reader=read, persist=True):
             old = await db.scalar(select(Action).where(Action.key == key))
             if old:
                 return old.payload
+            if check := result.get("coordination"):
+                await verify_tasks(db, fresh, check)
             db.add(Action(ref=ref, key=key, kind="analysis", payload=result))
             audit(
                 db,
@@ -501,7 +587,10 @@ async def run_graph(ref, version, parallel=True, reader=read, persist=True):
                 if restricted
                 else "Incomplete checks require review"
                 if not all(result[n]["ok"] for n in NODES)
-                else "All five checks completed. Applied policy " + rule,
+                else "All five checks completed. Applied policy "
+                + rule
+                + " · "
+                + result["reason"],
                 run=result["run"],
                 branches={n: result[n]["ok"] for n in NODES if n in result},
             )

@@ -1323,6 +1323,9 @@ async def intake_message(id, body, db, u, call: HelplineDraft | None = None):
                 )
             except TimeoutError:
                 pass
+    # Complete turns pass already masked text to edit().
+    tags = [*(data.get("entities") or []), *p.entities]
+    data["entities"] = list(dict.fromkeys(tag for tag in tags if tag in d.description))
     chat.draft = dict(data, risk=risk, lang=lang)
     if missing:
         chat.version += 1
@@ -1332,7 +1335,7 @@ async def intake_message(id, body, db, u, call: HelplineDraft | None = None):
             **intake_context(chat.draft, private=True),
             **({"photo_unresolved": True} if data.get("photo_unresolved") else {}),
             risk=risk,
-            entities=list(p.entities) or data.get("entities", []),
+            entities=data["entities"],
             missing=missing,
             lang=lang,
             confidence=0,

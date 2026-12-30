@@ -9,8 +9,19 @@ from datetime import datetime
 from pathlib import Path
 
 from argon2 import PasswordHasher
+from sqlalchemy import select
 
-from .db import Category, Current, Department, History, Pack, User, sessions, uid
+from .db import (
+    Category,
+    Current,
+    Department,
+    History,
+    Pack,
+    Revision,
+    User,
+    sessions,
+    uid,
+)
 
 DEMO_ACCOUNTS = [
     ("citizen", "citizen", None, None),
@@ -157,7 +168,7 @@ def parse(folder):
     return digest.hexdigest(), depts, cats, hist
 
 
-async def activate(folder=FIX, seed=False):
+async def activate(folder=FIX, seed=False, *, preserve_policy=False):
     digest, depts, cats, hist = parse(folder)
     demo = folder.resolve() == FIX.resolve() or all(h.outcome for h in hist.values())
     if folder.resolve() != FIX.resolve():
@@ -177,11 +188,38 @@ async def activate(folder=FIX, seed=False):
             db.add_all(cats.values())
             await db.flush()
             db.add_all(hist.values())
-        await db.merge(Current(id=1, pack=digest))
+        pointer = await db.get(Current, 1, with_for_update=True)
+        # Restarting the development stack must not silently undo a live update.
+        if (
+            not pointer
+            or not preserve_policy
+            or not await db.scalar(
+                select(Revision.id).where(
+                    Revision.pack == pointer.pack, Revision.history_pack == digest
+                )
+            )
+        ):
+            await db.merge(Current(id=1, pack=digest))
         if seed:
             if not demo or os.getenv("MODE") != "development":
                 raise ValueError("development only")
-            for name, role, dept, zone in DEMO_ACCOUNTS:
+            accounts = list(DEMO_ACCOUNTS)
+            if (
+                preserve_policy
+                and os.getenv("POLICY_LAB") == "1"
+                and ("D001", "Nanded") in depts
+            ):
+                accounts.extend(
+                    (
+                        f"{role}_{dept.lower()}",
+                        role,
+                        dept,
+                        None if role == "department_head" else "Nanded",
+                    )
+                    for dept in ("D021", "D022", "D005", "D002", "D001")
+                    for role in ("officer", "reviewer", "supervisor", "department_head")
+                )
+            for name, role, dept, zone in accounts:
                 if not await db.get(User, name):
                     db.add(
                         User(
@@ -207,5 +245,6 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser()
     cli.add_argument("folder", type=Path)
     cli.add_argument("--seed", action="store_true")
+    cli.add_argument("--preserve-policy", action="store_true")
     args = cli.parse_args()
-    asyncio.run(activate(args.folder, args.seed))
+    asyncio.run(activate(args.folder, args.seed, preserve_policy=args.preserve_policy))
