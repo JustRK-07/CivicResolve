@@ -1,5 +1,9 @@
 # HackFusion lab and verification
 
+[See the five demo screens](demo.md#screenshot-walkthrough) · [Inspect archived decisions](https://civicresolve-hackfusion.paddedbarracuda128.chatgpt.site/archive.html) · [Verify the traces](monitoring.md#archived-case-traces)
+
+## Start the isolated lab
+
 Build with `npm run build -w desktop` and run `uv run python -m scripts.policy_lab`. Open [the isolated lab](http://127.0.0.1:4180/app/). The accounts below share a randomly generated lab password in the owner-only file `.cache/policy-login`. The temporary database starts at V1 each run. Stop the launcher with Ctrl+C. The normal app database, model quota and credentials are separate.
 
 Use the original participant files under `Datasets/` and the extracted update folders under `HackFusion_Policy_Updates/`. Keep both local. The optional existing signed receiver at port 5679 must be running with matching keys when `.env.judges` exists. Without those keys the lab disables both webhook destinations. The lab runs its own job loop. No SMS, model calls, email or public sharing are required.

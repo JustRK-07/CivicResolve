@@ -1,6 +1,40 @@
 # HackFusion demonstration
 
-[Open the public monitoring page](https://civicresolve-hackfusion.paddedbarracuda128.chatgpt.site/) for the 2m 26s synthetic API replay, four signed-out traces, receipt IDs, transcript and signed checkpoint. [The verification guide](monitoring.md) explains the three scenarios and how to reproduce them.
+[Open the traceability archive](https://civicresolve-hackfusion.paddedbarracuda128.chatgpt.site/archive.html) · [Watch the 2m 26s replay](https://civicresolve-hackfusion.paddedbarracuda128.chatgpt.site/demo.mp4) · [Check live service health](https://civicresolve-hackfusion.paddedbarracuda128.chatgpt.site/)
+
+## Screenshot walkthrough
+
+These five screens show how to report an issue, review district activity and inspect a routing decision. The dashboard counts come from a local demo. The public archive contains a separate run of four synthetic cases.
+
+### 1. Report an issue
+
+Choose **Report a problem** and describe the issue and location. For example, type “A broken streetlight near a pothole in Nanded affects nine people.” Review the suggested teams and impact estimate before confirming. Keep the case reference for tracking.
+
+[![Citizen home with four actions and a composer for text, photos and voice](images/hackfusion/citizen-chat.png)](images/hackfusion/citizen-chat.png)
+
+### 2. Find the responsible team
+
+In **Admin operations**, filter by department and area. Compare open cases with the staff list, then select a queue entry to review its routing and deadline.
+
+[![Admin operations with department filters, staff coverage and the case queue](images/hackfusion/admin-dashboard.png)](images/hackfusion/admin-dashboard.png)
+
+### 3. Check deadlines and issue counts
+
+Open **Insights**. The captured dashboard shows 104 active cases, including five overdue, and three closed cases. The issue chart groups reports separately and only shows groups of three or more. Its total can differ from the district count.
+
+[![SLA health, map coverage and a breakdown of reports by issue](images/hackfusion/grievance-insights.png)](images/hackfusion/grievance-insights.png)
+
+### 4. Compare policy versions
+
+Open **Policy & fieldwork**. Compare the original V1 snapshot with V4 and preview a change before activation. The [policy lab](hackfusion.md) explains the simulated clock, evidence requirements and linked tasks.
+
+[![Policy and fieldwork panel with V4 selected, policy snapshots and simulated clock controls](images/hackfusion/policy-fieldwork.png)](images/hackfusion/policy-fieldwork.png)
+
+### 5. Inspect the decision
+
+In the [archive](https://civicresolve-hackfusion.paddedbarracuda128.chatgpt.site/archive.html), choose **View trace** for the routine receipt. In the trace tree, select `policy` and compare its output with the root decision. The screenshot shows `MOCK_ONLY`. The [case comparison](monitoring.md#archived-case-traces) explains why the protected and duplicate reports follow different paths.
+
+[![Langfuse trace tree and MOCK_ONLY policy decision for a synthetic receipt](images/hackfusion/langfuse-trace.png)](images/hackfusion/langfuse-trace.png)
 
 ## Earlier two-minute local demo
 
@@ -29,6 +63,6 @@ For the private flow use a synthetic C017 report in Nanded. The safety queue dis
 
 ## Observability
 
-The trace page works offline. It contains timestamps, a random correlation ID, node names, statuses, decision and receipt types from the recorded routing case. User text, contact details and secrets are excluded. Generate it from reviewed JSON with python3 scripts/trace.py.
+The [earlier trace page](trace.html) works offline. It contains timestamps, a random correlation ID, node names, statuses, decision and receipt types from the recorded routing case. User text, contact details and secrets are excluded. Generate it from reviewed JSON with python3 scripts/trace.py.
 
-For optional local metrics use the same Compose files and MODEL_VERSION as make pack with --profile monitoring. Grafana listens on loopback 3080 with the generated GRAFANA_PASSWORD. Prometheus listens on 9098. The API exposes /metrics with status counts, latency and outbox depth. Monitoring containers were configured and remain untested.
+For optional local metrics use the same Compose files and MODEL_VERSION as make pack with --profile monitoring. Grafana listens on loopback 3080 with the generated GRAFANA_PASSWORD. Prometheus listens on 9098. The API exposes /metrics with status counts, latency and outbox depth. For the recorded demo, compare the [metrics snapshot](https://civicresolve-hackfusion.paddedbarracuda128.chatgpt.site/metrics.txt) with the [trace verification guide](monitoring.md).

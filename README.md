@@ -6,16 +6,33 @@
 ![Languages](https://img.shields.io/badge/languages-MR%20%C2%B7%20HI%20%C2%B7%20EN-08766b)
 ![Geography](https://img.shields.io/badge/offline_map-16_talukas-185567)
 ![Demo](https://img.shields.io/badge/data-synthetic-a95423)
+[![Public Langfuse traces](https://img.shields.io/badge/Langfuse-4_public_traces-08766b)](https://civicresolve-hackfusion.paddedbarracuda128.chatgpt.site/archive.html)
 
 **Report a civic issue, follow its progress and see verified updates for your area.** CivicResolve is a multilingual grievance assistant built for HackFusion 4.0. A citizen can ask about water supply in Bhokar, read an officer's update on the map, then start a report with the town already selected.
 
 **This is a demonstration using synthetic cases.** It has no connection to a municipal dispatch service. Notifications and work orders are simulated. Use fictional details, photos and audio.
 
-[Public monitoring and all four traces](https://civicresolve-hackfusion.paddedbarracuda128.chatgpt.site/) · [Watch the 2m 26s demo](https://civicresolve-hackfusion.paddedbarracuda128.chatgpt.site/demo.mp4) · [Verify the run](docs/monitoring.md)
+**[Open the traceability archive](https://civicresolve-hackfusion.paddedbarracuda128.chatgpt.site/archive.html)** · [Live monitoring](https://civicresolve-hackfusion.paddedbarracuda128.chatgpt.site/) · [Watch the 2m 26s demo](https://civicresolve-hackfusion.paddedbarracuda128.chatgpt.site/demo.mp4) · [Verify the run](docs/monitoring.md)
 
 [Run the demo](#run-the-demo) · [Walkthrough](#walkthrough) · [Privacy](#privacy-and-case-controls) · [Benchmarks](#benchmarks) · [Engineering](#engineering-guide) · [Testing](#testing-and-packaging)
 
-![Satellite view of Nanded district with 16 labelled town pins and a verified water supply advisory](docs/images/satellite.jpg)
+## Demo screenshots
+
+[![Citizen home with four actions and a composer for text, photos and voice](docs/images/hackfusion/citizen-chat.png)](docs/images/hackfusion/citizen-chat.png)
+
+Start with **Report a problem** or ask about local news in English, Marathi or Hindi. Staff can then review the queue, check deadlines and inspect the rules that apply to a case. Select any screenshot to open it at full size.
+
+| Admin operations | Grievance insights |
+| --- | --- |
+| [![Admin operations with department filters, staff coverage and the case queue](docs/images/hackfusion/admin-dashboard.png)](docs/images/hackfusion/admin-dashboard.png) | [![SLA health, map coverage and a breakdown of reports by issue](docs/images/hackfusion/grievance-insights.png)](docs/images/hackfusion/grievance-insights.png) |
+| **Policy and fieldwork** | **Langfuse trace** |
+| [![Policy and fieldwork panel with V4 selected, policy snapshots and simulated clock controls](docs/images/hackfusion/policy-fieldwork.png)](docs/images/hackfusion/policy-fieldwork.png) | [![Langfuse trace tree and MOCK_ONLY policy decision for a synthetic receipt](docs/images/hackfusion/langfuse-trace.png)](docs/images/hackfusion/langfuse-trace.png) |
+
+[Follow the five screens](docs/demo.md#screenshot-walkthrough) · [Try the policy lab](docs/hackfusion.md)
+
+### Verify a case in Langfuse
+
+Open the [four archived cases](https://civicresolve-hackfusion.paddedbarracuda128.chatgpt.site/archive.html) and select **View trace** on the routine receipt. Expand `civicresolve-triage` to inspect the checks behind `MOCK_ONLY`. Then compare the protected report, which skips retrieval, and the two water reports, which show how staff handle a possible duplicate. The [verification guide](docs/monitoring.md#archived-case-traces) links each trace to its recorded outcome.
 
 ## Website and browser app
 
@@ -205,6 +222,8 @@ The [home actions](packages/design/actions.ts) use the signed-in account's open,
 ![Chat with subtle snow along the message bar, live action cards and evidence and microphone controls](docs/images/chat.jpg)
 
 ### Explore the district
+
+![Satellite view of Nanded district with 16 labelled town pins and a verified water supply advisory](docs/images/satellite.jpg)
 
 The **Satellite** layer uses a bundled NASA Terra MODIS image from 20 January 2025. **District** shows simplified taluka outlines. Both layers work without map keys or network tile requests. Choose a town, zoom up to 3×, or reset to the full district. Desktop supports keyboard selection with Enter or Space. Mobile also offers a scrollable list of towns.
 
@@ -396,7 +415,7 @@ The Linux AppImage and Debian packages are unsigned previews. The Android APK us
 
 ## Project tags
 
-`civic-tech` · `nanded` · `grievance-redressal` · `hackfusion` · `marathi` · `hindi` · `multilingual-nlp` · `offline-maps` · `satellite-imagery` · `fastapi` · `langgraph` · `postgresql` · `pgvector` · `react-native` · `expo` · `electron` · `privacy`
+`civic-tech` · `nanded` · `grievance-redressal` · `hackfusion` · `marathi` · `hindi` · `multilingual-nlp` · `offline-maps` · `satellite-imagery` · `fastapi` · `langgraph` · `langfuse` · `observability` · `traceability` · `postgresql` · `pgvector` · `react-native` · `expo` · `electron` · `privacy`
 
 For an existing installation, run `uv run alembic upgrade head` before starting the API and worker. Revision `7a3f1c9d2b64` adds case locations, article records, advisory notes and upload analysis. Draft coordinates stay in the versioned draft JSON. The public grid requires three distinct citizens in the same cell and service. The client and server use the same simplified boundaries documented in [map credits](docs/map.md).
 

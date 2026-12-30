@@ -1,6 +1,6 @@
 # Public HackFusion monitoring
 
-[Open the dashboard](https://civicresolve-hackfusion.paddedbarracuda128.chatgpt.site/) · [Watch the 2m 26s replay](https://civicresolve-hackfusion.paddedbarracuda128.chatgpt.site/demo.mp4) · [Read the transcript](https://civicresolve-hackfusion.paddedbarracuda128.chatgpt.site/transcript.txt) · [Download the run](https://civicresolve-hackfusion.paddedbarracuda128.chatgpt.site/run.json)
+[Open the four public Langfuse traces](https://civicresolve-hackfusion.paddedbarracuda128.chatgpt.site/archive.html) · [Live dashboard](https://civicresolve-hackfusion.paddedbarracuda128.chatgpt.site/) · [Watch the 2m 26s replay](https://civicresolve-hackfusion.paddedbarracuda128.chatgpt.site/demo.mp4) · [Read the transcript](https://civicresolve-hackfusion.paddedbarracuda128.chatgpt.site/transcript.txt) · [Download the run](https://civicresolve-hackfusion.paddedbarracuda128.chatgpt.site/run.json)
 
 The dashboard shows signed health samples from the Nanded demo and the rolling 24-hour count of CivicResolve triage traces in its local Langfuse project. A user timer on the demo host publishes aggregate readings every minute. After three minutes without an update the dashboard marks the feed stale and clears the readings.
 
@@ -8,12 +8,11 @@ The [four recorded traces](https://civicresolve-hackfusion.paddedbarracuda128.ch
 
 The [archive](https://civicresolve-hackfusion.paddedbarracuda128.chatgpt.site/archive.html) preserves the 27 December 2026 synthetic run on an isolated PostgreSQL, Redis, API, Celery and Langfuse stack. Anyone with the links can read the traces without joining the project. The recording replays captured API responses with explanatory text. No real department received a message.
 
-For a newly captured public demo, set `LANGFUSE_PROJECT_ID` and
-`LANGFUSE_PUBLIC_BASE_URL` in the worker/API environment. A public fixture
-submission includes `trace_url` in its receipt. The URL is generated only for
-the three explicitly allowed synthetic fixture descriptions and only when
-`LANGFUSE_PUBLIC_DEMO=1`. Verify every newly generated URL in a signed-out
-browser/incognito session before publishing it.
+## Archived case traces
+
+Open the [traceability archive](https://civicresolve-hackfusion.paddedbarracuda128.chatgpt.site/archive.html) and choose **View trace** beside a case. No login is required. Select `civicresolve-triage` to see the decision and expand its child observations to check which steps ran. Compare the reference with the [recorded run](https://civicresolve-hackfusion.paddedbarracuda128.chatgpt.site/run.json) to follow the case after triage.
+
+[![Langfuse trace tree and MOCK_ONLY policy decision for a synthetic receipt](images/hackfusion/langfuse-trace.png)](images/hackfusion/langfuse-trace.png)
 
 | Public Langfuse trace | What to check in the trace and run file |
 |---|---|
@@ -25,6 +24,13 @@ browser/incognito session before publishing it.
 In the run file, match the routine AI record’s run, evidence, branch results, outcome and reference to the root and child spans. The OTLP trace ID is the audit UUID without hyphens. The public cloud copy wraps the original branch timings and policy in a root observation. The [metrics sample](https://civicresolve-hackfusion.paddedbarracuda128.chatgpt.site/metrics.txt) covers the isolated process, including health checks. It measures no production traffic. Counts and snapshots stay fixed when new traces arrive.
 
 ## Capture another run
+
+For a newly captured public demo, set `LANGFUSE_PROJECT_ID` and
+`LANGFUSE_PUBLIC_BASE_URL` in the worker/API environment. A public fixture
+submission includes `trace_url` in its receipt. The URL is generated only for
+the three explicitly allowed synthetic fixture descriptions and only when
+`LANGFUSE_PUBLIC_DEMO=1`. Verify every newly generated URL in a signed-out
+browser/incognito session before publishing it.
 
 Use a fresh Compose project name and fresh credentials for each run. In a separate local checkout, run `uv run python scripts/configure.py` and set a unique local Langfuse v2 project key pair, admin email and host in its ignored environment file. Use the Compose network hostname `http://langfuse:3000` for the worker and the published loopback host in the script’s separate env file. Leave optional model providers unset to reproduce the six-span rule path.
 
