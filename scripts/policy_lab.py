@@ -18,6 +18,10 @@ async def seed():
     from services.api.app.importer import activate
 
     await activate(Path("Datasets"), seed=True)
+    from services.api.app.news import seed_demo
+
+    async with sessions.begin() as db:
+        await seed_demo(db)
     async with sessions.begin() as db:
         u = await db.get(User, "citizen")
         for d in ("D021", "D022", "D005", "D002", "D001"):

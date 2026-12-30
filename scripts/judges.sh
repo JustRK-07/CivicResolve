@@ -24,4 +24,6 @@ if s["api"]["environment"].get("MODE") != "development":
 "${dc[@]}" build api
 "${dc[@]}" up -d --no-deps --no-build --wait judge-hooks
 "${dc[@]}" up -d --no-build --wait --wait-timeout 180 api worker
+"${dc[@]}" exec -T api python -m services.api.app.seed_community
+uv run python -m services.api.app.seed_community --samples .cache/peer-samples
 uv run python -m scripts.judge_demo

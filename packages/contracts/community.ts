@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Client } from "./index";
 
 export type Repair = {
@@ -7,11 +7,15 @@ export type Repair = {
   category: string;
   state: string;
   at: string;
+  department: string;
+  previous_policy?: boolean;
+  demo_site?: string | null;
   submitted?: boolean;
   issue?: "incomplete" | "recurring";
   id?: string;
 };
 type Board = {
+  policy: string;
   zone: string;
   points?: number;
   limit: number;
@@ -34,7 +38,80 @@ type Board = {
     program?: string;
   }[];
 };
-type Evidence = { note: string; photo: string };
+type Evidence = {
+  ai_check?: import("./index").PhotoCheck;
+  note: string;
+  photo: string;
+  after?: string;
+  location?: "near" | "unavailable";
+  model?: string;
+};
+type Balance = { points: number; confirmed: number };
+function latestDecision(c: Client) {
+  return c.events
+    .filter(
+      (event) =>
+        event.kind === "community.decision" ||
+        event.kind === "community.recognition",
+    )
+    .at(-1)?.seq;
+}
+export function useCivicBalance(c: Client, enabled = true) {
+  const account =
+    enabled && c.auth?.role === "citizen" ? c.auth.account : undefined;
+  const [balance, set] = useState<Balance & { account: string }>();
+  const decision = account ? latestDecision(c) : undefined;
+  useEffect(() => {
+    if (!account || !c.online) return;
+    let current = true;
+    const fetchBalance = () =>
+      void c
+        .request<Balance>("community/balance")
+        .then((b) => {
+          if (current) set({ ...b, account });
+        })
+        .catch(() => {});
+    fetchBalance();
+    const timer = setInterval(fetchBalance, 60000);
+    return () => {
+      current = false;
+      clearInterval(timer);
+    };
+  }, [account, c.online, decision, c.catalog?.pack]);
+  return balance?.account === account ? balance : undefined;
+}
+
+// The local case list is capped. Check the server before offering an action
+// on a manually entered tracking reference, including older cases.
+export function usePeerReference(c: Client, ref?: string) {
+  const account = c.auth?.role === "citizen" ? c.auth.account : undefined;
+  const own = !!ref && c.cases.some((ticket) => ticket.ref === ref);
+  const key =
+    account && ref && !own && c.online
+      ? JSON.stringify([account, ref, c.catalog?.pack])
+      : undefined;
+  const [allowed, allow] = useState<string>();
+  useEffect(() => {
+    allow(undefined);
+    if (!key || !ref) return;
+    let current = true;
+    void c
+      .request<Board>("community?ref=" + encodeURIComponent(ref))
+      .then((board) => {
+        if (
+          current &&
+          board.items?.some((item) => item.ref === ref && !item.submitted)
+        )
+          allow(key);
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [key, ref]);
+  return !ref || (!!key && key === allowed);
+}
+
 export function useCommunity(c: Client, ref = "") {
   const role = c.auth?.role;
   const [data, set] = useState<Board>();
@@ -52,6 +129,8 @@ export function useCommunity(c: Client, ref = "") {
     | "confirmed"
     | "rejected"
     | "honoured"
+    | "mismatch"
+    | "distance"
     | "screenFailed"
     | "checkConflict"
     | "checkLimit"
@@ -69,24 +148,28 @@ export function useCommunity(c: Client, ref = "") {
     agree(false);
     change("incomplete");
   }
-  async function run(fn: () => Promise<void>) {
+  async function run(fn: () => Promise<void>, preserveResult = false) {
     if (busy) return;
     wait(true);
-    tell(undefined);
+    if (!preserveResult) tell(undefined);
     try {
       await fn();
     } catch (e) {
       const status = e instanceof Error && "status" in e ? e.status : 0;
       tell(
-        status === 422
-          ? "screenFailed"
-          : status === 409
-            ? "checkConflict"
-            : status === 429
-              ? "checkLimit"
-              : status === 404
-                ? "noRepair"
-                : "checkError",
+        e instanceof Error && e.message === "Describe the repair category"
+          ? "mismatch"
+          : e instanceof Error && e.message === "Check the repair location"
+            ? "distance"
+            : status === 422
+              ? "screenFailed"
+              : status === 409
+                ? "checkConflict"
+                : status === 429
+                  ? "checkLimit"
+                  : status === 404
+                    ? "noRepair"
+                    : "checkError",
       );
     } finally {
       wait(false);
@@ -109,6 +192,18 @@ export function useCommunity(c: Client, ref = "") {
     reset();
     void run(() => load());
   }, [ref, c.auth?.account]);
+  // Keep an open dashboard in sync without interrupting an evidence draft.
+  const decision = JSON.stringify([
+    c.catalog?.pack,
+    role === "citizen" && !ref ? latestDecision(c) : undefined,
+  ]);
+  const seen = useRef(decision);
+  useEffect(() => {
+    if (!decision || decision === seen.current || busy || selected || !data)
+      return;
+    seen.current = decision;
+    void run(() => load(), role === "supervisor");
+  }, [decision, busy, selected, data]);
   const refresh = (area = zone, start = offset) =>
     run(async () => {
       reset();

@@ -429,7 +429,10 @@ async def complete(ref: str, body: Finish, db=DB, u=AUTH):
 
     await gate(db, c)
     mode = (cat.policy_data or {}).get("evidence")
-    if mode == "officer_note":
+    from .deepfake import decode, screen
+
+    ai_check = await screen(decode(body.photo)) if body.photo else None
+    if mode == "officer_note" and not (ai_check and ai_check["ai_generated"]):
         from .privacy import mask
 
         require(len(body.note.strip()) >= 10, 422, "Work note required")
@@ -456,11 +459,12 @@ async def complete(ref: str, body: Finish, db=DB, u=AUTH):
         422,
         "Photo already used",
     )
-    pending = False
-    if mode == "before_after":
-        from .inspection import classify
+    from .inspection import classify
 
-        pending = await classify(db, c, body, jpeg, before, mismatch) != "Matched"
+    verdict = await classify(db, c, body, jpeg, before, mismatch, ai_check)
+    pending = ai_check["ai_generated"] or (
+        mode == "before_after" and verdict != "Matched"
+    )
     db.add(
         Completion(
             lat=body.lat,

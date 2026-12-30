@@ -406,8 +406,9 @@ async def test_news_llm_grounding_rejects_fabricated_citations(client, monkeypat
         items = await news_module.retrieve(
             db, "Nanded", "C004", "Nanded water news", "en"
         )
+    items[0].pop("snippet", None)
     answer = await news_module.summarize(items, "en", "trace")
-    assert answer["method"] == "llm"
+    assert answer["method"] == answer["source"] == "llm"
     assert "evil.example" not in answer["reply"]
     assert "[FAKE12345]" not in answer["reply"]
     assert len(answer["citations"]) == 1
@@ -1670,6 +1671,8 @@ async def test_complete_turn_pii_policy_and_private_trace(client):
             .json()
         )
         assert receipt["masked_count"] == 2
+        async with sessions() as db:
+            assert (await db.get(Chat, chat)).vault is None
         result = await run_graph(receipt["ref"], 1)
         assert result["privacy"]["value"]["masked_count"] == 2
         assert result["policy_version"] == "V1"

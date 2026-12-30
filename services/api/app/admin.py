@@ -182,6 +182,14 @@ async def transfer(ref: str, body: Transfer, db=DB, u=AUTH):
     )
     target, dept = await mapping(db, c.pack, details)
     require(not target.hidden and not target.sensitive)
+    from .policy_pack import category_version, missing
+
+    meta = target.policy_data or {}
+    details.update(
+        evidence_mode=meta.get("evidence", "original"),
+        followup=missing(meta, details.get("answers") or {}),
+        policy_version=category_version(meta) or "V1",
+    )
     require(
         target.id != source.id and dept.code == body.department,
         409,

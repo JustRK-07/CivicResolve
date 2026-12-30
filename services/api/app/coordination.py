@@ -132,4 +132,94 @@ async def verify_work(names):
                     pass
                 if not attempt:
                     await asyncio.sleep(0.25)
-    return dict(result, end=now().isoformat())
+    return dict(
+        result,
+        end=now().isoformat(),
+        source="deepseek" if result["status"] != "unavailable" else "rules",
+        disclaimer="Advisory team check. Staff decide unresolved assignments.",
+    )
+
+
+def clarify_departments(category, description, selected_services=None):
+    auto = work_needed(category, description)
+    if not auto:
+        return None
+    primary = next(iter(auto))
+    candidates = list(auto)
+    for pattern, names in [
+        (
+            r"flooded (?:road|street)|road (?:is )?flooded|waterlog|road flooding|रस्त्यावर पाणी",
+            ["drainage", "water"],
+        ),
+        (r"dark|unlit|no lighting|अंधार", ["electric"]),
+        (r"(?:pole|tree).*(?:lane|road)|blocking (?:the )?(?:lane|road)", ["road"]),
+    ]:
+        if re.search(pattern, description, re.I):
+            candidates.extend(names)
+    candidates = list(dict.fromkeys([*candidates, *(selected_services or [])]))
+    return dict(
+        primary=primary,
+        confirmed=list(
+            dict.fromkeys(
+                [
+                    primary,
+                    *(selected_services if selected_services is not None else auto),
+                ]
+            )
+        ),
+        prompt="Which other teams need to work here?",
+        candidates=[
+            dict(service=n, category=SERVICES[n], label=FACTS[n])
+            for n in candidates
+            if n in SERVICES
+        ],
+    )
+
+
+async def plan(db, pack, data, selected=None):
+    from sqlalchemy import select
+
+    from .db import Category, Department
+
+    data.pop("dept_clarification", None)
+    data.pop("selected_services", None)
+    if data.get("risk") or data.get("policy_gate") == "RESTRICTED":
+        return {}
+    result = clarify_departments(
+        data.get("category"), data.get("description", ""), selected
+    )
+    if not result:
+        return {}
+    routes = dict(
+        (
+            await db.execute(
+                select(Category.code, Department.code)
+                .join(Department)
+                .where(
+                    Department.pack == pack,
+                    Department.zone == data["zone"],
+                    ~Category.hidden,
+                    ~Category.sensitive,
+                    Category.code.in_(SERVICES.values()),
+                )
+            )
+        ).all()
+    )
+    teams = {}
+    options = []
+    for item in result["candidates"]:
+        dept = routes.get(item["category"])
+        if not dept or dept in teams.values():
+            continue
+        teams[item["service"]] = dept
+        options.append(dict(item, dept=dept))
+    if result["primary"] not in teams:
+        return {}
+    confirmed = [n for n in result["confirmed"] if n in teams]
+    if selected is not None:
+        data["selected_services"] = confirmed
+    if len(options) > 1:
+        data["dept_clarification"] = dict(
+            result, candidates=options, confirmed=confirmed
+        )
+    return {name: teams[name] for name in confirmed}

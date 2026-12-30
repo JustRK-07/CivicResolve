@@ -405,6 +405,11 @@ def test_alembic_upgrade_downgrade(tmp_path):
                 r[1] for r in conn.execute("pragma table_info(notification_outbox)")
             }
 
+    assert "hotspot_reports" in table_names()
+    run("downgrade", "-1")
+    assert "hotspot_reports" not in table_names()
+    assert has_alert()
+    run("downgrade", "-1")
     assert has_alert()
     run("downgrade", "-1")
     assert not has_alert()
@@ -430,7 +435,20 @@ def test_alembic_upgrade_downgrade(tmp_path):
     assert {"repair_checks", "local_recognition"} <= tables
     assert notif_tables <= tables
     assert workflow_tables <= tables
-    assert ver == "fc28ab72de01"
+    assert ver == "fe73a1dc0501"
+    con.execute("""insert into case_workflow(id,created,ref,kind,data,key)
+        values('w',CURRENT_TIMESTAMP,'r','credit','{}','v2:r:1')""")
+    con.execute("""insert into repair_checks(id,created,owner,zone,ref,episode,issue,encrypted,digest,result,award)
+        values('c',CURRENT_TIMESTAMP,'o','z','r',1,'incomplete',X'00','digest','confirmed','v2:r:1')""")
+    for table in ("case_workflow", "repair_checks"):
+        for stmt in (
+            f"update {table} set ref='other'",
+            f"delete from {table}",
+            f"insert or replace into {table} select * from {table}",
+        ):
+            with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+                con.execute(stmt)
+
     con.execute("""insert into audit(id,created,actor,trace,decision,seq,previous,checksum)
         values('a',CURRENT_TIMESTAMP,'staff','t','{}',1,'start','end')""")
     for stmt in (

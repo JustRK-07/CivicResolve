@@ -4,14 +4,15 @@ import hashlib
 import io
 import logging
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import JSONResponse
 from PIL import Image
 from pydantic import Field
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 
 from . import i18n, vision
@@ -20,7 +21,7 @@ from . import urgency as triage
 from .actions import resolution, status
 from .api import AUTH, DB, authorized, catalog
 from .chat import affected_count
-from .db import Audit, Case, Chat, Support, Upload, User, sessions
+from .db import Audit, Case, Chat, Support, Upload, User, now, sessions
 from .domain import (
     Confirm,
     Draft,
@@ -62,7 +63,10 @@ class Push(Confirm):
 async def push(body: Push, db=DB, u=AUTH):
     require(u.role == "citizen" and u.id == body.account)
     await db.get(User, u.id, with_for_update=True)
-    fp = fingerprint(body.model_dump())
+    serialized = body.model_dump()
+    if body.draft and body.draft.selected_services is None:
+        serialized["draft"].pop("selected_services", None)
+    fp = fingerprint(serialized)
     if saved := await previous(db, u, body.operation, fp):
         return saved
     require(body.pack == await current(db), 409, "policy updated, review again")
@@ -128,8 +132,12 @@ def photo_coordinates(im):
         return None
 
 
-async def attach_to_draft(db, chat, coords, language):
+async def attach_to_draft(db, chat, coords, language, flagged=False):
     data = dict(chat.draft)
+    if flagged:
+        data["ai_review_required"] = True
+        if data.get("policy_gate") != "RESTRICTED":
+            data["policy_gate"] = "MANUAL"
     lang = language or data.get("lang") or "en"
     zones = await pack_zones(db, chat.pack)
     prompt = []
@@ -146,6 +154,13 @@ async def attach_to_draft(db, chat, coords, language):
         data["description"] = ""
         prompt.append(i18n.t("photo_issue", lang))
     if prompt or data != chat.draft:
+        data.pop("impact", None)
+        data.pop("_impact_key", None)
+        if data.get("zone") != chat.draft.get("zone") or data.get(
+            "description"
+        ) != chat.draft.get("description"):
+            data.pop("selected_services", None)
+            data.pop("dept_clarification", None)
         data["lang"] = lang
         data["missing"] = [
             key
@@ -154,7 +169,7 @@ async def attach_to_draft(db, chat, coords, language):
         ]
         if data != chat.draft:
             # Only a changed location or previously saved draft needs a new version.
-            if chat.version or data.get("lat") is not None:
+            if flagged or chat.version or data.get("lat") is not None:
                 chat.version += 1
             chat.draft = data
             await emit(db, chat, "draft", snapshot(chat))
@@ -171,6 +186,7 @@ def upload_receipt(row, chat):
     result = dict(id=row.id, offset=row.offset, complete=row.complete)
     if row.complete:
         data = chat.draft
+        result["ai_check"] = row.ai_check
         result["draft"] = snapshot(chat)
         result["geotag"] = (
             {key: data[key] for key in ("lat", "lon", "zone")}
@@ -178,6 +194,20 @@ def upload_receipt(row, chat):
             else None
         )
     return result
+
+
+def normalize_upload(raw, mime):
+    try:
+        with Image.open(io.BytesIO(raw), formats=["JPEG", "PNG"]) as im:
+            if im.width * im.height > 12000000 or Image.MIME[im.format] != mime:
+                raise ValueError
+            im.load()
+            coords = photo_coordinates(im)
+            out = io.BytesIO()
+            im.convert("RGB").save(out, "JPEG", quality=85)
+            return out.getvalue(), coords
+    except Exception:
+        require(False, 422, "invalid image")
 
 
 @router.put("/intake/sessions/{id}/evidence")
@@ -189,6 +219,15 @@ async def upload(id: str, body: Chunk, db=DB, u=AUTH):
         409,
         "Evidence must precede submission",
     )
+    # Expire abandoned attempts under the chat lock, including pre-fix partials.
+    if body.offset == 0:
+        await db.execute(
+            delete(Upload).where(
+                Upload.chat == id,
+                ~Upload.complete,
+                Upload.created < now() - timedelta(days=1),
+            )
+        )
     # Row lock serializes chunk appends on PostgreSQL; concurrent same-offset
     # chunks then retry with the advanced offset instead of double-appending.
     row = await db.scalar(
@@ -223,21 +262,26 @@ async def upload(id: str, body: Chunk, db=DB, u=AUTH):
         require(len(chunk) > 0 and len(raw) <= body.size, 413)
         row.offset = len(raw)
         if row.offset == body.size:
-            require(hashlib.sha256(raw).hexdigest() == row.digest, 422)
+            from .deepfake import screen
+
             try:
-                with Image.open(io.BytesIO(raw), formats=["JPEG", "PNG"]) as im:
-                    if (
-                        im.width * im.height > 12000000
-                        or Image.MIME[im.format] != row.mime
-                    ):
-                        raise ValueError
-                    im.load()
-                    coords = photo_coordinates(im)
-                    out = io.BytesIO()
-                    im.convert("RGB").save(out, "JPEG", quality=85)
-                    raw = out.getvalue()
-            except Exception:
-                require(False, 422, "invalid image")
+                require(hashlib.sha256(raw).hexdigest() == row.digest, 422)
+                row.ai_check = await screen(raw)
+                raw, coords = normalize_upload(raw, row.mime)
+            except HTTPException as exc:
+                # Earlier chunks committed independently. Return an error response
+                # so the request transaction commits deletion of the partial row.
+                await db.delete(row)
+                return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+            db.add(
+                Audit(
+                    actor="AI_SYSTEM",
+                    trace=id,
+                    decision=dict(
+                        reason="photo screening", evidence=[row.id], **row.ai_check
+                    ),
+                )
+            )
             row.complete = True
             db.add(
                 Audit(
@@ -257,7 +301,9 @@ async def upload(id: str, body: Chunk, db=DB, u=AUTH):
             gps = body.photo_gps
             if not coords and gps and valid_pin(gps.lat, gps.lon):
                 coords = (round(gps.lat, 6), round(gps.lon, 6))
-            await attach_to_draft(db, chat, coords, body.lang)
+            await attach_to_draft(
+                db, chat, coords, body.lang, row.ai_check["ai_generated"]
+            )
         row.encrypted = seal(raw, scope)
     return upload_receipt(row, chat)
 
@@ -270,6 +316,7 @@ async def evidence(ref: str, db=DB, u=AUTH):
         dict(
             id=r.id,
             verified=False,
+            ai_check=r.ai_check,
             jpeg=base64.b64encode(unseal(r.encrypted, c.chat + r.digest)).decode(),
             ocr=unseal(r.ocr, c.chat + r.digest).decode() if r.ocr else None,
             hazard_flags=((r.analysis or {}).get("suggestion") or {}).get(
@@ -548,6 +595,35 @@ async def _apply_vision_to_draft(db, u, chat, provider, clean, labels):
     )
 
 
+async def private_media(db, chat):
+    from .db import Category, Department
+
+    data = chat.draft
+    if (
+        data.get("risk")
+        or data.get("policy_gate") == "RESTRICTED"
+        or data.get("category") == "C017"
+        or chat.pack != await current(db)
+    ):
+        return True
+    if await db.scalar(select(Case.id).where(Case.chat == chat.id, Case.restricted)):
+        return True
+    if not data.get("category"):
+        return False
+    return bool(
+        await db.scalar(
+            select(Category.id)
+            .join(Department)
+            .where(
+                Department.pack == chat.pack,
+                Category.code == data["category"],
+                Category.sensitive | Category.hidden,
+            )
+            .limit(1)
+        )
+    )
+
+
 @router.post("/intake/sessions/{id}/evidence/{upload}/ocr")
 async def ocr(id: str, upload: str, body: Analyze | None = None, db=DB, u=AUTH):
     chat = await scoped_chat(db, u, id)
@@ -559,6 +635,10 @@ async def ocr(id: str, upload: str, body: Analyze | None = None, db=DB, u=AUTH):
     if row.ocr is not None:
         # Results are cached per upload: the free tier allows 500 calls/day.
         return dict(id=row.id, text=unseal(row.ocr, scope).decode(), cached=True)
+    require(
+        not await private_media(db, chat),
+        403,
+    )
     raw = unseal(row.encrypted, scope)
     require(row.complete and raw, 409, "upload incomplete")
     db.add(
@@ -637,7 +717,7 @@ async def analyze_evidence(id: str, upload: str, body: Analyze, u=AUTH, auth_db=
         if row.analysis is not None:
             saved = dict(row.analysis)
             return dict(id=row.id, cached=True, **saved, draft=snapshot(chat))
-        if provider == "off":
+        if provider == "off" or await private_media(db, chat):
             return dict(id=row.id, provider="off", cached=False, suggestion=None)
         scope = id + row.digest
         raw = unseal(row.encrypted, scope)

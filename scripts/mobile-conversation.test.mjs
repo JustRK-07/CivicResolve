@@ -75,3 +75,14 @@ test("area summary appears once and excludes cancelled and resolved updates from
   assert.equal(activeUpdates(area.payload), 1);
   assert.equal(activeUpdates({}), 0);
 });
+
+test("mobile keeps populated news cards for the current conversation", () => {
+  const news = event("news_items", { items: [{ id: "bulletin" }] });
+  assert.deepEqual(
+    conversationEvents(
+      [news, event("news_items", { items: [] }), { ...news, chat: "other" }],
+      "current",
+    ),
+    [news],
+  );
+});

@@ -6,8 +6,48 @@ export async function health(base: string) {
   }
 }
 import { useEffect, useState, useRef } from "react";
+export * from "./areaReports";
+export * from "./signals";
 export * from "./lab";
+export type Service = "water" | "electric" | "road" | "drainage";
+export type ImpactScore = {
+  score: number;
+  tier: "low" | "moderate" | "high" | "critical";
+  dimensions: Record<
+    "safety" | "congestion" | "population" | "duration_risk" | "recurrence",
+    number
+  >;
+  factors: string[];
+  rationale: string;
+  source: "rules" | "deepseek";
+  disclaimer: string;
+};
+export type PhotoCheck = {
+  ai_generated: boolean;
+  is_authentic: boolean;
+  verdict: "authentic_likely" | "uncertain" | "suspected_ai";
+  signals: string[];
+  score: number;
+  source: "local_model" | "forensics";
+  disclaimer: string;
+  blocked?: boolean;
+  warning?: boolean;
+};
 export type Draft = {
+  impact?: ImpactScore;
+  ai_review_required?: boolean;
+  selected_services?: Service[];
+  dept_clarification?: {
+    prompt: string;
+    primary: Service;
+    confirmed: Service[];
+    candidates: {
+      service: Service;
+      category: string;
+      label: string;
+      dept: string;
+    }[];
+  };
   photo_unresolved?: boolean;
   answers?: import("./lab").Answers;
   assisted?: import("./lab").Assistant;
@@ -63,6 +103,12 @@ export type SlaAlert = {
   acknowledged: boolean;
 };
 export type Ticket = {
+  impact?: ImpactScore;
+  ai_review_required?: boolean;
+  notified_depts?: string[];
+  notified_at?: string | null;
+  linked_services?: Service[];
+  external_alert_queued?: boolean;
   linked_work?: {
     name: string;
     dept: string;
@@ -81,6 +127,7 @@ export type Ticket = {
   awaiting_confirmation?: boolean;
   reminded?: boolean;
   verification?: {
+    ai_check?: PhotoCheck;
     pending?: boolean;
     verdict: string;
     similarity: number;
@@ -272,6 +319,7 @@ export type AdminOverview = {
   staff_by_role: Record<string, number>;
   advisories: { total: number; active: number; verified: number };
 };
+type MfaChallenge = { mfa_required: true; challenge: string };
 type Session = {
   account: string;
   role: string;
@@ -682,6 +730,7 @@ const empty = (): Cache => ({
 });
 export function fields(d: Partial<Draft>): Draft {
   return {
+    ...(d.selected_services ? { selected_services: d.selected_services } : {}),
     ...(d.answers ? { answers: d.answers } : {}),
     ...(d.assisted ? { assisted: d.assisted } : {}),
     description: d.description ?? "",
@@ -731,6 +780,8 @@ function suggestion(text: string, catalog?: Catalog) {
 }
 export function useChat(base: string, uuid: () => string, vault?: Vault) {
   const [thumbnail, setThumbnail] = useState<{ id: string; uri: string }>();
+  const [challenge, setChallenge] = useState<string>();
+  const [otp, setOtp] = useState("");
   const [auth, login] = useState<Session>(),
     [remote, setRemote] = useState<Chat[]>([]),
     [chat, setChat] = useState(""),
@@ -796,10 +847,22 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     return () => window.removeEventListener("focus", focused);
   }, [chat, events, auth]);
   const [caseAlert, setCaseAlert] = useState<Activity>();
-  const newestAlert = events.filter((e) => e.kind === "case.alert").at(-1);
+  const newestAlert = events
+    .filter(
+      (e) =>
+        e.kind === "case.alert" ||
+        (e.kind === "task.ready" && !!e.payload.text) ||
+        e.kind === "hotspot.report",
+    )
+    .at(-1);
   useEffect(() => {
     setCaseAlert(undefined);
-    if (!auth || !newestAlert?.payload.text) return;
+    if (
+      !auth ||
+      !newestAlert ||
+      (!newestAlert.payload.text && newestAlert.kind !== "hotspot.report")
+    )
+      return;
     const remaining = Date.parse(newestAlert.at) + 10000 - Date.now();
     if (!(remaining > 0)) return;
     setCaseAlert(newestAlert);
@@ -834,6 +897,8 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     connect(true);
     ready.current = false;
     user.current = undefined;
+    setChallenge(undefined);
+    setOtp("");
     login(undefined);
     render((cache.current = empty()));
     setRemote([]);
@@ -1836,6 +1901,39 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     storeAudio: (audio?: Cache["audio"]) => update({ audio }),
     voiceOut: snapshot.voiceOut ?? false,
     setVoiceOut: (value: boolean) => update({ voiceOut: value }),
+    mfaRequired: !!challenge,
+    otp,
+    enterOtp: (value: string) =>
+      setOtp(value.replace(/[^0-9]/g, "").slice(0, 6)),
+    cancelMfa: () => {
+      if (busy) return;
+      setChallenge(undefined);
+      setOtp("");
+      fail("");
+    },
+    verifyMfa: () =>
+      run(async () => {
+        if (!challenge || otp.length !== 6 || busy) return;
+        setOtp("");
+        try {
+          const session = await request<Session>("auth/mfa", {
+            challenge,
+            code: otp,
+          });
+          setChallenge(undefined);
+          user.current = session;
+          login(session);
+        } catch (e) {
+          if (
+            e instanceof Error &&
+            ["MFA restart", "MFA unavailable"].includes(e.message)
+          )
+            setChallenge(undefined);
+          if (e instanceof Error && "status" in e && e.status === 429)
+            throw Error("Login throttled");
+          throw e;
+        }
+      }),
     signin: (account: string, password: string, signup = false, repeat = "") =>
       run(async () => {
         if (
@@ -1847,10 +1945,18 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
           throw Error("Check your username and password");
         if (signup && repeat !== password)
           throw Error("Passwords do not match");
-        const s = await request<Session>(signup ? "signup" : "auth", {
-          account,
-          password,
-        });
+        const s = await request<Session | MfaChallenge>(
+          signup ? "signup" : "auth",
+          {
+            account,
+            password,
+          },
+        );
+        if ("mfa_required" in s) {
+          setChallenge(s.challenge);
+          setOtp("");
+          return;
+        }
         user.current = s;
         login(s);
       }),
@@ -1928,6 +2034,7 @@ export type Step = {
   target?: string;
 };
 export type StaffPhoto = {
+  ai_check?: PhotoCheck;
   id: string;
   jpeg: string;
   ocr?: string | null;
@@ -2355,7 +2462,12 @@ export function useTelegram(c: Client) {
   }
   return { bot: status?.bot, connected: status?.connected, code, toggle };
 }
-export { useCommunity, type Repair } from "./community";
+export {
+  usePeerReference,
+  useCivicBalance,
+  useCommunity,
+  type Repair,
+} from "./community";
 
 export function safeArticle(url: string | null) {
   try {

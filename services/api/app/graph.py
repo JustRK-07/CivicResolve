@@ -558,7 +558,12 @@ async def run_graph(ref, version, parallel=True, reader=read, persist=True):
         from .coordination import configured, verify_work
         from .workflow import verify_tasks
 
-        if not restricted and configured() and c.details.get("linked_services"):
+        if (
+            not restricted
+            and configured()
+            and c.details.get("linked_services")
+            and not c.details.get("selected_services")
+        ):
             result["coordination"] = await verify_work(c.details["linked_services"])
         syn = await synthesize(result, cat.code, restricted)
         if syn:

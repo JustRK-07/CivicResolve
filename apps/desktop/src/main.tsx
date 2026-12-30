@@ -1,3 +1,4 @@
+import { ImpactMeter, NewsCards, ScanBadge, useScan } from "./Signals";
 /// <reference types="vite/client" />
 import { CasePolicy } from "./Policy";
 import {
@@ -13,6 +14,8 @@ import { CivicMap } from "./CivicMap";
 import { StreetLayer } from "./StreetLayer";
 import {
   words,
+  reportLabels,
+  signalLabels,
   useProof,
   usePassport,
   useDelay,
@@ -820,6 +823,17 @@ function Receipt({
           </div>
         </div>
       )}
+      <ImpactMeter lang={lang} value={r.impact} />
+      {r.ai_review_required && <strong>{signalLabels(lang).review}</strong>}
+      {!!r.notified_depts?.length && (
+        <div className="row wrap notifiedTeams">
+          {r.notified_depts.map((dept) => (
+            <span className="signalChip" key={dept}>
+              {dept} · {signalLabels(lang).notified}
+            </span>
+          ))}
+        </div>
+      )}
       <CasePolicy {...{ c, lang, r }} />
       <CaseThread c={c} lang={lang} r={r} role="citizen" />
       {!r.restricted && !r.hidden && (
@@ -1307,6 +1321,10 @@ function Staff({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
     >
       {(r) => (
         <article className="staffCase" key={r.ref}>
+          <ImpactMeter lang={lang} value={r.impact} />
+          {r.ai_review_required && (
+            <strong role="status">{signalLabels(lang).review}</strong>
+          )}
           <div className="row wrap">
             <span className="stage">{statusLabel(r.state, lang)}</span>
             <small>
@@ -1324,9 +1342,12 @@ function Staff({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
             />
           )}
           {r.oversight ? (
-            <small>
-              {j(lang, "due")} · {localDate(lang, r.deadline)}
-            </small>
+            <>
+              <small>
+                {j(lang, "due")} · {localDate(lang, r.deadline)}
+              </small>
+              <CasePolicy {...{ c, lang, r }} />
+            </>
           ) : (
             <>
               <h2>{r.description}</h2>
@@ -1448,6 +1469,7 @@ function Evidence({ c, r, lang }: { c: Client; r: Ticket; lang: Locale }) {
             src={"data:image/jpeg;base64," + p.jpeg}
             alt={j(lang, "before")}
           />
+          <ScanBadge lang={lang} value={p.ai_check} />
           {p.ocr && <small>{p.ocr}</small>}
           {p.hazard_flags?.map((flag) => (
             <span className="badge" key={flag}>
@@ -1497,6 +1519,7 @@ function Composer({
     upload?: { id: string; chat: string };
   }>({ status: "idle" });
   const k = intakeLabelSet(lang);
+  const screening = useScan(c, lang, photo);
   const visionOn = c.online && !!c.models && c.models.vision_active !== "off";
 
   useEffect(() => {
@@ -1637,16 +1660,19 @@ function Composer({
         {snow && <Snow />}
         {photo && (
           <div className="photoPanel">
+            {screening.badge}
             <div className="row wrap">
               <img width="90" src={url} alt="Selected evidence preview" />
               <button
                 className="primary"
-                disabled={!c.online || c.busy}
+                disabled={screening.disabled || c.busy}
                 onClick={() => c.run(() => attach("private"))}
               >
-                {k.photoPrivate}
+                {screening.warning
+                  ? signalLabels(lang).submitReview
+                  : k.photoPrivate}
               </button>
-              {visionOn && (
+              {visionOn && !screening.warning && !screening.disabled && (
                 <button
                   type="button"
                   className="secondary"
@@ -2900,6 +2926,32 @@ function Snow() {
     </div>
   );
 }
+// A local judging build can link to a separate staff lab. Never forward
+// credentials or enable this shortcut on remotely hosted deployments.
+const demoPort = Number(import.meta.env.VITE_MFA_DEMO_PORT);
+const localLab =
+  location.protocol === "http:" &&
+  ["localhost", "127.0.0.1"].includes(location.hostname) &&
+  Number.isInteger(demoPort) &&
+  demoPort >= 1024 &&
+  demoPort <= 65535;
+const staffLab = localLab && Number(location.port) === demoPort;
+function MfaDemoLink({ lang }: { lang: Locale }) {
+  if (!localLab || staffLab) return null;
+  return (
+    <a
+      className="mfaDemoLink"
+      href={`http://127.0.0.1:${demoPort}/app/`}
+      target="_blank"
+      rel="noopener noreferrer"
+    >
+      <ShieldCheck aria-hidden size={19} />
+      <span>{j(lang, "tryMfa")}</span>
+      <span aria-hidden>↗</span>
+    </a>
+  );
+}
+
 function App() {
   const narrow = useMedia("(max-width:759px)");
   const [winter, setWinter] = useState(false);
@@ -2918,7 +2970,7 @@ function App() {
       set("");
     }
   }, [c.auth]);
-  const [a, set] = useState("citizen"),
+  const [a, set] = useState(staffLab ? "admin" : "citizen"),
     [p, password] = useState(""),
     [lang, locale] = useState<Locale>(target.lang),
     [dark, theme] = useState(false),
@@ -2929,6 +2981,7 @@ function App() {
     [reduce, reduceMotion] = useState(false),
     [view, setView] = useState<"chat" | "map">("chat"),
     [zone, setZone] = useState(""),
+    [newsZone, showNews] = useState(""),
     [intakeOpen, setIntakeOpen] = useState(true),
     [helplineOpen, setHelplineOpen] = useState(false);
   const t = labels[lang],
@@ -3133,69 +3186,135 @@ function App() {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
+                if (c.mfaRequired) {
+                  void c.verifyMfa();
+                  return;
+                }
                 void c.signin(a, p, signup, repeat);
                 again("");
                 password("");
               }}
             >
               {settings}
-              <h2>{signup ? j(lang, "create") : t[4]}</h2>
-              {signup && <small>{j(lang, "help")}</small>}
-              <label>
-                {t[22]}
-                <input
-                  required
-                  autoComplete="username"
-                  spellCheck={false}
-                  value={a}
-                  onChange={(e) => set(e.target.value)}
-                />
-              </label>
-              <label>
-                {t[21]}
-                <input
-                  type="password"
-                  required
-                  autoComplete={signup ? "new-password" : "current-password"}
-                  value={p}
-                  onChange={(e) => password(e.target.value)}
-                />
-              </label>
-              {signup && (
-                <label>
-                  {j(lang, "repeat")}
-                  <input
-                    type="password"
-                    required
-                    autoComplete="new-password"
-                    value={repeat}
-                    onChange={(e) => again(e.target.value)}
-                  />
-                </label>
+              {c.mfaRequired ? (
+                <>
+                  <h2>{j(lang, "otpTitle")}</h2>
+                  <div className="notice">
+                    <strong className="row">
+                      <ShieldCheck aria-hidden />
+                      {j(lang, "otpDemo")}
+                    </strong>
+                    <small className="otpHelp">{j(lang, "otpHelp")}</small>
+                  </div>
+                  <label>
+                    {j(lang, "otpLabel")}
+                    <input
+                      key="otp"
+                      required
+                      autoFocus
+                      type="text"
+                      className="otpInput"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      pattern="[0-9]{6}"
+                      readOnly={c.busy}
+                      value={c.otp}
+                      onChange={(e) => c.enterOtp(e.target.value)}
+                    />
+                  </label>
+                  {c.error && <p role="alert">{signInError(lang, c.error)}</p>}
+                  <button
+                    className="primary"
+                    disabled={c.busy || c.otp.length !== 6}
+                  >
+                    {j(lang, "otpVerify")}
+                    <ArrowRight />
+                  </button>
+                  <button type="button" disabled={c.busy} onClick={c.cancelMfa}>
+                    {j(lang, "back")}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <h2>{signup ? j(lang, "create") : t[4]}</h2>
+                  {!signup &&
+                    (staffLab ? (
+                      <div className="notice mfaIntro">
+                        <strong className="row">
+                          <ShieldCheck aria-hidden />
+                          {j(lang, "staffDemo")}
+                        </strong>
+                        <small className="otpHelp">
+                          {j(lang, "staffDemoHelp")}
+                        </small>
+                      </div>
+                    ) : (
+                      <MfaDemoLink lang={lang} />
+                    ))}
+                  {signup && <small>{j(lang, "help")}</small>}
+                  <label>
+                    {t[22]}
+                    <input
+                      required
+                      autoComplete="username"
+                      spellCheck={false}
+                      value={a}
+                      onChange={(e) => set(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    {t[21]}
+                    <input
+                      type="password"
+                      required
+                      autoComplete={
+                        signup ? "new-password" : "current-password"
+                      }
+                      value={p}
+                      onChange={(e) => password(e.target.value)}
+                    />
+                  </label>
+                  {signup && (
+                    <label>
+                      {j(lang, "repeat")}
+                      <input
+                        type="password"
+                        required
+                        autoComplete="new-password"
+                        value={repeat}
+                        onChange={(e) => again(e.target.value)}
+                      />
+                    </label>
+                  )}
+                  {c.error && <p role="alert">{signInError(lang, c.error)}</p>}
+                  {signup && repeat && repeat !== p && (
+                    <p role="alert">{j(lang, "mismatch")}</p>
+                  )}
+                  <button
+                    className="primary"
+                    disabled={
+                      c.busy || !a.trim() || !p || (signup && p !== repeat)
+                    }
+                  >
+                    {signup ? j(lang, "submit") : t[4]}
+                    <ArrowRight />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={c.busy}
+                    onClick={() => {
+                      register(!signup);
+                      set("");
+                      again("");
+                      password("");
+                      c.fail("");
+                    }}
+                  >
+                    {j(lang, signup ? "back" : "create")}
+                  </button>
+                </>
               )}
-              {c.error && <p role="alert">{signInError(lang, c.error)}</p>}
-              {signup && repeat && repeat !== p && (
-                <p role="alert">{j(lang, "mismatch")}</p>
-              )}
-              <button
-                className="primary"
-                disabled={c.busy || !a.trim() || !p || (signup && p !== repeat)}
-              >
-                {signup ? j(lang, "submit") : t[4]}
-                <ArrowRight />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  register(!signup);
-                  set("");
-                  again("");
-                  password("");
-                  c.fail("");
-                }}
-              >
-                {j(lang, signup ? "back" : "create")}
-              </button>
               <Timeline lang={lang} c={c} />
               <small>
                 <ShieldCheck />
@@ -3265,6 +3384,7 @@ function App() {
                   </>
                 )}
                 {staff && <div className="grow" />}
+                <MfaDemoLink lang={lang} />
                 <button
                   type="button"
                   className="phoneSnow"
@@ -3384,6 +3504,7 @@ function App() {
                   <strong className="staffIdentity">{c.auth.account}</strong>
                 )}
                 <div className="grow" />
+                {!staff && <Community c={c} lang={lang} coin />}
                 <div className="row viewToggle">
                   <button
                     title={t[51]}
@@ -3419,7 +3540,16 @@ function App() {
                 <div className="noticeToast" role="status">
                   <button onClick={() => dismiss(c.caseAlert!.seq)}>
                     <Bell />
-                    {c.caseAlert.payload.text}
+                    {c.caseAlert.kind === "hotspot.report"
+                      ? reportLabels(lang).received +
+                        " · " +
+                        c.caseAlert.payload.zone +
+                        words(lang)(
+                          " · Policy & fieldwork",
+                          " · धोरण आणि क्षेत्रकार्य",
+                          " · नीति और क्षेत्रकार्य",
+                        )
+                      : c.caseAlert.payload.text}
                   </button>
                 </div>
               ) : (
@@ -3535,6 +3665,14 @@ function App() {
                                     {j(lang, "conversation")}
                                   </h3>
                                 )}
+                              {newsZone && (
+                                <NewsStrip
+                                  c={c}
+                                  zone={newsZone}
+                                  lang={lang}
+                                  onDismiss={() => showNews("")}
+                                />
+                              )}
                               {events.slice(-200).map((e) =>
                                 [
                                   "message",
@@ -3546,6 +3684,15 @@ function App() {
                                     event={e}
                                     lang={lang}
                                     submitted={!!c.ticket}
+                                  />
+                                ) : e.kind === "news_items" ? (
+                                  <NewsCards
+                                    lang={lang}
+                                    key={e.seq}
+                                    items={e.payload.items ?? []}
+                                    onOpen={(z) =>
+                                      showNews(z || e.payload.zone || "Nanded")
+                                    }
                                   />
                                 ) : e.kind === "region_status" ? (
                                   <RegionStatusCard

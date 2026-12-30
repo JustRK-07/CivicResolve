@@ -11,6 +11,8 @@ export function conversationEvents(events: Activity[], chat: string) {
       case "message.delta":
         // The structured region card already contains this summary.
         return payload.mode !== "region" && !!payload.text?.trim();
+      case "news_items":
+        return !!payload.items?.length;
       case "region_status":
         return !!payload.zone;
       case "case.callback_request":

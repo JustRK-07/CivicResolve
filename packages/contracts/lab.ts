@@ -1,5 +1,19 @@
 import { useRef, useState } from "react";
 import type { Client, Draft, Ticket } from "./index";
+import type { Hot, Task } from "./labVisual.ts";
+export {
+  groupTasksByRef,
+  hotspotHeat,
+  layoutTaskDag,
+  taskNodeTone,
+  type HeatZone,
+  type Hot,
+  type Task,
+  type TaskDagEdge,
+  type TaskDagLayout,
+  type TaskDagNode,
+  type TaskTone,
+} from "./labVisual.ts";
 export type Locale = "en" | "hi" | "mr";
 export type Question = {
   prompt: string;
@@ -201,37 +215,6 @@ type Diff = {
     review: boolean;
   }[];
 };
-type Task = {
-  ref: string;
-  id: string;
-  name: string;
-  dept: string;
-  owner?: string;
-  deadline?: string;
-  status: string;
-  frozen: boolean;
-  primary?: boolean;
-  verification?: string;
-  basis?: string;
-  review_reason?: string;
-  revision?: number;
-  depends?: string;
-  history: {
-    from: string;
-    to: string;
-    reason: string;
-    at?: string;
-    state_hash?: string;
-  }[];
-};
-type Hot = {
-  scheduled: boolean;
-  zone: string;
-  category: string;
-  recurring: boolean;
-  simulated?: boolean;
-  cases: { ref: string; at: string; repair?: string; state: string }[];
-};
 export function useLab(c: Client, lang: Locale) {
   const [policy, set] = useState<Snapshot>(),
     [tasks, work] = useState<Task[]>([]),
@@ -307,7 +290,10 @@ export function useLab(c: Client, lang: Locale) {
         },
       );
       show(result);
-      if (apply) {
+      if (apply && invalid) {
+        // A rejected sample only updates the policy log.
+        set(await c.request<Snapshot>("packs"));
+      } else if (apply) {
         await read();
         await c.refresh();
       }
@@ -367,7 +353,7 @@ export function labCase(c: Client, r: Ticket) {
       }),
   };
 }
-import { nandedTalukas } from "@civic/design";
+import { nandedTalukas } from "../design/nandedMap.ts";
 export function hotspotPins(spots: Hot[]) {
   return nandedTalukas.flatMap((p) => {
     const local = spots.filter((g) => g.zone === p.zone);

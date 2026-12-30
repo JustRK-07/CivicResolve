@@ -119,19 +119,88 @@ async def advance(db, c, at, dispute=False):
         await webhook(db, c, kind, dict(dept=dept.code))
 
 
-async def start_tasks(db, c):
-    from .coordination import FACTS, configured, work_needed
+async def recipients(db, dept, zone, admins=False):
+    scope = (User.dept == dept) & (
+        ((User.zone == zone) & User.role.in_(["officer", "supervisor"]))
+        | (User.role == "department_head")
+    )
+    if admins:
+        scope = scope | (User.role == "admin")
+    return list(await db.scalars(select(User.id).where(scope).order_by(User.id)))
 
-    if c.restricted:
+
+def on_hold(c):
+    return c.restricted or c.details.get("risk") or c.details.get("ai_review_required")
+
+
+async def notify_team(db, c, data):
+    if on_hold(c):
         return
-    proposed = work_needed(c.details["category"], c.details["description"])
-    if len(proposed) < 2:
+    category = await db.get(Category, c.category)
+    if (
+        not category
+        or category.hidden
+        or category.sensitive
+        or not await db.scalar(
+            select(Category.id)
+            .join(Department)
+            .where(
+                Department.code == data["dept"],
+                Department.zone == c.details["zone"],
+                Department.pack == c.pack,
+                ~Category.hidden,
+                ~Category.sensitive,
+            )
+            .limit(1)
+        )
+    ):
         return
-    teams = {}
-    for name, code in proposed.items():
-        cat, dept = await mapping(db, c.pack, dict(c.details, category=code))
-        if not cat.hidden and not cat.sensitive and dept.code not in teams.values():
-            teams[name] = dept.code
+    stage = data["status"]
+    dept = data["dept"]
+    guard = f"{c.episode}:{dept}:{stage}"
+    if guard in data.get("sent", []):
+        return
+    owners = await recipients(db, dept, c.details["zone"], True)
+    for owner in owners:
+        db.add(
+            Event(
+                owner=owner,
+                kind="task.ready" if stage == "ready" else "case.alert",
+                trace=c.trace,
+                payload=dict(
+                    ref=c.id,
+                    task=data["name"],
+                    dept=dept,
+                    status=stage,
+                    text="Linked work · " + dept + " · " + stage,
+                ),
+            )
+        )
+    at = now().isoformat() if owners else None
+    notified = sorted(
+        set([*c.details.get("notified_depts", []), *([dept] if owners else [])])
+    )
+    data.update(
+        sent=[*data.get("sent", []), guard],
+        notified_depts=[dept] if owners else [],
+        notified_at=at,
+        external_alert_queued=False,
+    )
+    c.details = dict(
+        c.details,
+        notified_depts=notified,
+        notified_at=at or c.details.get("notified_at"),
+        external_alert_queued=False,
+    )
+
+
+async def start_tasks(db, c):
+    from .coordination import configured, plan
+
+    if on_hold(c) or await rows(db, c, "task"):
+        return
+    selected = c.details.get("selected_services")
+    teams = await plan(db, c.pack, dict(c.details), selected)
     if len(teams) < 2:
         return
     primary = next(iter(teams))
@@ -143,39 +212,47 @@ async def start_tasks(db, c):
             if name == "road"
             else None
         )
-        pending = verify and name != primary
+        pending = verify and name != primary and not selected
         data = dict(
             name=name,
             dept=dept,
             owner=dept,
             depends=depends,
             primary=name == primary,
-            basis="Confirmed category" if name == primary else FACTS[name],
+            basis="user_confirmed" if selected else "rules",
+            dependencies=[v for v in ("water", "drainage") if v in teams]
+            if name == "road"
+            else [],
             verification="pending" if pending else "rules",
             status="proposed" if pending else "blocked" if depends else "ready",
             history=[],
             frozen=False,
             deadline=utc(c.deadline).isoformat(),
         )
+        if not pending:
+            await notify_team(db, c, data)
         db.add(Workflow(ref=c.id, key=c.id + ":task:" + name, kind="task", data=data))
-        if data["status"] == "ready":
-            await signal(db, c, "officer", dept, "task.ready")
+
     audit(db, c, "AI_SYSTEM", "linked repairs created", evidence=list(teams))
 
 
 async def authorize_task(db, c, t, source):
     dep = t.data["depends"]
     blocked = any(
-        row.data["name"] == dep and row.data["status"] not in ("done", "dismissed")
+        row.data["name"] in t.data.get("dependencies", [dep])
+        and row.data["status"] not in ("done", "dismissed")
         for row in await rows(db, c, "task")
     )
     t.data = dict(t.data, status="blocked" if blocked else "ready", verification=source)
-    if not blocked:
-        await signal(db, c, "officer", t.data["dept"], "task.ready")
+    updated = dict(
+        t.data, basis=t.data.get("basis", "rules") if source == "admin" else "deepseek"
+    )
+    await notify_team(db, c, updated)
+    t.data = updated
 
 
 async def verify_tasks(db, c, check):
-    if c.restricted:
+    if c.restricted or c.details.get("risk"):
         return
     for t in await rows(db, c, "task"):
         if t.data["status"] != "proposed":
@@ -194,6 +271,8 @@ async def verify_tasks(db, c, check):
         outcome=check["status"],
         evidence=check["confirmed"],
         attempts=check["attempts"],
+        source=check.get("source", "rules"),
+        disclaimer=check.get("disclaimer", "Advisory team check."),
     )
 
 
@@ -229,6 +308,8 @@ async def inbox(db=DB, u=AUTH):
             Case.state.notin_(["CLOSED", "RESOLVED"]),
         )
     ):
+        if on_hold(c):
+            continue
         if t.data["status"] in ("proposed", "dismissed") and u.role != "admin":
             continue
         if u.role == "admin" or (
@@ -247,7 +328,7 @@ async def task(key: str, body: TaskChange, db=DB, u=AUTH):
     await db.refresh(t)
     d = dict(t.data)
     require(
-        not c.restricted
+        not on_hold(c)
         and c.pack == await current(db)
         and c.state not in ("RESOLVED", "CLOSED")
     )
@@ -339,14 +420,26 @@ async def task(key: str, body: TaskChange, db=DB, u=AUTH):
             require(d["status"] == "in_progress", 409)
             d["status"] = "done"
     if d["status"] in ("done", "dismissed"):
-        for other in await rows(db, c, "task"):
-            if other.data["depends"] == d["name"] and other.data["status"] == "blocked":
+        tasks = await rows(db, c, "task")
+        for other in tasks:
+            deps = other.data.get("dependencies", [other.data["depends"]])
+            if d["name"] in deps and other.data["status"] == "blocked":
+                remaining = [
+                    x.data["name"]
+                    for x in tasks
+                    if x.id != t.id
+                    and x.data["name"] in deps
+                    and x.data["status"] not in ("done", "dismissed")
+                ]
+                if remaining:
+                    other.data = dict(other.data, depends=remaining[0])
+                    continue
                 other.data = dict(
                     other.data,
                     status="ready",
                     revision=other.data.get("revision", 0) + 1,
                 )
-                await signal(db, c, "officer", other.data["dept"], "task.ready")
+                await notify_team(db, c, other.data)
     t.data = dict(d, revision=body.revision + 1)
     audit(
         db,
@@ -438,6 +531,8 @@ async def hotspots(db=DB, u=AUTH):
         if u.role not in ("admin", "district") and (
             d.code != u.dept or (u.role != "department_head" and d.zone != u.zone)
         ):
+            continue
+        if on_hold(c):
             continue
         key = (d.zone, c.details["category"])
         groups.setdefault(key, []).append(c)

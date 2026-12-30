@@ -1,5 +1,6 @@
+import { useScan } from "./Signals";
 import { PolicyPanel } from "./Policy";
-import { labels as labLabels } from "@civic/contracts";
+import { labels as labLabels, signalLabels } from "@civic/contracts";
 import {
   BarChart3,
   Clock,
@@ -304,7 +305,13 @@ export function OfficerMap({
       ...(view === "history" ? historyBase : q.rows).map((r) => r.category),
     ]),
   );
-  const visibleRows = cat ? q.rows.filter((r) => r.category === cat) : q.rows;
+  const [byImpact, sortImpact] = useState(false);
+  const filteredRows = cat ? q.rows.filter((r) => r.category === cat) : q.rows;
+  const visibleRows = byImpact
+    ? [...filteredRows].sort(
+        (a, b) => (b.impact?.score ?? -1) - (a.impact?.score ?? -1),
+      )
+    : filteredRows;
   const markers = caseMarkers(
       view === "history" ? historyRows : visibleRows,
       lang,
@@ -437,6 +444,14 @@ export function OfficerMap({
         ))}
       </div>
       <div className="barActions">
+        <button
+          type="button"
+          className="sortImpact"
+          aria-pressed={byImpact}
+          onClick={() => sortImpact(!byImpact)}
+        >
+          {signalLabels(lang).sort}
+        </button>
         <input
           type="search"
           placeholder={j(lang, "query")}
@@ -647,6 +662,12 @@ export function OfficerMap({
           {r.description || r.location?.locality || "—"}
         </span>
         <div className="row wrap queueFoot">
+          {r.impact && (
+            <span className={"signalChip " + r.impact.tier}>
+              {signalLabels(lang).impact} {r.impact.score} ·{" "}
+              {signalLabels(lang).tier[r.impact.tier]}
+            </span>
+          )}
           <span className="kvChip outline">{statusLabel(r.state, lang)}</span>
           {c.auth?.role === "admin" && r.department && (
             <span className="kvChip outline">
@@ -949,6 +970,7 @@ export function CompletionCard({
     [photoSeq, bumpSeq] = useState(0),
     [tag, set] = useState<GeoTag>(),
     [confirmed, check] = useState(false);
+  const screening = useScan(c, lang, data);
   const reader = useRef<FileReader | null>(null);
   useEffect(() => () => reader.current?.abort(), []);
   return (
@@ -987,6 +1009,7 @@ export function CompletionCard({
       {data && (
         <>
           <img alt={j(lang, "after")} src={data} />
+          {screening.badge}
           <CivicMap
             key={photoSeq}
             lang={lang}
@@ -1015,10 +1038,12 @@ export function CompletionCard({
           )}
           <button
             className="primary"
-            disabled={c.busy || (!!tag && !confirmed)}
+            disabled={screening.disabled || c.busy || (!!tag && !confirmed)}
             onClick={() => c.run(() => c.complete(r, data.split(",")[1], tag))}
           >
-            {k.submitPhoto}
+            {screening.warning
+              ? signalLabels(lang).submitReview
+              : k.submitPhoto}
           </button>
         </>
       )}

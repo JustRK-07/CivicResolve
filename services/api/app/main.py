@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import select
 
+from . import deepfake, hotspot_reports
 from . import inspection as inspection
 from . import workflow as workflow
 from .admin import router as admin_router
@@ -66,6 +67,8 @@ app.add_middleware(
 
 
 app.include_router(router)
+app.include_router(deepfake.router)
+app.include_router(hotspot_reports.router)
 app.include_router(admin_router)
 app.include_router(community_router)
 app.include_router(telegram_router)
@@ -121,7 +124,7 @@ async def rate_limited(request, exc: RateLimited):
 
 @app.middleware("http")
 async def guard(request, call_next):
-    login = request.url.path.rstrip("/").endswith(("/auth", "/signup"))
+    login = request.url.path.rstrip("/").endswith(("/auth", "/auth/mfa", "/signup"))
     host = request.client.host if request.client else "unknown"
     t = monotonic()
     if len(limits) > 1000:

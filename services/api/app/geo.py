@@ -37,7 +37,7 @@ TOWNS: dict[str, tuple[float, float]] = {
 
 # Display aliases for the 16 talukas; the canonical zone comes from the pack.
 ZONE_ALIASES: dict[str, tuple[str, ...]] = {
-    "Nanded": ("नांदेड",),
+    "Nanded": ("नांदेड", "नांडेड"),
     "Ardhapur": ("अर्धापूर", "अर्धापुर"),
     "Mudkhed": ("मुदखेड",),
     "Bhokar": ("भोकर",),

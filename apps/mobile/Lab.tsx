@@ -1,3 +1,12 @@
+import { randomUUID } from "expo-crypto";
+import { MobileImpact, MobileScan } from "./Signals";
+import {
+  signalLabels,
+  useReports,
+  useReportForm,
+  reportLabels,
+  type FormProps,
+} from "@civic/contracts";
 import { CivicMap } from "./CivicMap";
 import { hotspotPins } from "@civic/contracts";
 import { useState } from "react";
@@ -196,13 +205,30 @@ export function PolicyCase({ c, lang, r }: Props & { r: Ticket }) {
     k = labels(lang),
     t = words(lang),
     api = labCase(c, r);
-  if (!r.policy_version && !r.linked_work?.length) return null;
+  if (
+    !r.impact &&
+    !r.ai_review_required &&
+    !r.verification &&
+    !r.policy_version &&
+    !r.linked_work?.length
+  )
+    return null;
   return (
     <View style={s.panel}>
+      <MobileImpact lang={lang} value={r.impact} />
+      {r.ai_review_required && (
+        <Text style={s.text}>{signalLabels(lang).review}</Text>
+      )}
+      <MobileScan value={r.verification?.ai_check} lang={lang} />
       <Text style={s.text}>
         {r.policy_version} · {r.level ?? 0}/3{" "}
         {r.masked_count != null && " · PII " + r.masked_count}
       </Text>
+      {!!r.notified_depts?.length && (
+        <Text>
+          {signalLabels(lang).notified} · {r.notified_depts.join(", ")}
+        </Text>
+      )}
       {r.linked_work?.map((x) => (
         <Text key={x.name} style={s.text}>
           {x.name} · {x.dept} · {x.frozen ? "⚠" : x.status.replaceAll("_", " ")}
@@ -235,6 +261,11 @@ export function PolicyCase({ c, lang, r }: Props & { r: Ticket }) {
               )}
         </Text>
       )}
+      {!!r.followup?.length &&
+        c.auth?.role !== "citizen" &&
+        r.followup.map((id) => (
+          <Text key={id}>{questions(c, r)[id]?.prompt ?? id}</Text>
+        ))}
       {!!r.followup?.length && c.auth?.role === "citizen" && (
         <>
           <Fields {...{ c, lang, values, set }} only={r.followup} d={r} />
@@ -243,6 +274,7 @@ export function PolicyCase({ c, lang, r }: Props & { r: Ticket }) {
       )}
       {r.state === "IN_PROGRESS" &&
         r.evidence_mode === "officer_note" &&
+        !r.oversight &&
         c.auth?.role !== "citizen" && (
           <>
             <Text style={s.text}>{k.note}</Text>
@@ -537,37 +569,49 @@ export function Lab({ c, lang }: Props) {
                     )}
                   </Text>
                 )}
-                {(x.frozen
-                  ? senior
-                    ? ["release"]
-                    : []
-                  : x.status === "proposed"
-                    ? ["approve", "dismiss"]
-                    : x.status === "blocked" ||
-                        x.status === "done" ||
-                        x.status === "dismissed"
-                      ? []
-                      : [x.status === "ready" ? "start" : "finish", "transfer"]
-                ).map((action) => (
-                  <Action
-                    key={action}
-                    name={action}
-                    click={() =>
-                      l.act("work/" + x.id, {
-                        action,
-                        revision: x.revision ?? 0,
-                        reason,
-                        department: dept,
-                      })
-                    }
-                  />
-                ))}
+                {c.auth?.role !== "reviewer" &&
+                  (x.frozen
+                    ? senior
+                      ? ["release"]
+                      : []
+                    : x.status === "proposed"
+                      ? ["approve", "dismiss"]
+                      : x.status === "blocked" ||
+                          x.status === "done" ||
+                          x.status === "dismissed"
+                        ? []
+                        : [
+                            x.status === "ready" ? "start" : "finish",
+                            "transfer",
+                          ]
+                  ).map((action) => (
+                    <Action
+                      key={action}
+                      name={action}
+                      click={() =>
+                        l.act("work/" + x.id, {
+                          action,
+                          revision: x.revision ?? 0,
+                          reason,
+                          department: dept,
+                        })
+                      }
+                    />
+                  ))}
               </View>
             );
           })}
           <Text style={s.text}>
             {k.hot} · {l.spots.length}
           </Text>
+          {open && c.auth?.role !== "reviewer" && (
+            <MobileReports
+              c={c}
+              lang={lang}
+              zone={zone}
+              selectZone={selectZone}
+            />
+          )}
           {!!l.spots.length && (
             <>
               <View style={{ height: 300 }}>
@@ -629,5 +673,121 @@ export function Lab({ c, lang }: Props) {
         </ScrollView>
       </Modal>
     </>
+  );
+}
+
+function MobileReports({
+  c,
+  lang,
+  zone,
+  selectZone,
+}: Props & { zone: string; selectZone: (zone: string) => void }) {
+  const { area, assigned, areas, all, setAll, sent, recent, historyError } =
+      useReports(c, zone),
+    k = reportLabels(lang);
+  return (
+    <View style={s.panel}>
+      <Text style={s.text}>{k.scope}</Text>
+      <View style={s.row}>
+        {[false, true].map((v) => (
+          <Action
+            key={String(v)}
+            name={(v === all ? "✓ " : "") + (v ? k.all : k.recurring)}
+            click={() => setAll(v)}
+          />
+        ))}
+      </View>
+      <Text style={s.text}>
+        {k.area} · {area || k.choose}
+      </Text>
+      {!assigned && (
+        <ScrollView horizontal>
+          {areas.map((x) => (
+            <Action
+              key={x}
+              name={(x === area ? "✓ " : "") + x}
+              click={() => selectZone(x)}
+            />
+          ))}
+        </ScrollView>
+      )}
+      {area && (
+        <MobileReportForm key={area + all} {...{ c, lang, area, all, sent }} />
+      )}
+      {historyError && <Text>{k.historyError}</Text>}
+      {recent.length > 0 && <Text style={s.text}>{k.recent}</Text>}
+      {recent.map((r) => (
+        <View key={r.report_id}>
+          <Text style={s.text}>
+            {r.zone} · {r.created?.slice(0, 10)} · {k.source[r.source]}{" "}
+            {r.simulated && k.simulated}
+          </Text>
+          <Text>{r.summary}</Text>
+          <Text>{r.departments.join(", ")}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+function MobileReportForm(props: FormProps) {
+  const { k, report, summary, edit, busy, error, changed, run } = useReportForm(
+    props,
+    randomUUID,
+  );
+  return (
+    <View style={{ gap: 8 }}>
+      {busy ? (
+        <Text>{k.busy}</Text>
+      ) : (
+        <Action name={k.preview} click={() => void run()} />
+      )}
+      {!!error && <Text accessibilityRole="alert">{error}</Text>}
+      {report && (
+        <>
+          <Text style={s.text}>
+            {report.total_cases} {k.cases} · {report.recurring_count} {k.avg}{" "}
+            {report.avg_impact_score ?? "—"}
+          </Text>
+          <Text>
+            {report.date_range.map((x) => x.slice(0, 10)).join(" – ")}{" "}
+            {report.simulated && k.simulated}
+          </Text>
+          <Text>{report.departments.join(", ")}</Text>
+          <Text>
+            {changed ? k.source.manual : k.source[report.source]} · {k.private}
+          </Text>
+          <TextInput
+            accessibilityLabel={k.summary}
+            multiline
+            style={s.input}
+            maxLength={750}
+            value={summary}
+            onChangeText={edit}
+            editable={!busy && !report.dispatch}
+          />
+          <Text>{k.note}</Text>
+          {report.dispatch ? (
+            report.dispatch.map((d) => (
+              <Text key={d.dept}>
+                {d.dept} ·{" "}
+                {d.in_app_sent
+                  ? k.sent + " (" + d.recipient_count + ")"
+                  : k.none}
+              </Text>
+            ))
+          ) : !report.total_cases ? (
+            <Text>{k.empty}</Text>
+          ) : (
+            !busy &&
+            !!summary.trim() && (
+              <Action
+                name={changed ? k.edit : k.send(report.departments.length)}
+                click={() => void run(!changed, changed)}
+              />
+            )
+          )}
+        </>
+      )}
+    </View>
   );
 }

@@ -214,6 +214,50 @@ const phrases = {
   report: ["report", "तक्रार", "शिकायत"],
   photo: ["Photo", "फोटो", "फ़ोटो"],
   voice: ["Voice", "आवाज", "आवाज़"],
+  tryMfa: ["Try staff MFA", "कर्मचारी MFA वापरून पहा", "कर्मचारी MFA आज़माएँ"],
+  staffDemo: ["Staff MFA demo", "कर्मचारी MFA प्रात्यक्षिक", "कर्मचारी MFA डेमो"],
+  staffDemoHelp: [
+    "Sign in with the demo staff password. Next, enter the simulated six-digit OTP. Citizen accounts skip this step.",
+    "कर्मचारी डेमो पासवर्डने प्रवेश करा. नंतर सहा अंकी डेमो ओटीपी भरा. नागरिकांसाठी ओटीपी आवश्यक नाही.",
+    "कर्मचारी डेमो पासवर्ड से लॉगिन करें। फिर छह अंकों का डेमो ओटीपी भरें। नागरिकों के लिए ओटीपी आवश्यक नहीं है।",
+  ],
+  otpTitle: [
+    "Verify staff sign-in",
+    "कर्मचारी प्रवेश तपासा",
+    "कर्मचारी लॉगिन सत्यापित करें",
+  ],
+  otpDemo: [
+    "Demo OTP (simulated)",
+    "डेमो ओटीपी (प्रात्यक्षिक)",
+    "डेमो ओटीपी (सिम्युलेटेड)",
+  ],
+  otpHelp: [
+    "Enter the six-digit code from the demo organizer within five minutes. No message will be sent.",
+    "डेमो आयोजकांचा सहा अंकी कोड पाच मिनिटांत भरा. संदेश पाठवला जाणार नाही.",
+    "डेमो आयोजक का छह अंकों का कोड पाँच मिनट में भरें। कोई संदेश नहीं भेजा जाएगा।",
+  ],
+  otpLabel: ["Six-digit code", "सहा अंकी कोड", "छह अंकों का कोड"],
+  otpVerify: ["Verify and sign in", "पडताळून प्रवेश करा", "सत्यापित करके लॉगिन करें"],
+  otpInvalid: [
+    "Incorrect code. Try again.",
+    "चुकीचा कोड. पुन्हा प्रयत्न करा.",
+    "गलत कोड। फिर कोशिश करें।",
+  ],
+  otpRestart: [
+    "This verification has ended. Sign in again.",
+    "पडताळणी संपली. पुन्हा प्रवेश करा.",
+    "सत्यापन समाप्त हो गया। फिर लॉगिन करें।",
+  ],
+  otpUnavailable: [
+    "Staff verification is unavailable. Contact the demo organizer.",
+    "पडताळणी उपलब्ध नाही. डेमो आयोजकांशी संपर्क साधा.",
+    "सत्यापन उपलब्ध नहीं है। डेमो आयोजक से संपर्क करें।",
+  ],
+  loginLimit: [
+    "Too many attempts. Wait a minute and try again.",
+    "खूप प्रयत्न झाले. एक मिनिट थांबून पुन्हा प्रयत्न करा.",
+    "बहुत अधिक प्रयास। एक मिनट बाद फिर कोशिश करें।",
+  ],
   authError: [
     "Check the account name and password.",
     "खाते आणि पासवर्ड तपासा.",
@@ -451,6 +495,10 @@ export function radarText(c: Client, zone: string, lang: Locale) {
   ].join(" · ");
 }
 export function signInError(lang: Locale, message: string) {
+  if (message === "MFA restart") return journey(lang, "otpRestart");
+  if (message === "Incorrect demo code") return journey(lang, "otpInvalid");
+  if (message === "MFA unavailable") return journey(lang, "otpUnavailable");
+  if (message === "Login throttled") return journey(lang, "loginLimit");
   if (message === "Account unavailable") return journey(lang, "taken");
   if (message === "Check your username and password")
     return journey(lang, "help");

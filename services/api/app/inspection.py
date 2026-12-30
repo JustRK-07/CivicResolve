@@ -79,7 +79,7 @@ def compare(a, b):
     )
 
 
-async def classify(db, c, body, jpeg, before, mismatch):
+async def classify(db, c, body, jpeg, before, mismatch, ai_check):
     from .sync import photo_coordinates
 
     with Image.open(io.BytesIO(base64.b64decode(body.photo))) as im:
@@ -110,13 +110,16 @@ async def classify(db, c, body, jpeg, before, mismatch):
         )
     verdict = (
         "Suspicious"
-        if minimum <= 5 or mismatch
+        if ai_check["ai_generated"] or minimum <= 5 or mismatch
         else "Uncertain"
         if not coords or not stamp or weak or not valid_pin(c.lat, c.lon) or not before
         else "Matched"
     )
     info = dict(
         verdict=verdict,
+        ai_check=ai_check,
+        source=ai_check["source"],
+        disclaimer=ai_check["disclaimer"],
         has_gps=bool(coords),
         timestamp=bool(stamp),
         weak=weak,
@@ -167,7 +170,13 @@ async def decide(ref: str, body: Decision, db=DB, u=AUTH):
     info = dict(
         c.details["verification"], pending=body.action == "flag", decision=body.action
     )
-    require(body.action != "approve" or info["paired"], 409, "Paired evidence required")
+    require(
+        body.action != "approve"
+        or info.get("paired", False)
+        or c.details.get("evidence_mode") != "before_after",
+        409,
+        "Paired evidence required",
+    )
     c.details = dict(c.details, verification=info)
     audit(db, c, u.id, "proof " + body.action)
     if body.action == "retry":

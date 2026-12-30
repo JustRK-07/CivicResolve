@@ -1,10 +1,13 @@
+import { MobileScan } from "./Signals";
 import { useEffect, useState, type ReactNode } from "react";
 import { View, Text, TextInput, ScrollView, Image } from "react-native";
 import {
   type Client,
   type Ticket,
   type StaffPhoto,
+  type PhotoCheck,
   useQueue,
+  signalLabels,
   useProof,
 } from "@civic/contracts";
 import {
@@ -38,6 +41,7 @@ export function OfficerMap({
 }) {
   const q = useQueue(c, scope),
     k = intakeLabelSet(lang);
+  const [byImpact, sortImpact] = useState(false);
   const [list, toggle] = useState(false),
     [only, setOnly] = useState(false),
     [id, select] = useState(""),
@@ -52,9 +56,24 @@ export function OfficerMap({
   const r = q.rows.find((r) => r.ref === id),
     pins = caseMarkers(q.rows, lang),
     unpinnedCount = q.rows.filter((row) => !coordinates(row)).length;
+  const labels = signalLabels(lang);
+  const rows = byImpact
+    ? [...q.rows].sort(
+        (a, b) => (b.impact?.score ?? -1) - (a.impact?.score ?? -1),
+      )
+    : q.rows;
   const label = (r: Ticket) =>
     [
       r.ref,
+      ...(r.impact
+        ? [
+            labels.impact +
+              " " +
+              r.impact.score +
+              " · " +
+              labels.tier[r.impact.tier],
+          ]
+        : []),
       ...(r.route_hint
         ? [
             j(lang, "checkRoute") +
@@ -86,6 +105,13 @@ export function OfficerMap({
             toggle(true);
           }}
         />
+        {list && (
+          <Chip
+            label={labels.sort}
+            active={byImpact}
+            onPress={() => sortImpact(!byImpact)}
+          />
+        )}
         <Chip label={k.insights} onPress={() => show(!charts)} />
       </View>
       <TextInput
@@ -124,7 +150,7 @@ export function OfficerMap({
         </>
       )}
       {list ? (
-        q.rows
+        rows
           .filter((r) => !only || !coordinates(r))
           .map((row) => (
             <Chip
@@ -170,6 +196,7 @@ export function OfficerMap({
 export function CompletionCard({ c, r, lang }: Props & { r: Ticket }) {
   const k = intakeLabelSet(lang),
     spot = coordinates(r);
+  const [scan, saveScan] = useState<PhotoCheck>();
   const [photo, setPhoto] = useState<File>(),
     [tag, set] = useState<GeoTag>(),
     [confirmed, check] = useState(false);
@@ -188,7 +215,11 @@ export function CompletionCard({ c, r, lang }: Props & { r: Ticket }) {
         !["image/jpeg", "image/png"].includes(file.type)
       )
         throw Error("JPEG / PNG · 5 MB");
-      setPhoto(file);
+      const checkResult = await c.request<PhotoCheck>("media/scan", {
+        photo: await file.base64(),
+      });
+      saveScan(checkResult);
+      setPhoto(checkResult.blocked ? undefined : file);
       set(undefined);
       check(false);
     });
@@ -197,6 +228,7 @@ export function CompletionCard({ c, r, lang }: Props & { r: Ticket }) {
     <View style={{ gap: 8 }}>
       <Chip label={j(lang, "after")} onPress={() => pick(false)} />
       <Chip label={"📷 " + j(lang, "after")} onPress={() => pick(true)} />
+      <MobileScan value={scan} lang={lang} />
       {photo && (
         <>
           <Image
@@ -263,6 +295,7 @@ export function StaffProof({ c, r, lang }: Props & { r: Ticket }) {
                 style={{ height: 160 }}
                 source={{ uri: "data:image/jpeg;base64," + p.jpeg }}
               />
+              <MobileScan value={p.ai_check} lang={lang} />
               {p.ocr && <Text>{p.ocr}</Text>}
               <Text>
                 {p.hazard_flags?.map((f) => f.replaceAll("_", " ")).join(" · ")}

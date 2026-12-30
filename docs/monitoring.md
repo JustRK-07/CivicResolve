@@ -2,7 +2,11 @@
 
 [Open the dashboard](https://civicresolve-hackfusion.paddedbarracuda128.chatgpt.site/) · [Watch the 2m 26s replay](https://civicresolve-hackfusion.paddedbarracuda128.chatgpt.site/demo.mp4) · [Read the transcript](https://civicresolve-hackfusion.paddedbarracuda128.chatgpt.site/transcript.txt) · [Download the run](https://civicresolve-hackfusion.paddedbarracuda128.chatgpt.site/run.json)
 
-The dashboard is a snapshot of the 27 December 2026 synthetic run on an isolated PostgreSQL, Redis, API, Celery and Langfuse stack. Anyone with the links can read the traces without joining the project. The recording replays captured API responses with explanatory text. No real department received a message.
+The dashboard shows signed health samples from the Nanded demo and the rolling 24-hour count of CivicResolve triage traces in its local Langfuse project. A user timer on the demo host publishes aggregate readings every minute. After three minutes without an update the dashboard marks the feed stale and clears the readings.
+
+The [four recorded traces](https://civicresolve-hackfusion.paddedbarracuda128.chatgpt.site/#traces) were captured on 31 December 2026 at 00:18 IST on a separate fixture stack. Their [downloadable timings](https://civicresolve-hackfusion.paddedbarracuda128.chatgpt.site/traces.json) contain 23 spans. The protected example includes only the privacy and policy checks.
+
+The [archive](https://civicresolve-hackfusion.paddedbarracuda128.chatgpt.site/archive.html) preserves the 27 December 2026 synthetic run on an isolated PostgreSQL, Redis, API, Celery and Langfuse stack. Anyone with the links can read the traces without joining the project. The recording replays captured API responses with explanatory text. No real department received a message.
 
 For a newly captured public demo, set `LANGFUSE_PROJECT_ID` and
 `LANGFUSE_PUBLIC_BASE_URL` in the worker/API environment. A public fixture

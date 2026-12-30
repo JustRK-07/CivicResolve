@@ -184,7 +184,7 @@ async def change(db, u, body, apply):
             policy_version=body.version,
         )
         from .coordination import SERVICES
-        from .workflow import rows, signal
+        from .workflow import notify_team, rows
 
         for task in await rows(db, c, "task"):
             data = task.data
@@ -203,9 +203,11 @@ async def change(db, u, body, apply):
             if (
                 not c.restricted
                 and not data.get("frozen")
-                and data["status"] == "ready"
+                and not route.hidden
+                and not route.sensitive
+                and data["status"] in ("ready", "blocked")
             ):
-                await signal(db, c, "officer", destination, "task.ready")
+                await notify_team(db, c, task.data)
         c.version += 1
         if (
             c.restricted
@@ -234,6 +236,20 @@ async def change(db, u, body, apply):
             evidence=[cat.id],
         )
     pointer.pack = target
+    from .db import CivicArticle
+    from .news import carry_articles
+
+    await db.flush()
+    await carry_articles(db, old, target)
+    if await db.scalar(
+        select(CivicArticle.id)
+        .where(CivicArticle.pack == old, CivicArticle.synthetic)
+        .limit(1)
+    ):
+        from .news import seed_demo
+
+        await db.flush()
+        await seed_demo(db)
     return log("active", affected=len(cases), pack=target)
 
 

@@ -73,7 +73,14 @@ def _phone_valid(value):
 
 
 async def _prefs(db, owner):
-    pref = await db.get(NotificationPreference, owner)
+    # Serialize contact replacements with code issuance and confirmation.
+    if db.bind.dialect.name == "sqlite":
+        await db.execute(
+            update(NotificationPreference)
+            .where(NotificationPreference.owner == owner)
+            .values(owner=owner)
+        )
+    pref = await db.get(NotificationPreference, owner, with_for_update=True)
     if not pref:
         pref = NotificationPreference(owner=owner)
         db.add(pref)
@@ -97,6 +104,11 @@ async def preferences(db=DB, u=AUTH):
 @router.put("/preferences")
 async def update_preferences(body: PreferencesInput, db=DB, u=AUTH):
     pref = await _prefs(db, u.id)
+    if (body.email and pref.verification_channel == "email") or (
+        body.phone and pref.verification_channel == "sms"
+    ):
+        pref.verification_channel = pref.verification_code_hash = None
+        pref.verification_expires = None
     if body.email:
         require(_email_valid(body.email), 422, "invalid email")
         pref.email_encrypted = seal(body.email.encode(), _scope(u.id, "email"))
@@ -203,7 +215,8 @@ async def enqueue_alert(db, c, event, target=None):
     insert = pg_insert if db.bind.dialect.name == "postgresql" else sqlite_insert
     roles = (
         ["citizen"]
-        if event in {"IN_PROGRESS", "RESOLVED", "CLOSED"}
+        if c.details.get("ai_review_required")
+        or event in {"IN_PROGRESS", "RESOLVED", "CLOSED"}
         else ["citizen", "officer"]
     )
     for role in roles:

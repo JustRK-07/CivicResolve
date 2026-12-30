@@ -52,7 +52,7 @@ npm run desktop
 3. Select **Nanded** for water maintenance, **Bhokar** for a delayed repair or **Loha** for a completed streetlight job. Seeded estimates run from the time of first import.
 4. For a conversation with an officer, submit a water complaint in Nanded using category `C004`. Sign out and sign back in as `water` to reply. The development accounts share the generated password.
 
-The API binds to `127.0.0.1:8741`. Check [readiness](http://127.0.0.1:8741/health/ready) and the [development API explorer](http://127.0.0.1:8741/docs). Swagger, ReDoc and the live schema are disabled outside development. A [static OpenAPI snapshot](docs/openapi.json) covers 82 paths.
+The API binds to `127.0.0.1:8741`. Check [readiness](http://127.0.0.1:8741/health/ready) and the [development API explorer](http://127.0.0.1:8741/docs). Swagger, ReDoc and the live schema are disabled outside development. A [static OpenAPI snapshot](docs/openapi.json) includes both staff sign-in steps.
 
 ~~~sh
 docker compose -f compose.yaml -f compose.demo.yaml ps
@@ -61,6 +61,21 @@ docker compose -f compose.yaml -f compose.demo.yaml stop
 ~~~
 
 Only run one stack on the default port at a time. `make demo` uses its own Compose project, `civicresolve-demo`. The smaller `make up` and `make local` fixtures use Central and North for development tests. The full challenge workflow is described [below](#full-challenge-pack).
+
+### Optional staff verification demo
+
+The default `MFA_ENABLED=0` preserves one-step sign-in for every client. To try the simulated second step in an isolated policy lab with the local datasets, build the desktop app and start a separate instance.
+
+~~~sh
+VITE_MFA_DEMO_PORT=4186 npm run build -w desktop
+MFA_ENABLED=1 MFA_DEMO_CODE=123456 LAB_WEB_PORT=4186 LAB_API_PORT=8756 uv run python -m scripts.policy_lab
+~~~
+
+Choose **Try staff MFA** on the local sign-in page or sidebar. The optional build flag displays this shortcut only on loopback hosts. You can also open [the demo login](http://127.0.0.1:4186/app/), sign in as `admin` using the generated password in `.cache/policy-login-4186`, and enter the configured six digits. This fixed code simulates verification for a demo. No SMS or email is sent. Keep this disabled for production and for scripts that expect a token from the password step.
+
+For Compose, set `MFA_ENABLED=1` and `MFA_DEMO_CODE` in the ignored local `.env` and recreate the API using your usual Compose files. Staff verification requires `MODE=development` and exactly six ASCII digits. Invalid configuration blocks staff access. All non-citizen accounts must sign in again when enabled. Citizen login and signup stay unchanged.
+
+With the flag enabled, a successful staff password check at `POST /api/v1/auth` returns `{mfa_required: true, challenge}`. Send `{challenge, code}` to `POST /api/v1/auth/mfa` to obtain the usual session. The code is a string so leading zeros work. Only the latest challenge per account is valid. It expires after five minutes, five incorrect codes, or one successful redemption. Both steps share the login rate limit.
 
 ### Demo accounts
 
@@ -226,9 +241,16 @@ For local model assistance, install the semantic dependencies with `uv sync --fr
 
 When a similar open case, your own open case, active advisory or local article matches your description, an **Append Description** panel opens with a preview: append a masked observation to that report/advisory, add it to your draft description, or keep filing a separate complaint. Duplicate detection never exposes restricted or hidden cases.
 
-Photo advice is optional and off by default (`VISION_PROVIDER=off`). Choose **Attach privately** to upload without AI, or enable `VISION_PROVIDER=gemini|ocr_space|auto` and run `make gemini` (validates `GEMINI_API_KEY`, starts Compose with Gemini) to get schema-validated, masked, editable suggestions tagged “Suggested from photo”; cloud analysis requires explicit consent in the request body and is audited before transmission. External news ingestion stays off (`NEWS_FEED_ENABLED=0`); synthetic demo articles seed in development with `uv run python -m services.api.app.news --seed-demo`.
+Photo advice is optional and off by default (`VISION_PROVIDER=off`). Choose **Attach privately** to skip external photo analysis. Local authenticity screening still runs. To request optional analysis, choose the analysis action, or enable `VISION_PROVIDER=gemini|ocr_space|auto` and run `make gemini` (validates `GEMINI_API_KEY`, starts Compose with Gemini) to get schema-validated, masked, editable suggestions tagged “Suggested from photo”; cloud analysis requires explicit consent in the request body and is audited before transmission. External news ingestion stays off (`NEWS_FEED_ENABLED=0`); synthetic demo articles seed in development with `uv run python -m services.api.app.news --seed-demo`.
 
 ## Privacy and case controls
+
+### Evidence and area reports
+
+- Citizen uploads, community checks and officer proof use local image screening. With `AI_IMAGE_BLOCK=1` suspected synthetic photos are rejected. Otherwise staff see a warning. A flagged intake waits for human acceptance before linked assignments, team alerts and area reports. Community checks require a supervisor to verify the site before awarding points. Screening cannot establish authenticity.
+- Use **Preview area report** to check the cases, departments and summary. Editing requires another preview before sending. Only reports with lab-clock data show simulated dates. Report history distinguishes templates, manual edits and DeepSeek summaries.
+- Policy activation copies unexpired local news for public routes in the target pack. Demo bulletins remain opt-in. In chat, the model can select citations. The displayed news text uses stored titles.
+- Conversational intake discards the original values when masking personal details. Reviewers cannot recover them. Only contact data explicitly provided with consent through a supported form or callback flow can enter a vault.
 
 ### Masked thread and callback vault
 

@@ -1,15 +1,18 @@
+import hmac
 import json
 import os
 from asyncio import to_thread
 from datetime import timedelta
+from typing import Literal
 
 import jwt
 from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import JSONResponse
 from fastapi.security import HTTPBearer
 from pydantic import ConfigDict, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from . import i18n, sla
@@ -20,11 +23,13 @@ from .db import (
     Chat,
     CircleVote,
     Department,
+    Operation,
     Support,
     User,
     Vault,
     database,
     now,
+    uid,
     utc,
 )
 from .domain import (
@@ -37,6 +42,7 @@ from .domain import (
     current,
     edit,
     emit,
+    fingerprint,
     mapping,
     owned,
     require,
@@ -76,7 +82,84 @@ def key():
     return secret
 
 
-@router.post("/auth")
+MFA_SLOT = "auth:mfa"
+MFA_TTL = timedelta(minutes=5)
+MFA_ATTEMPTS = 5
+
+
+class SessionResponse(Input):
+    account: str
+    role: str
+    dept: str | None
+    zone: str | None
+    token: str
+
+
+class ChallengeResponse(Input):
+    mfa_required: Literal[True]
+    challenge: str
+
+
+class Verification(Input):
+    model_config = ConfigDict(str_strip_whitespace=False)
+    challenge: str = Field(min_length=1, max_length=2048)
+    code: str = Field(pattern=r"^[0-9]{6}$", max_length=6)
+
+
+def demo_code():
+    enabled = os.getenv("MFA_ENABLED", "0")
+    if enabled == "0":
+        return None
+    code = os.getenv("MFA_DEMO_CODE", "")
+    require(
+        enabled == "1"
+        and os.getenv("MODE") == "development"
+        and len(code) == 6
+        and code.isascii()
+        and code.isdigit(),
+        503,
+        "MFA unavailable",
+    )
+    return code
+
+
+async def mfa_slot(db, account):
+    # Serialize issuance, failed attempts and consumption across API workers.
+    # Application operation keys are UUIDs. This private slot is bounded to
+    # one record per account and holds neither a code nor a bearer credential.
+    if db.bind.dialect.name == "sqlite":
+        await db.execute(update(User).where(User.id == account).values(role=User.role))
+    user = await db.get(User, account, with_for_update=True, populate_existing=True)
+    slot = await db.scalar(
+        select(Operation)
+        .where(Operation.owner == account, Operation.key == MFA_SLOT)
+        .with_for_update()
+    )
+    return user, slot
+
+
+def challenge_fingerprint(user, challenge):
+    return fingerprint([challenge, user.password, user.role, user.dept, user.zone])
+
+
+async def issue_challenge(db, user):
+    password_hash = user.password
+    user, slot = await mfa_slot(db, user.id)
+    require(user and user.password == password_hash and user.role != "citizen", 401)
+    challenge = jwt.encode(
+        dict(sub=user.id, aud="civic-mfa", exp=now() + MFA_TTL, jti=uid()),
+        key(),
+        algorithm="HS256",
+    )
+    if not slot:
+        slot = Operation(owner=user.id, key=MFA_SLOT)
+        db.add(slot)
+    slot.fingerprint = challenge_fingerprint(user, challenge)
+    slot.receipt = {"attempts": 0}
+    return dict(mfa_required=True, challenge=challenge)
+
+
+@router.post("/auth", response_model=SessionResponse | ChallengeResponse)
 async def login(body: Login, db=DB):
     user = await db.get(User, body.account)
     try:
@@ -88,7 +171,47 @@ async def login(body: Login, db=DB):
         require(ok, 401)
     except VerificationError:
         require(False, 401)
+    if user.role != "citizen" and demo_code() is not None:
+        return await issue_challenge(db, user)
     return signed(user)
+
+
+@router.post("/auth/mfa", response_model=SessionResponse)
+async def verify_mfa(body: Verification, db=DB):
+    expected = demo_code()
+    require(expected is not None, 404)
+    try:
+        claims = jwt.decode(
+            body.challenge,
+            key(),
+            algorithms=["HS256"],
+            audience="civic-mfa",
+            options={"require": ["sub", "exp", "jti", "aud"]},
+        )
+    except jwt.InvalidTokenError:
+        raise HTTPException(401, "MFA restart") from None
+    user, slot = await mfa_slot(db, claims["sub"])
+    require(
+        user
+        and user.role != "citizen"
+        and slot
+        and claims["exp"] > now().timestamp()
+        and hmac.compare_digest(
+            slot.fingerprint, challenge_fingerprint(user, body.challenge)
+        ),
+        401,
+        "MFA restart",
+    )
+    if not hmac.compare_digest(body.code, expected):
+        attempts = slot.receipt["attempts"] + 1
+        # Return a response so the transaction commits the failed attempt.
+        if attempts >= MFA_ATTEMPTS:
+            await db.delete(slot)
+            return JSONResponse({"detail": "MFA restart"}, status_code=401)
+        slot.receipt = {"attempts": attempts}
+        return JSONResponse({"detail": "Incorrect demo code"}, status_code=401)
+    await db.delete(slot)
+    return signed(user, verified=True)
 
 
 class Signup(Login):
@@ -115,14 +238,19 @@ async def signup(body: Signup, db=DB):
     return signed(user)
 
 
-def signed(user):
+def signed(user, *, verified=False):
     return dict(
         account=user.id,
         role=user.role,
         dept=user.dept,
         zone=user.zone,
         token=jwt.encode(
-            dict(sub=user.id, exp=now() + timedelta(hours=1), aud="civic"),
+            dict(
+                sub=user.id,
+                exp=now() + timedelta(hours=1),
+                aud="civic",
+                **({"mfa": True} if verified else {}),
+            ),
             key(),
             algorithm="HS256",
         ),
@@ -131,17 +259,19 @@ def signed(user):
 
 async def actor(auth=Depends(HTTPBearer()), db=DB):
     try:
-        sub = jwt.decode(
+        claims = jwt.decode(
             auth.credentials,
             key(),
             algorithms=["HS256"],
             audience="civic",
             options={"require": ["sub", "exp"]},
-        )["sub"]
+        )
     except jwt.InvalidTokenError:
         require(False, 401)
-    u = await db.get(User, sub)
+    u = await db.get(User, claims["sub"])
     require(u, 401)
+    if u.role != "citizen" and demo_code() is not None:
+        require(claims.get("mfa") is True, 401)
     return u
 
 
@@ -300,6 +430,8 @@ async def queue(db=DB, u=AUTH, live: bool = False):
         items = (await db.execute(query)).all()
         alerts = await sla.summaries(db, [c for c, _ in items])
 
+        teams = await linked_work(db, [c for c, _ in items])
+
         def district_location(c):
             if not district_map or c.lat is None or c.lon is None:
                 return None
@@ -322,6 +454,21 @@ async def queue(db=DB, u=AUTH, live: bool = False):
                 if sla.oversight_allowed(u, c, d, alerts.get(c.id))
                 else None,
                 oversight=True,
+                linked_work=teams.get(c.id, []),
+                **{
+                    k: c.details[k]
+                    for k in (
+                        "impact",
+                        "verification",
+                        "policy_version",
+                        "evidence_mode",
+                        "followup",
+                        "linked_services",
+                        "notified_depts",
+                        "ai_review_required",
+                    )
+                    if k in c.details
+                },
             )
             for c, d in items
             if district_map or sla.oversight_allowed(u, c, d, alerts.get(c.id))
@@ -516,6 +663,12 @@ async def review(ref: str, body: Confirm, db=DB, u=AUTH):
     from .notification import enqueue_alert
 
     await enqueue_alert(db, c, c.state)
+    if c.details.get("ai_review_required"):
+        from .workflow import start_tasks
+
+        c.details = dict(c.details, ai_review_required=False)
+        audit(db, c, u.id, "image review accepted")
+        await start_tasks(db, c)
     audit(db, c, u.id, "review accepted")
     await notify_followers(db, c, "IN_PROGRESS")
     if not await find(db, c, "work_order"):

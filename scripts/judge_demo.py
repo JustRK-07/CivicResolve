@@ -81,6 +81,10 @@ async def run():
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     await activate(Path("Datasets"), seed=True)
+    from services.api.app.news import seed_demo
+
+    async with sessions.begin() as db:
+        await seed_demo(db)
     async with (
         httpx.AsyncClient(base_url=BASE, trust_env=False) as monitor,
         httpx.AsyncClient(

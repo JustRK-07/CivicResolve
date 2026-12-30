@@ -30,6 +30,8 @@ const env = {
   CMD_API_KEY: "",
   GEMINI_API_KEY: "",
   NEWS_FEED_ENABLED: "0",
+  AI_IMAGE_BLOCK: "0",
+  AI_IMAGE_MODEL_PATH: "",
   SITE_INBOX: folder + "/site.db",
   MODEL_VERSION: "",
   E5_PATH: "",
@@ -41,6 +43,7 @@ const env = {
 for (const args of [
   ["alembic", "upgrade", "head"],
   ["python", "-m", "services.api.app.importer", "Datasets", "--seed"],
+  ["python", "-m", "services.api.app.news", "--seed-demo"],
 ]) {
   execFileSync("uv", ["run", ...args], { env, stdio: "inherit" });
 }
@@ -85,6 +88,7 @@ try {
   const site = await start(process.execPath, ["apps/site/server.mjs"]);
   browser = await chromium.launch();
   const errors = [];
+  const started = Date.now();
   async function login(account, width = 1440) {
     const page = await browser.newPage({
       viewport: { width, height: 900 },
@@ -94,6 +98,12 @@ try {
     page.setDefaultTimeout(12000);
     page.on("pageerror", (err) => errors.push(err.message));
     page.on("response", (res) => {
+      if (process.env.CIVIC_TEST_DEBUG && res.status() >= 400)
+        console.warn(
+          "HTTP",
+          res.status(),
+          new URL(res.url()).pathname.split("/").slice(0, 4).join("/"),
+        );
       if (res.status() >= 400) errors.push(res.url() + " " + res.status());
     });
     await page.goto(site + "/app/");
@@ -194,6 +204,30 @@ try {
     lab.locator("article").filter({ hasText: new RegExp("^" + name + " ·") });
   const work = (name, action) =>
     task(name).getByRole("button", { name: action, exact: true }).click();
+  const dagNode = (name) =>
+    lab
+      .locator(".taskDag button.dagNode")
+      .filter({ hasText: new RegExp("^" + name) })
+      .first();
+  assert.equal(await lab.locator(".taskDag article").count(), 0);
+  await dagNode("road").hover();
+  const dagTip = lab.locator(".taskDag [role=tooltip]");
+  await dagTip.waitFor();
+  const roadTip = await dagTip.innerText();
+  assert.match(roadTip, /blocked/i);
+  assert.match(roadTip, /← water/);
+  assert.match(roadTip, /D021/);
+  assert.match(roadTip, /Owner:/);
+  assert.match(roadTip, /Due:/);
+  await admin.screenshot({ path: ".cache/proof/dag-hover.png" });
+  await admin.keyboard.press("Escape");
+  assert.equal(await dagTip.count(), 0);
+  await dagNode("road").click();
+  assert.match(
+    (await task("road").getAttribute("class")) ?? "",
+    /\bdagSelected\b/,
+  );
+  await admin.keyboard.press("Escape");
   assert.match(await task("road").innerText(), /blocked/);
   await task("water").locator(".taskDue").waitFor();
   await work("electric", "start");
@@ -205,6 +239,10 @@ try {
   await task("road")
     .getByText(/road · .*ready/)
     .waitFor();
+  await dagNode("road").hover();
+  await dagTip.filter({ hasText: /ready/i }).waitFor();
+  assert.ok((await lab.locator(".taskDagEdge.active").count()) >= 1);
+  await admin.keyboard.press("Escape");
   await task("electric")
     .getByText(/electric · .*in progress/)
     .waitFor();
@@ -221,6 +259,16 @@ try {
     .getByText(/electric · .*frozen/i)
     .waitFor();
   await lab.getByText(/Hand-off loop frozen/).waitFor();
+  await dagNode("electric").hover();
+  await dagTip.filter({ hasText: /Frozen/i }).waitFor();
+  const frozenTip = await dagTip.innerText();
+  assert.match(frozenTip, /D005 → D001/);
+  assert.match(frozenTip, /D001 → D005/);
+  const hashes = frozenTip.match(/[0-9a-f]{10}/g) ?? [];
+  assert.ok(hashes.length >= 2 && hashes[0] === hashes[1], frozenTip);
+  assert.equal(await dagNode("electric").locator(".dagLoopBadge").count(), 1);
+  await admin.screenshot({ path: ".cache/proof/dag-frozen.png" });
+  await admin.keyboard.press("Escape");
   await work("electric", "release");
   await task("electric").getByRole("button", { name: "finish" }).waitFor();
   const citizen = await login("citizen");
@@ -237,6 +285,33 @@ try {
     /Policy · V4/,
   );
   assert(!(await citizen.locator("body").innerText()).includes("9876543210"));
+  await citizen.locator(".draftCard .impactMeter").first().waitFor();
+  const marked = execFileSync(
+    "uv",
+    [
+      "run",
+      "python",
+      "-c",
+      "import sys; from PIL import Image, PngImagePlugin; meta=PngImagePlugin.PngInfo();meta.add_text('Software','ComfyUI');Image.new('RGB',(20,20)).save(sys.stdout.buffer,'PNG',pnginfo=meta)",
+    ],
+    { env },
+  );
+  await citizen
+    .locator('.composer input[type=file][accept*="image"]')
+    .first()
+    .setInputFiles({
+      name: "marked.png",
+      mimeType: "image/png",
+      buffer: marked,
+    });
+  await citizen
+    .locator(".photoPanel .scanBadge")
+    .filter({ hasText: "Suspected AI-generated" })
+    .waitFor();
+  await citizen
+    .getByRole("button", { name: "Send for human review" })
+    .waitFor();
+  await citizen.locator(".photoPanel button").last().click();
   await citizen.screenshot({ path: ".cache/proof/pii.png" });
   await citizen.getByText("Filing for someone else?").first().click();
   await citizen.getByText("They asked me to report this").first().click();
@@ -289,16 +364,100 @@ try {
     const cases = await call("grievances");
     assert.equal(cases.find((x) => x.ref === synced.ref).level, level);
   }
+  const spots = admin.locator("#hotspots");
+  await spots.scrollIntoViewIfNeeded();
+  await spots.locator(".heatToggle").waitFor();
+  await spots.locator(".heatLegend").waitFor();
+  assert.ok((await spots.locator("circle.heatGlow").count()) >= 1);
+  assert.ok((await spots.locator(".mapPoint").count()) >= 1);
+  assert.equal(await spots.locator(".mapPoint:not(.approx)").count(), 0);
+  await spots.getByRole("button", { name: "Pins", exact: true }).click();
+  assert.equal(await spots.locator("circle.heatGlow").count(), 0);
+  assert.equal(await spots.locator(".heatLegend").count(), 0);
+  assert.ok((await spots.locator(".mapPoint").count()) >= 1);
+  await spots.getByRole("button", { name: "Heatmap", exact: true }).click();
+  assert.equal(await spots.locator(".mapPoint").count(), 0);
+  assert.ok((await spots.locator("circle.heatGlow").count()) >= 1);
+  await spots.locator(".heatLegend").waitFor();
+  await admin.screenshot({ path: ".cache/proof/hotspot-heatmap.png" });
+  const heated = spots
+    .locator(".civicMap svg path[style*='cursor: pointer']")
+    .first();
+  await heated.waitFor();
+  await heated.click();
+  assert.ok((await spots.locator("article").count()) >= 1);
+  await spots.getByRole("button", { name: "Both", exact: true }).click();
+  assert.ok((await spots.locator("circle.heatGlow").count()) >= 1);
+  assert.ok((await spots.locator(".mapPoint").count()) >= 1);
+  await spots.getByRole("button", { name: "Recurring only" }).click();
+  await spots.getByRole("button", { name: "All area issues" }).click();
+  await spots.getByLabel("Report area").selectOption("Nanded");
+  await spots.getByRole("button", { name: "Preview area report" }).click();
+  await spots.locator(".reportPreview").waitFor();
+  assert.equal(
+    await spots.locator(".areaReports article,.areaReports summary").count(),
+    0,
+  );
+  await spots.getByRole("button", { name: /Send same report to all/ }).click();
+  await spots.locator(".reportDispatch").waitFor();
   await admin.setViewportSize({ width: 390, height: 844 });
   assert(
     await admin.evaluate(() => document.documentElement.scrollWidth <= 390),
   );
+  await admin.screenshot({ path: ".cache/proof/lab-390.png" });
   await admin.screenshot({ path: ".cache/proof/phone.png" });
   assert.deepEqual(errors, []);
   await citizen.close();
   await admin.close();
+  // All browser sessions share one test IP. Run the extra citizen scenarios
+  // in the next quota window, keeping the normal API rate limit enabled.
+  const delay = started + 61000 - Date.now();
+  if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+  const bulletin = await login("citizen");
+  const suggestions = bulletin.locator(".suggestions");
+  await suggestions.locator('button[data-action="news"]').waitFor();
+  assert.equal(
+    await suggestions
+      .getByRole("button", { name: "News in Nanded", exact: true })
+      .count(),
+    0,
+  );
+  await bulletin.locator("#composer").fill("News in Nanded");
+  await bulletin.locator("#composer").press("Enter");
+  await bulletin
+    .locator(".newsCards .signalChip")
+    .filter({ hasText: "Synthetic demo" })
+    .first()
+    .waitFor();
+  await bulletin
+    .getByRole("button", { name: "Open Regional News" })
+    .first()
+    .click();
+  await bulletin.locator("dialog .newsStrip .newsItem").first().waitFor();
+  await bulletin.close();
+  const multi = await login("citizen");
+  await multi
+    .locator("#composer")
+    .fill("Pothole on a dark road in Nanded affecting 9 people");
+  await multi.locator("#composer").press("Enter");
+  await multi
+    .locator(".teamChoice")
+    .getByRole("button", { name: /streetlight/ })
+    .click();
+  await multi.getByRole("button", { name: "Save changes" }).click();
+  await multi.getByRole("button", { name: "Confirm and submit" }).click();
+  await multi.locator(".notifiedTeams").first().waitFor();
+  assert.ok(
+    (await multi
+      .locator(".notifiedTeams")
+      .first()
+      .locator(".signalChip")
+      .count()) >= 2,
+  );
+  await multi.close();
+  assert.deepEqual(errors, []);
   console.log(
-    "PASS policy updates, PII, screening, linked work, freeze/release, assisted intake, offline replay, escalation and narrow web",
+    "PASS policy updates, PII, screening, linked work, freeze/release, assisted intake, offline replay, escalation narrow web, impact, news, AI screening and report dispatch",
   );
 } finally {
   await browser?.close();

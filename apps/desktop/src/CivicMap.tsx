@@ -1,12 +1,13 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 import { Crosshair, Layers, Minus, Plus, RotateCcw } from "lucide-react";
+import type { HeatZone } from "@civic/contracts";
 import {
   attribution,
   mapCopy,
   intakeLabelSet,
   nandedTalukas,
 } from "@civic/design";
-import { projectPath } from "@civic/design/mapTiles";
+import { project, projectPath } from "@civic/design/mapTiles";
 import { useMap, clusterTone, type MapProps } from "@civic/design/useMap";
 import { StreetLayer } from "./StreetLayer";
 import { locate } from "./location";
@@ -21,14 +22,28 @@ export function CivicMap(
     topBar?: ReactNode;
     bottomBar?: ReactNode;
     popover?: ReactNode;
+    heat?: HeatZone[];
+    hideMarkers?: boolean;
   },
 ) {
   const m = useMap(props, locate, __MAP_TILES__),
     { view, unit, px } = m;
+  const gradPrefix = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+  const heatByZone = props.heat?.length
+    ? new Map(props.heat.map((h) => [h.zone, h]))
+    : undefined;
   const svg = useRef<SVGSVGElement>(null),
     drag = useRef<{ x: number; y: number } | undefined>(undefined);
   const copy = mapCopy[props.lang],
     k = intakeLabelSet(props.lang);
+  const heatFitted = useRef(false);
+  const hasHeat = Boolean(props.heat?.length);
+  useEffect(() => {
+    if (hasHeat && !heatFitted.current) {
+      heatFitted.current = true;
+      m.move({ left: 0, top: 0, size: 1000 });
+    }
+  }, [hasHeat]);
   useEffect(() => {
     const el = svg.current!;
     const observer = new ResizeObserver(() =>
@@ -89,15 +104,74 @@ export function CivicMap(
               onError={m.fallback}
             />
           ))}
-          {nandedTalukas.map((t) => (
-            <path
-              key={t.zone}
-              d={m.satellite ? projectPath(t.path) : t.path}
-              fill={m.satellite ? "none" : "#f7f7f4"}
-              stroke={m.satellite ? "white" : "#cbd5d2"}
-              strokeWidth={unit}
-            />
-          ))}
+          {heatByZone && (
+            <defs>
+              {props.heat!.map((h) => (
+                <radialGradient
+                  key={h.zone}
+                  id={`${gradPrefix}-heat-${h.zone.replace(/[^a-zA-Z0-9_-]/g, "")}`}
+                >
+                  <stop
+                    offset="0%"
+                    stopColor={h.color}
+                    stopOpacity={0.55 + 0.3 * h.intensity}
+                  />
+                  <stop
+                    offset="55%"
+                    stopColor={h.color}
+                    stopOpacity={0.22 + 0.18 * h.intensity}
+                  />
+                  <stop offset="100%" stopColor={h.color} stopOpacity="0" />
+                </radialGradient>
+              ))}
+            </defs>
+          )}
+          {nandedTalukas.map((t) => {
+            const hz = heatByZone?.get(t.zone);
+            return (
+              <path
+                key={t.zone}
+                d={m.satellite ? projectPath(t.path) : t.path}
+                fill={hz ? hz.color : m.satellite ? "none" : "#f7f7f4"}
+                fillOpacity={
+                  hz
+                    ? m.satellite
+                      ? 0.18 + 0.36 * hz.intensity
+                      : 0.28 + 0.52 * hz.intensity
+                    : undefined
+                }
+                stroke={m.satellite ? "white" : "#cbd5d2"}
+                strokeWidth={unit}
+                style={hz && props.onOpen ? { cursor: "pointer" } : undefined}
+                onClick={
+                  hz && props.onOpen
+                    ? (e) => {
+                        e.stopPropagation();
+                        props.onOpen?.(t.zone);
+                      }
+                    : undefined
+                }
+              >
+                {hz && <title>{hz.label}</title>}
+              </path>
+            );
+          })}
+          {heatByZone &&
+            props.heat!.map((h) => {
+              const [cx, cy] = project({ lat: h.lat, lon: h.lon }, m.satellite);
+              const r = 68 + 62 * h.intensity;
+              return (
+                <circle
+                  key={`glow-${h.zone}`}
+                  className="heatGlow"
+                  cx={cx}
+                  cy={cy}
+                  r={r}
+                  fill={`url(#${gradPrefix}-heat-${h.zone.replace(/[^a-zA-Z0-9_-]/g, "")})`}
+                  style={{ pointerEvents: "none" }}
+                />
+              );
+            })}
           {m.layer !== 1 && (
             <StreetLayer
               frame={m.streets}
@@ -130,55 +204,56 @@ export function CivicMap(
         </svg>
       </svg>
       {props.topBar && <div className="mapTopBar">{props.topBar}</div>}
-      {m.groups.map(({ items, x, y }) => {
-        const pin =
-            items.find((i) => i.id === props.selected) ?? clusterTone(items),
-          approx = Boolean(items[0].approximate),
-          active = items.some((i) => i.id === props.selected);
-        const overlapsExact =
-          approx &&
-          !active &&
-          m.groups.some(
-            (g) =>
-              !g.items[0].approximate &&
-              Math.hypot(g.x - x, g.y - y) / unit < 42,
+      {!props.hideMarkers &&
+        m.groups.map(({ items, x, y }) => {
+          const pin =
+              items.find((i) => i.id === props.selected) ?? clusterTone(items),
+            approx = Boolean(items[0].approximate),
+            active = items.some((i) => i.id === props.selected);
+          const overlapsExact =
+            approx &&
+            !active &&
+            m.groups.some(
+              (g) =>
+                !g.items[0].approximate &&
+                Math.hypot(g.x - x, g.y - y) / unit < 42,
+            );
+          const leftPx =
+            (x - view.left) / unit - px / 2 + (overlapsExact ? 46 : 0);
+          const topPx = (y - view.top) / unit - px / 2;
+          return (
+            <button
+              type="button"
+              key={pin.id}
+              className={
+                "mapPoint" +
+                (approx ? " approx" : "") +
+                (active ? " teardrop" : "")
+              }
+              aria-label={pin.label}
+              title={
+                items.length > 1 ? `${items.length} · ${pin.label}` : pin.label
+              }
+              aria-pressed={active}
+              tabIndex={props.onOpen ? 0 : -1}
+              disabled={!props.onOpen}
+              style={{
+                pointerEvents: props.onOpen ? "auto" : "none",
+                zIndex: active ? 5 : approx ? 1 : 3,
+                left: "calc(50% + " + leftPx + "px)",
+                top: "calc(50% + " + topPx + "px)",
+                background: pin.color,
+                color: pin.ink ?? "#ffffff",
+                boxShadow: active
+                  ? `0 0 0 3px white, 0 0 0 7px #075db7, 0 8px 20px #0f172a45`
+                  : `0 0 0 5px color-mix(in srgb, ${pin.color} 22%, transparent), 0 2px 6px #0f172a2e`,
+              }}
+              onClick={() => m.open(items)}
+            >
+              <span>{items.length > 1 ? items.length : pin.symbol}</span>
+            </button>
           );
-        const leftPx =
-          (x - view.left) / unit - px / 2 + (overlapsExact ? 46 : 0);
-        const topPx = (y - view.top) / unit - px / 2;
-        return (
-          <button
-            type="button"
-            key={pin.id}
-            className={
-              "mapPoint" +
-              (approx ? " approx" : "") +
-              (active ? " teardrop" : "")
-            }
-            aria-label={pin.label}
-            title={
-              items.length > 1 ? `${items.length} · ${pin.label}` : pin.label
-            }
-            aria-pressed={active}
-            tabIndex={props.onOpen ? 0 : -1}
-            disabled={!props.onOpen}
-            style={{
-              pointerEvents: props.onOpen ? "auto" : "none",
-              zIndex: active ? 5 : approx ? 1 : 3,
-              left: "calc(50% + " + leftPx + "px)",
-              top: "calc(50% + " + topPx + "px)",
-              background: pin.color,
-              color: pin.ink ?? "#ffffff",
-              boxShadow: active
-                ? `0 0 0 3px white, 0 0 0 7px #075db7, 0 8px 20px #0f172a45`
-                : `0 0 0 5px color-mix(in srgb, ${pin.color} 22%, transparent), 0 2px 6px #0f172a2e`,
-            }}
-            onClick={() => m.open(items)}
-          >
-            <span>{items.length > 1 ? items.length : pin.symbol}</span>
-          </button>
-        );
-      })}
+        })}
       {props.popover && selectedGroup && (
         <div
           className="pinPopover"

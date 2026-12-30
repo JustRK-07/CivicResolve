@@ -14,7 +14,7 @@ from sqlalchemy import func, select
 
 from .api import AUTH, DB, confirm, key, start
 from .chat import Message, message
-from .community import POINTS
+from .community import VALUE, lineage
 from .db import Case, Category, Chat, Event, RepairCheck, TelegramLink, User, now, utc
 from .domain import Confirm, current, require
 from .i18n import DEADLINE_NOTICES, category_label, state_label
@@ -125,10 +125,10 @@ async def receive(db, peer_id, text):
     require(user and user.role == "citizen", 403)
     if cmd == "/points":
         rows = await db.execute(
-            select(RepairCheck.zone, func.count())
+            select(RepairCheck.zone, func.sum(VALUE))
             .join(Case, Case.id == RepairCheck.ref)
             .where(
-                Case.pack == await current(db),
+                await lineage(db, await current(db), Case.pack),
                 RepairCheck.owner == user.id,
                 RepairCheck.award.is_not(None),
             )
@@ -141,7 +141,7 @@ async def receive(db, peer_id, text):
         return (
             label
             + "\n"
-            + ("\n".join(f"{zone} · {count * POINTS}" for zone, count in rows) or "0")
+            + ("\n".join(f"{zone} · {points}" for zone, points in rows) or "0")
         )
     if cmd == "/new":
         link.chat = link.preview = None

@@ -8,6 +8,8 @@ os.environ.update(
     JWT_KEY=secrets.token_urlsafe(),
     VAULT_KEY=secrets.token_urlsafe(),
     MODE="development",
+    MFA_ENABLED="0",
+    MFA_DEMO_CODE="",
     DEMO_PASSWORD="test",
     OPENBLAS_NUM_THREADS="1",
     # Hermetic: optional providers stay off so tests never call external APIs.

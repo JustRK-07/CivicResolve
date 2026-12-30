@@ -1,5 +1,70 @@
 import type { Locale } from "./index";
 const words = {
+  peers: [
+    "Only repairs reported by other citizens qualify. Your own cases stay in your history.",
+    "इतर नागरिकांच्या तक्रारींवरील दुरुस्तीच तपासता येते. आपल्या तक्रारी इतिहासात दिसतील.",
+    "केवल दूसरे नागरिकों की शिकायतों की मरम्मत जाँचें। अपनी शिकायतें इतिहास में देखें।",
+  ],
+  continuity: [
+    "Points, ranking preferences and recognition carry over when the policy changes.",
+    "धोरण बदलले तरी गुण, क्रमवारीची निवड आणि गौरव कायम राहतात.",
+    "नीति बदलने पर अंक, रैंकिंग की पसंद और सम्मान बने रहते हैं।",
+  ],
+  activePolicy: ["Active policy", "सध्याचे धोरण", "वर्तमान नीति"],
+  earlier: [
+    "Earlier repair · Reviewed under",
+    "पूर्वीची दुरुस्ती · तपासणी धोरण",
+    "पुरानी मरम्मत · समीक्षा नीति",
+  ],
+  enrolled: [
+    "Enrolled in local ranking",
+    "स्थानिक यादीत नोंदणी झाली",
+    "स्थानीय सूची में शामिल",
+  ],
+
+  champions: ["Civic Champions", "नागरी नायक", "नागरिक नायक"],
+  earn: [
+    "Earn 20 points when a supervisor verifies an incomplete repair on another citizen’s case and reopens it. Send a fresh site photo and a short note.",
+    "इतर नागरिकांच्या तक्रारीसाठी नवीन फोटो आणि थोडक्यात माहिती पाठवा. पर्यवेक्षकांनी अपूर्ण काम तपासून तक्रार पुन्हा उघडल्यास २० गुण मिळवा.",
+    "दूसरे नागरिक की शिकायत के लिए नई फोटो और छोटा विवरण भेजें। पर्यवेक्षक द्वारा अधूरा काम जाँचकर शिकायत दोबारा खोलने पर २० अंक पाएँ।",
+  ],
+  impact: ["Repairs reopened", "पुन्हा उघडलेली कामे", "दोबारा खोले गए काम"],
+  allZones: ["All localities", "सर्व तालुके", "सभी क्षेत्र"],
+  after: [
+    "Officer’s completion photo",
+    "अधिकाऱ्यांचा काम पूर्ण झाल्याचा फोटो",
+    "अधिकारी की काम पूरा होने की फोटो",
+  ],
+  localModel: ["Local AI", "स्थानिक एआय", "स्थानीय एआई"],
+  terms: ["Category keywords", "वर्गाचे शब्द", "श्रेणी के शब्द"],
+  screened: [
+    "Distinct photo · Note matches category",
+    "वेगळा फोटो · नोंद योग्य वर्गात",
+    "अलग फोटो · विवरण श्रेणी से मेल खाता है",
+  ],
+  near: ["Photo GPS near site", "फोटोचे GPS स्थळाजवळ", "फोटो का GPS स्थल के पास"],
+  unavailable: [
+    "GPS unavailable · Verify location on site",
+    "GPS उपलब्ध नाही · स्थळ तपासा",
+    "GPS उपलब्ध नहीं · स्थल जाँचें",
+  ],
+  sample: ["Demo repair", "नमुना दुरुस्ती", "नमूना मरम्मत"],
+  mismatch: [
+    "Describe the specific defect in this category.",
+    "या वर्गातील नेमका दोष लिहा.",
+    "इस श्रेणी की खास समस्या लिखें।",
+  ],
+  distance: [
+    "Use a photo taken at this repair site. Check its GPS.",
+    "दुरुस्तीच्या ठिकाणचा फोटो वापरा. GPS तपासा.",
+    "मरम्मत स्थल की फोटो दें। GPS जाँचें।",
+  ],
+  retry: [
+    "A rejection pauses new reports for 10 minutes. Limit of five submissions per day.",
+    "नकारानंतर १० मिनिटे थांबा. दिवसाला पाच नोंदी.",
+    "अस्वीकृति के बाद १० मिनट रुकें। प्रतिदिन पाँच रिपोर्ट।",
+  ],
+
   recognition: ["Local recognition", "स्थानिक गौरव", "स्थानीय सम्मान"],
   noLeaders: [
     "No eligible participants yet",
@@ -8,7 +73,7 @@ const words = {
   ],
   title: ["Check completed work", "पूर्ण झालेली कामे तपासा", "पूरे हुए काम जाँचें"],
   flag: [
-    "Report a problem with this repair",
+    "Verify work / Flag incomplete",
     "या दुरुस्तीची समस्या कळवा",
     "इस मरम्मत की समस्या बताएं",
   ],
@@ -79,7 +144,7 @@ const words = {
   superseded: ["Already reopened", "आधीच पुन्हा उघडले", "पहले ही फिर खुली"],
   history: ["My reports", "माझ्या नोंदी", "मेरी रिपोर्ट"],
   points: ["Points", "गुण", "अंक"],
-  top: ["Local recognition · Top", "स्थानिक गौरव · अव्वल", "स्थानीय सम्मान · शीर्ष"],
+  top: ["Civic Champions · Top", "नागरी नायक · अव्वल", "नागरिक नायक · शीर्ष"],
   privacy: [
     "Opt in to appear under a random code. Citizen rankings appear from three participants.",
     "यादीत यादृच्छिक कोडने दिसण्यासाठी संमती द्या. तीन सहभागी झाल्यावर यादी दिसेल.",

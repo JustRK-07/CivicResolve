@@ -55,6 +55,8 @@ router = APIRouter(prefix="/api/v1")
 
 _POLICY_AUDIT_REASONS = {"RESTRICTED", "MANUAL", "MOCK_ONLY", "ASSIGN", "RESOLVE"}
 _IGNORED_ACTIVITY_REASONS = {
+    "impact score",
+    "photo screening",
     "mock_notify",
     "community signal",
     "community_review",

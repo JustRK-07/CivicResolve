@@ -218,6 +218,7 @@ class Outbox(Record, Base):
 
 
 class Upload(Record, Base):
+    ai_check: M[dict | None] = col(default=None)
     __tablename__ = "uploads"
     owner: M[str] = col(ForeignKey("accounts.id"))
     chat: M[str] = col(ForeignKey("sessions.id"))
@@ -459,3 +460,23 @@ class Workflow(Record, Base):
     kind: M[str]
     data: M[dict]
     key: M[str] = col(unique=True)
+
+
+class HotspotReport(Record, Base):
+    __tablename__ = "hotspot_reports"
+    owner: M[str] = col(ForeignKey("accounts.id"))
+    pack: M[str] = col(ForeignKey("packs.id"))
+    operation: M[str]
+    fingerprint: M[str]
+    zone: M[str]
+    category: M[str | None]
+    include_non_recurring: M[bool]
+    report_hash: M[str]
+    summary: M[str]
+    source: M[str]
+    simulated: M[bool]
+    case_refs: M[list] = col(JSON)
+    departments: M[list] = col(JSON)
+    dispatch: M[list] = col(JSON)
+    metrics: M[dict]
+    __table_args__ = (UniqueConstraint("owner", "operation"),)

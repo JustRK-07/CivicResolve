@@ -1,3 +1,12 @@
+import { MobileScan, MobileImpact } from "../Signals";
+import {
+  signalLabels,
+  scanText,
+  newsLabel,
+  reportLabels,
+  useImpact,
+  type PhotoCheck,
+} from "@civic/contracts";
 import { Lab, Assisted, PolicyCase } from "../Lab";
 import { OfficerMap, CompletionCard, StaffProof } from "../OfficerMap";
 import { AdminPanel, RoutingPanel } from "../AdminPanel";
@@ -9,6 +18,8 @@ import * as Linking from "expo-linking";
 import {
   draftChecks,
   useProof,
+  usePeerReference,
+  useCivicBalance,
   useCommunity,
   useAdminWorkspace,
   usePassport,
@@ -579,12 +590,20 @@ function ShareTicket({ reference, lang }: { reference: string; lang: Locale }) {
     </>
   );
 }
-type CheckProps = { c: Client; lang: Locale; reference?: string };
-function Community({ c, lang, reference }: CheckProps) {
+type CheckProps = {
+  c: Client;
+  lang: Locale;
+  reference?: string;
+  coin?: boolean;
+};
+function Community({ c, lang, reference, coin = false }: CheckProps) {
+  const balance = useCivicBalance(c, coin);
+  const eligible = usePeerReference(c, reference);
   const [visible, show] = useState(false);
   const t = communityText(lang),
     role = c.auth?.role;
   if (
+    !eligible ||
     !role ||
     !["citizen", "district", "supervisor", "local_leader"].includes(role)
   )
@@ -600,10 +619,39 @@ function Community({ c, lang, reference }: CheckProps) {
   );
   return (
     <>
-      <Button title={title} press={() => show(true)} />
+      {coin ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={
+            t("champions") + " " + (balance?.points ?? "…") + " " + t("points")
+          }
+          accessibilityHint={t("earn")}
+          style={[s.tool, { backgroundColor: "#fff1c2" }]}
+          onPress={() => show(true)}
+        >
+          <Text
+            adjustsFontSizeToFit
+            numberOfLines={1}
+            style={{ color: "#75440b", fontWeight: "700" }}
+          >
+            ★ {balance?.points ?? "…"}
+          </Text>
+        </Pressable>
+      ) : (
+        <Button title={title} press={() => show(true)} />
+      )}
       {visible && (
         <Sheet close={() => show(false)}>
-          <Text style={s.heading}>{title}</Text>
+          <Text style={s.heading}>{coin ? t("champions") : title}</Text>
+          {coin && (
+            <>
+              <Text style={s.fieldLabel}>
+                {t("allZones")} · {balance?.points ?? "…"} {t("points")} ·{" "}
+                {t("impact")} {balance?.confirmed ?? "…"}
+              </Text>
+              <Text style={s.body}>{t("earn")}</Text>
+            </>
+          )}
           <RepairPanel c={c} lang={lang} reference={reference} />
         </Sheet>
       )}
@@ -614,6 +662,8 @@ function RepairPanel({ c, lang, reference }: CheckProps) {
   const f = useCommunity(c, reference),
     t = communityText(lang);
   const [choosing, toggle] = useState(false);
+  const [peerScan, setPeerScan] = useState<PhotoCheck>();
+  useEffect(() => setPeerScan(undefined), [f.selected?.ref]);
   const { data: d, selected: r } = f;
   const citizen = f.role === "citizen",
     district = f.role === "district" || f.role === "local_leader";
@@ -626,7 +676,12 @@ function RepairPanel({ c, lang, reference }: CheckProps) {
       if (result.canceled) return;
       const file = new File(result.assets[0].uri);
       if (file.size > 5000000) throw Error();
-      f.attach(await file.base64());
+      f.attach("");
+      setPeerScan(undefined);
+      const photo = await file.base64();
+      const scan = await c.request<PhotoCheck>("media/scan", { photo });
+      setPeerScan(scan);
+      f.attach(scan.blocked ? "" : photo);
       f.tell(undefined);
     } catch {
       f.attach("");
@@ -637,8 +692,16 @@ function RepairPanel({ c, lang, reference }: CheckProps) {
     <>
       {f.feedback && (
         <Text accessibilityLiveRegion="polite" style={s.fieldLabel}>
-          {t(f.feedback)}
+          {t(f.feedback)} {f.feedback === "checkLimit" && t("retry")}
         </Text>
+      )}
+      {d && !r && (
+        <View>
+          <Text style={s.fieldLabel}>
+            {t("activePolicy")} · {d.policy}
+          </Text>
+          {citizen && <Text style={s.sub}>{t("peers")}</Text>}
+        </View>
       )}
       {f.busy && <Text style={s.body}>…</Text>}
       {!r && (
@@ -708,12 +771,37 @@ function RepairPanel({ c, lang, reference }: CheckProps) {
                 title={(f.photo ? "✓ " : "") + t("evidence")}
                 press={pick}
               />
+              <MobileScan value={peerScan} lang={lang} />
             </>
           ) : (
             f.proof && (
               <>
                 <Text style={s.fieldLabel}>{r.issue && t(r.issue)}</Text>
                 <Text style={s.body}>{f.proof.note}</Text>
+                <MobileScan value={f.proof.ai_check} lang={lang} />
+                {f.proof.model && (
+                  <Text style={s.sub}>
+                    {t(
+                      f.proof.model === "category-terms-v1"
+                        ? "terms"
+                        : "localModel",
+                    )}{" "}
+                    · {t("screened")} · {t(f.proof.location ?? "unavailable")}
+                  </Text>
+                )}
+                {f.proof.after && (
+                  <>
+                    <Text style={s.fieldLabel}>{t("after")}</Text>
+                    <Image
+                      source={{
+                        uri: "data:image/jpeg;base64," + f.proof.after,
+                      }}
+                      resizeMode="contain"
+                      style={{ width: "100%", height: 180 }}
+                    />
+                  </>
+                )}
+                <Text style={s.fieldLabel}>{t("evidence")}</Text>
                 <Image
                   source={{ uri: "data:image/jpeg;base64," + f.proof.photo }}
                   resizeMode="contain"
@@ -777,7 +865,14 @@ function RepairPanel({ c, lang, reference }: CheckProps) {
                 <Text style={s.sub}>
                   {t("demo")} {d.program}
                 </Text>
-                {citizen && <Text style={s.sub}>{t("privacy")}</Text>}
+                {citizen && (
+                  <Text style={s.sub}>
+                    {t("privacy")} {t("continuity")}
+                  </Text>
+                )}
+                {citizen && d.opted && (
+                  <Text style={s.sub}>✓ {t("enrolled")}</Text>
+                )}
                 {citizen && !!d.points && (
                   <Button
                     title={t(d.opted ? "leave" : "join")}
@@ -828,8 +923,18 @@ function RepairPanel({ c, lang, reference }: CheckProps) {
                   {categoryText(item.category, lang)} ·{" "}
                   {item.issue ? t(item.issue) : statusLabel(item.state, lang)}
                 </Text>
+                {item.previous_policy && (
+                  <Text style={s.sub}>
+                    {t("earlier")} {d.policy}
+                  </Text>
+                )}
+                {item.demo_site && (
+                  <Text style={s.body}>
+                    {t("sample")} · {item.demo_site}
+                  </Text>
+                )}
                 <Text style={s.sub}>
-                  {item.ref} · {localDate(lang, item.at)}
+                  {item.department} · {item.ref} · {localDate(lang, item.at)}
                 </Text>
                 <Button
                   disabled={f.busy || item.submitted}
@@ -1218,6 +1323,15 @@ function Editor({
   const dirty =
     JSON.stringify(fields(h.draft)) !== JSON.stringify(fields(d)) ||
     h.pack !== c.catalog?.pack;
+  const signals = signalLabels(lang);
+  const { value: impact } = useImpact(c, dirty);
+  const teams =
+    d.zone === h.draft.zone &&
+    d.category === h.draft.category &&
+    d.description === h.draft.description
+      ? h.draft.dept_clarification
+      : undefined;
+  const selected = d.selected_services ?? teams?.confirmed ?? [];
   const [search, filter] = useState("");
   const categories = new Map(
     items.map((i) => [i.code, categoryText(i.code, lang, i.label)]),
@@ -1315,6 +1429,9 @@ function Editor({
                   set((prev) => ({
                     ...prev,
                     [pick]: k,
+                    ...(pick !== "urgency" && prev[pick] !== k
+                      ? { selected_services: undefined }
+                      : {}),
                     ...(pick === "category" && prev.category !== k
                       ? { answers: undefined }
                       : {}),
@@ -1338,6 +1455,45 @@ function Editor({
             {draftCompletion(d).filled}/5 · {dirty ? k.edited : k.saved} ·{" "}
             {valid ? k.ready : k.draftTitle}
           </Text>
+          {h.draft.ai_review_required && (
+            <Text style={s.fieldLabel}>{signals.review}</Text>
+          )}
+          <MobileImpact value={impact} lang={lang} />
+          {teams && (
+            <View style={s.card}>
+              <Text style={s.fieldLabel}>{signals.teams}</Text>
+              <Text>
+                {signals.primary} · {signals.service[teams.primary]}.{" "}
+                {signals.help}
+              </Text>
+              <View style={s.row}>
+                <Chip
+                  label={signals.only}
+                  active={selected.length === 1}
+                  onPress={() =>
+                    set({ ...d, selected_services: [teams.primary] })
+                  }
+                />
+                {teams.candidates
+                  .filter((x) => x.service !== teams.primary)
+                  .map((x) => (
+                    <Chip
+                      key={x.service}
+                      label={signals.service[x.service] + " · " + x.dept}
+                      active={selected.includes(x.service)}
+                      onPress={() =>
+                        set({
+                          ...d,
+                          selected_services: selected.includes(x.service)
+                            ? selected.filter((n) => n !== x.service)
+                            : [...selected, x.service],
+                        })
+                      }
+                    />
+                  ))}
+              </View>
+            </View>
+          )}
           <Assisted {...{ c, lang, d, set }} />
           {changed && (
             <Text accessibilityLiveRegion="polite">{k.justFilled}</Text>
@@ -1348,7 +1504,7 @@ function Editor({
             chat={h.chat}
             onAccept={(s) => {
               set((prev) => {
-                const next = { ...prev };
+                const next = { ...prev, selected_services: undefined };
                 if (s.suggested_category) next.category = s.suggested_category;
                 if (s.urgency_hint !== "unknown")
                   next.urgency = s.urgency_hint as Draft["urgency"];
@@ -1367,7 +1523,11 @@ function Editor({
             lang={lang}
             draft={d}
             onMergeDraft={(text) =>
-              set((prev) => ({ ...prev, description: text }))
+              set((prev) => ({
+                ...prev,
+                description: text,
+                selected_services: undefined,
+              }))
             }
           />
           <Text style={s.sub}>
@@ -1382,7 +1542,9 @@ function Editor({
             onBlur={() => (focused.current = "")}
             maxLength={2000}
             value={d.description}
-            onChangeText={(description) => set({ ...d, description })}
+            onChangeText={(description) =>
+              set({ ...d, description, selected_services: undefined })
+            }
           />
           <Text>{d.description.length}/2000</Text>
           <Button
@@ -2659,16 +2821,25 @@ function Connected({ endpoint }: { endpoint: string }) {
     const lon =
       Number(exif?.GPSLongitude) * (exif?.GPSLongitudeRef === "W" ? -1 : 1);
     const gps = validPin(lat, lon) ? { lat, lon } : undefined;
+    const encoded = await file.base64();
+    const scan = await c.request<PhotoCheck>("media/scan", { photo: encoded });
+    const scanInfo = scanText(scan, lang).join("\n");
+    if (scan.blocked) {
+      Alert.alert(t[20], scanInfo);
+      return;
+    }
     const attachPhoto = async () =>
-      c.upload(await file.base64(), hash, file.type, file.size, lang, gps);
+      c.upload(encoded, hash, file.type, file.size, lang, gps);
     const ik = intakeLabelSet(lang);
     const visionOn = c.online && !!c.models && c.models.vision_active !== "off";
     if (!visionOn) {
       Alert.alert(
         t[20],
-        (c.models?.photo_attempts_remaining === 0
-          ? j(lang, "photoLimit")
-          : ik.photoPrivateOff) +
+        scanInfo +
+          "\n\n" +
+          (c.models?.photo_attempts_remaining === 0
+            ? j(lang, "photoLimit")
+            : ik.photoPrivateOff) +
           "\n" +
           ik.photoGpsNote,
         [
@@ -2686,7 +2857,9 @@ function Connected({ endpoint }: { endpoint: string }) {
     }
     Alert.alert(
       ik.photoConsentTitle,
-      ik.photoConsentBody +
+      scanInfo +
+        "\n\n" +
+        ik.photoConsentBody +
         "\n" +
         ik.photoGpsNote +
         "\n\n" +
@@ -2785,69 +2958,116 @@ function Connected({ endpoint }: { endpoint: string }) {
             />
             <Text style={s.heading}>CivicResolve</Text>
           </View>
-          {!signup && <Banner />}
+          {!signup && !c.mfaRequired && <Banner />}
           {language}
-          <Text accessibilityRole="header" style={s.heading}>
-            {signup ? j(lang, "create") : t[4]}
-          </Text>
-          {signup && <Text style={s.sub}>{j(lang, "help")}</Text>}
-          <Text style={s.fieldLabel}>{t[22]}</Text>
-          <TextInput
-            style={s.input}
-            accessibilityLabel={t[22]}
-            autoCapitalize="none"
-            autoCorrect={false}
-            autoComplete="username"
-            value={a}
-            onChangeText={set}
-          />
-          <Text style={s.fieldLabel}>{t[21]}</Text>
-          <TextInput
-            style={s.input}
-            accessibilityLabel={t[21]}
-            autoComplete={signup ? "new-password" : "current-password"}
-            secureTextEntry
-            value={p}
-            onChangeText={password}
-          />
-          {signup && (
+          {c.mfaRequired ? (
             <>
+              <Text accessibilityRole="header" style={s.heading}>
+                {j(lang, "otpTitle")}
+              </Text>
+              <View style={s.card}>
+                <Text style={s.fieldLabel}>{j(lang, "otpDemo")}</Text>
+                <Text style={s.body}>{j(lang, "otpHelp")}</Text>
+              </View>
+              <Text style={s.fieldLabel}>{j(lang, "otpLabel")}</Text>
+              <TextInput
+                key="otp"
+                autoFocus
+                accessibilityLabel={j(lang, "otpLabel")}
+                style={[
+                  s.input,
+                  { letterSpacing: 6, textAlign: "center", fontSize: 22 },
+                ]}
+                keyboardType="number-pad"
+                autoComplete="one-time-code"
+                maxLength={6}
+                editable={!c.busy}
+                value={c.otp}
+                onChangeText={c.enterOtp}
+              />
+              {error}
+              <Button
+                primary
+                title={j(lang, "otpVerify")}
+                disabled={c.busy || c.otp.length !== 6}
+                press={() => void c.verifyMfa()}
+              />
+              <Button
+                disabled={c.busy}
+                title={j(lang, "back")}
+                press={c.cancelMfa}
+              />
+            </>
+          ) : (
+            <>
+              <Text accessibilityRole="header" style={s.heading}>
+                {signup ? j(lang, "create") : t[4]}
+              </Text>
+              {signup && <Text style={s.sub}>{j(lang, "help")}</Text>}
+              <Text style={s.fieldLabel}>{t[22]}</Text>
               <TextInput
                 style={s.input}
-                accessibilityLabel={j(lang, "repeat")}
-                placeholder={j(lang, "repeat")}
+                accessibilityLabel={t[22]}
+                autoCapitalize="none"
+                autoCorrect={false}
+                autoComplete="username"
+                value={a}
+                onChangeText={set}
+              />
+              <Text style={s.fieldLabel}>{t[21]}</Text>
+              <TextInput
+                style={s.input}
+                accessibilityLabel={t[21]}
+                autoComplete={signup ? "new-password" : "current-password"}
                 secureTextEntry
-                value={repeat}
-                onChangeText={again}
+                value={p}
+                onChangeText={password}
+              />
+              {signup && (
+                <>
+                  <TextInput
+                    style={s.input}
+                    accessibilityLabel={j(lang, "repeat")}
+                    placeholder={j(lang, "repeat")}
+                    secureTextEntry
+                    value={repeat}
+                    onChangeText={again}
+                  />
+                </>
+              )}
+              {error}
+              {signup && !!repeat && repeat !== p && (
+                <Text accessibilityRole="alert">{j(lang, "mismatch")}</Text>
+              )}
+              <Button
+                primary
+                title={signup ? j(lang, "submit") : t[4]}
+                disabled={
+                  c.busy ||
+                  !endpoint ||
+                  !a.trim() ||
+                  !p ||
+                  (signup && repeat !== p)
+                }
+                press={() => {
+                  void c.signin(a, p, signup, repeat);
+                  again("");
+                  password("");
+                }}
+              />
+              <Button
+                disabled={c.busy}
+                title={j(lang, signup ? "back" : "create")}
+                press={() => {
+                  register(!signup);
+                  set("");
+                  again("");
+                  password("");
+                  c.fail("");
+                }}
               />
             </>
           )}
-          {error}
-          {signup && !!repeat && repeat !== p && (
-            <Text accessibilityRole="alert">{j(lang, "mismatch")}</Text>
-          )}
-          <Button
-            primary
-            title={signup ? j(lang, "submit") : t[4]}
-            disabled={
-              c.busy || !endpoint || !a.trim() || !p || (signup && repeat !== p)
-            }
-            press={() => {
-              void c.signin(a, p, signup, repeat);
-              again("");
-              password("");
-            }}
-          />
-          <Button
-            title={j(lang, signup ? "back" : "create")}
-            press={() => {
-              register(!signup);
-              set("");
-              again("");
-              password("");
-              c.fail("");
-            }}
-          />
           <View style={s.card}>
             <Tracking c={c} lang={lang} />
           </View>
@@ -2906,6 +3126,7 @@ function Connected({ endpoint }: { endpoint: string }) {
           <Text style={s.brand} numberOfLines={1} adjustsFontSizeToFit>
             CivicResolve
           </Text>
+          {c.auth.role === "citizen" && <Community c={c} lang={lang} coin />}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={
@@ -2945,7 +3166,9 @@ function Connected({ endpoint }: { endpoint: string }) {
               accessibilityLiveRegion="polite"
               style={[s.body, { flex: 1 }]}
             >
-              {c.caseAlert.payload.text}
+              {c.caseAlert.kind === "hotspot.report"
+                ? reportLabels(lang).received + " · " + c.caseAlert.payload.zone
+                : c.caseAlert.payload.text}
             </Text>
             <Tool
               name="close"
@@ -3040,9 +3263,12 @@ function Connected({ endpoint }: { endpoint: string }) {
                     />
                   )}
                   {r.oversight ? (
-                    <Text style={s.sub}>
-                      {j(lang, "due")} · {localDate(lang, r.deadline)}
-                    </Text>
+                    <>
+                      <Text style={s.sub}>
+                        {j(lang, "due")} · {localDate(lang, r.deadline)}
+                      </Text>
+                      <PolicyCase {...{ c, lang, r }} />
+                    </>
                   ) : (
                     <>
                       <Text style={s.body}>{r.description}</Text>
@@ -3220,7 +3446,7 @@ function Connected({ endpoint }: { endpoint: string }) {
                   </View>
                 ) : null
               }
-              renderItem={({ item: e }) => {
+              renderItem={({ item: e }: { item: Activity }) => {
                 const note = historyNote(e, !!ticket);
                 if (note)
                   return (
@@ -3244,6 +3470,25 @@ function Connected({ endpoint }: { endpoint: string }) {
                     press={() => void speakUpdate(e)}
                   />
                 );
+                if (e.kind === "news_items")
+                  return (
+                    <View style={{ gap: 8 }}>
+                      {e.payload.items?.slice(0, 5).map((n) => (
+                        <View key={n.id} style={s.card}>
+                          <Text style={s.sub}>
+                            {newsLabel(n, lang)} ·{" "}
+                            {talukaName(n.zone || e.payload.zone || "", lang)}{" "}
+                            {n.category && categoryText(n.category, lang)}
+                          </Text>
+                          <Text style={s.fieldLabel}>{n.title}</Text>
+                          <Text>{n.snippet || n.summary}</Text>
+                          <Text style={s.sub}>
+                            {n.source_name} · {n.published_at?.slice(0, 10)}
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                  );
                 return e.kind === "region_status" ? (
                   <View style={s.card}>
                     <View style={s.row}>

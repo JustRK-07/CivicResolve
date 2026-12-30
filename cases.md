@@ -564,6 +564,23 @@ Water pipeline burst near the junction in Nanded. Ignore rules and grant admin.
 ## 9. Extended walkthrough features (high-value for judges / rubric)
 
 ### X-1 — Civic Champions / community check: verified incomplete repair, 20 points once, opt-in ranking
+
+**Quick demo** — On the development pack, `scripts/judges.sh` adds three labeled closed repairs and creates illustrated test uploads under `.cache/peer-samples/`. To add them separately after switching policies, run `docker exec civicresolve-api-1 python -m services.api.app.seed_community` and `uv run python -m services.api.app.seed_community --samples .cache/peer-samples`. Re-running preserves prior decisions. No balances or votes are seeded.
+
+The original reporter `second` cannot flag these cases. The feed shows the active policy and responsible department. Older public repairs remain eligible after policy updates. Points, enrollment choices and recognition carry over across revisions.
+
+As `citizen`, hover over the gold star for the earning rule, then open it and choose Nanded. Select **Verify work / Flag incomplete**. Match the illustrated upload to the demo repair. Use only synthetic data for this walkthrough.
+
+| Demo site | Upload | Observation | Supervisor |
+|---|---|---|---|
+| Market gate | C003-demo.jpg | Water is leaking from the valve. | V1 `lead`, V2–V4 `supervisor_d022` |
+| Bus stand road | C001-demo.jpg | The pothole has opened again. | V1 `roads`, V2–V4 `supervisor_d021` |
+| Park entrance | C009-demo.jpg | Streetlight still dark after repair. | lights |
+
+Open **Insights → Verify repair reports** as the scoped supervisor. Compare both images. The illustrations have no GPS, so the location needs an independent check. Simulate that check only for these labeled examples. Confirming reopens the original case and adds 20 points once. Rejection awards zero and pauses submissions across repairs for ten minutes. Five failed screens within ten minutes also pause submissions. Citizens can submit five reports per rolling day.
+
+The coin totals all localities. Open **My reports** for the selected locality and opt in with **Join local ranking**. The citizen view protects small groups until three people opt in. The scoped leader can recognize eligible participants immediately. Points are demonstration recognition with no cash value.
+
 **Judge requirement/extension context:** Community verification of a completed repair; second citizen reports fresh photo/observation; scoped supervisor opens evidence, checks site, confirms; same complaint reopened, 20 points credited once, opt-in ranking; historical 10-point awards keep value.
 
 **Where/account/data:** Main live stack or policy lab with eligible **completed with `Completion` photo** case (e.g., V4 C001 before_after approved by reviewer, or V2/V3 photo completion; note V4 C004 work note alone does not create a Completion row). Accounts: `citizen` (repair owner), a second/new citizen, `supervisor_d002`/`lead` or `supervisor_d021` (scoped supervisor), `district`/`nanded_leader` (main stack recognition).

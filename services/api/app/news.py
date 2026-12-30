@@ -302,6 +302,64 @@ async def ingest(
     return article
 
 
+async def carry_articles(db, old, target):
+    """Keep old citation IDs valid and deduplicate re-imports in the new pack."""
+    from .db import Category, Department
+
+    routes = set(
+        (
+            await db.execute(
+                select(Department.zone, Category.code)
+                .join(Category, Category.department == Department.id)
+                .where(Department.pack == target, ~Category.hidden, ~Category.sensitive)
+            )
+        ).all()
+    )
+    zones = {zone for zone, _ in routes}
+    codes = {code for _, code in routes}
+    known = set(
+        await db.scalars(
+            select(CivicArticle.content_hash).where(CivicArticle.pack == target)
+        )
+    )
+    for item in await db.scalars(
+        select(CivicArticle).where(
+            CivicArticle.pack == old,
+            ~CivicArticle.synthetic,
+            (CivicArticle.expires_at.is_(None)) | (CivicArticle.expires_at > now()),
+        )
+    ):
+        if item.zone and item.zone not in zones:
+            continue
+        if item.category and (
+            item.category not in codes
+            or (item.zone and (item.zone, item.category) not in routes)
+        ):
+            continue
+        digest = content_hash(target, item.source_url, item.title, item.summary)
+        if digest not in known:
+            known.add(digest)
+            db.add(
+                CivicArticle(
+                    pack=target,
+                    content_hash=digest,
+                    synthetic=False,
+                    zone=item.zone,
+                    category=item.category,
+                    lang=item.lang,
+                    title=item.title,
+                    summary=item.summary,
+                    source_kind=item.source_kind,
+                    source_name=item.source_name,
+                    source_url=item.source_url,
+                    published_at=item.published_at,
+                    expires_at=item.expires_at,
+                    verified=item.verified,
+                    embedding=item.embedding,
+                )
+            )
+
+
 async def seed_demo(db) -> list[CivicArticle]:
     """Development-only synthetic articles, idempotent by content hash."""
     if os.getenv("MODE") != "development":
@@ -363,8 +421,8 @@ def advisory_item(a, lang, viewer=None):
         source_label="Officer-verified",
         source_name=f"Department {a.department}",
         source_url=None,
-        title=sanitize_text(title, 200),
-        summary=sanitize_text(body, MAX_SUMMARY),
+        title=sanitize_text(mask(title).text, 200),
+        summary=sanitize_text(mask(body).text, MAX_SUMMARY),
         estimated_completion_at=utc(a.estimated_completion_at).isoformat()
         if a.estimated_completion_at
         else None,
@@ -416,6 +474,20 @@ def origin(items):
         "SYNTHETIC_DEMO"
         if any(item["synthetic"] for item in items)
         else "CIVIC_RECORDS"
+    )
+
+
+async def protected_routes(db, pack):
+    from .db import Category, Department
+
+    return set(
+        (
+            await db.execute(
+                select(Department.zone, Category.code)
+                .join(Category)
+                .where(Department.pack == pack, Category.hidden | Category.sensitive)
+            )
+        ).all()
     )
 
 
@@ -487,7 +559,12 @@ async def region_news(
         a["confirm_active_count"], a["confirm_fixed_count"] = counts.get(
             a["id"], (0, 0)
         )
-    items = advisories + [article_item(a, lang) for a in articles]
+    protected = await protected_routes(db, pack)
+    items = [
+        i
+        for i in advisories + [article_item(a, lang) for a in articles]
+        if (zone, i["category"]) not in protected
+    ]
     items.sort(key=lambda item: item.get("published_at") or "", reverse=True)
     return dict(
         zone=zone,
@@ -554,6 +631,13 @@ async def retrieve(
         " ".join([zone or "", *ZONE_ALIASES.get(zone, ())])
     )
     q_tokens -= {
+        "भोकरातील",
+        "ताज्या",
+        "बातम्या",
+        "ताज़ा",
+        "की",
+        "के",
+        "तील",
         "any",
         "about",
         "show",
@@ -573,6 +657,7 @@ async def retrieve(
         "बताओ",
         "क्या",
     }
+    protected = await protected_routes(db, pack)
     pool = []
     adv_query = select(RegionalAdvisory).where(
         RegionalAdvisory.pack == pack,
@@ -584,7 +669,11 @@ async def retrieve(
     for a in await db.scalars(
         adv_query.order_by(RegionalAdvisory.created.desc()).limit(60)
     ):
+        if (a.zone, a.category) in protected:
+            continue
         item = advisory_item(a, lang)
+        if mask(item["title"] + " " + item["summary"]).risky:
+            continue
         token_text = " ".join([item["title"], item["summary"], item["category"] or ""])
         score = len(q_tokens & _tokens(token_text))
         if category and a.category and category != a.category:
@@ -615,9 +704,11 @@ async def retrieve(
     for a in await db.scalars(
         art_query.order_by(CivicArticle.published_at.desc()).limit(120)
     ):
-        if a.lang not in (lang, "en"):
+        if (a.zone or zone, a.category) in protected or a.lang not in (lang, "en"):
             continue
         title, summary = _masked_article_fields(a)
+        if mask(title + " " + summary).risky:
+            continue
         item = article_item(a, lang)
         item["title"], item["summary"] = title, summary
         token_text = " ".join([title, summary, a.category or ""])
@@ -639,7 +730,7 @@ async def retrieve(
         elif zone and a.zone == zone:
             score = 1
         if score > 0 or not q_tokens:
-            pool.append((score, item))
+            pool.append((score + int(a.lang == lang), item))
     pool.sort(key=lambda pair: pair[0], reverse=True)
     items = []
     seen = set()
@@ -707,7 +798,7 @@ async def ask_provider(system: str, payload: dict, session_id: str) -> str | Non
                     url = os.environ["ORCH_LLM_URL"]
                     from .chat import safe_llm_url
 
-                    if not safe_llm_url(url):
+                    if not safe_llm_url(url, allow_loopback_http=False):
                         continue
                     r = await client.post(
                         url,
@@ -748,8 +839,14 @@ SYSTEM_NEWS = (
 
 
 async def summarize(items, lang, session_id):
+    # The reply itself is always composed by rules from retrieved titles.
+    provenance = dict(
+        source="rules",
+        disclaimer="Check the cited updates. Synthetic bulletins are for demonstration only.",
+    )
     if not items:
         return dict(
+            **provenance,
             reply=NO_MATCH[lang],
             citations=[],
             items=[],
@@ -774,7 +871,7 @@ async def summarize(items, lang, session_id):
                     "source": item["source_name"],
                     "url": item["source_url"],
                     "published_at": item["published_at"],
-                    "untrusted": f"<untrusted>{sanitize_text(item['title'])} :: {sanitize_text(item['snippet'])}</untrusted>",
+                    "untrusted": f"<untrusted>{sanitize_text(item['title'])} :: {sanitize_text(item.get('snippet') or item.get('summary') or '')}</untrusted>",
                 }
                 for item in cited
             ],
@@ -797,6 +894,7 @@ async def summarize(items, lang, session_id):
                     and all(c in allowed_ids for c in citations)
                 ):
                     method = "llm"
+                    provenance["source"] = "llm"
                     cited = [item for item in cited if item["id"] in citations]
                     # Models may select citations, never write unverified facts or links.
                     reply = (
@@ -809,7 +907,14 @@ async def summarize(items, lang, session_id):
                     )
         except Exception:
             pass
-    return dict(reply=reply, citations=cited, items=items, grounded=True, method=method)
+    return dict(
+        **provenance,
+        reply=reply,
+        citations=cited,
+        items=items,
+        grounded=True,
+        method=method,
+    )
 
 
 async def audit_news(db, actor, trace, decision):

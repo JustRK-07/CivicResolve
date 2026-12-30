@@ -1,5 +1,11 @@
+import { useScan, ScanBadge } from "./Signals";
 import { useState, useRef } from "react";
-import { useCommunity, type Client } from "@civic/contracts";
+import {
+  usePeerReference,
+  useCivicBalance,
+  useCommunity,
+  type Client,
+} from "@civic/contracts";
 import {
   communityText,
   localDate,
@@ -9,37 +15,66 @@ import {
   type Locale,
 } from "@civic/design";
 
-type Props = { c: Client; lang: Locale; reference?: string };
-export function Community({ c, lang, reference }: Props) {
+type Props = { c: Client; lang: Locale; reference?: string; coin?: boolean };
+export function Community({ c, lang, reference, coin = false }: Props) {
+  const balance = useCivicBalance(c, coin);
+  const eligible = usePeerReference(c, reference);
   const dialog = useRef<HTMLDialogElement>(null);
   const [active, show] = useState(false);
   const t = communityText(lang);
   const role = c.auth?.role;
   if (
+    !eligible ||
     !role ||
     !["citizen", "district", "supervisor", "local_leader"].includes(role)
   )
     return null;
-  const title = t(
-    reference
-      ? "flag"
-      : role === "district" || role === "local_leader"
-        ? "recognition"
-        : role === "supervisor"
-          ? "review"
-          : "title",
-  );
+  const title = coin
+    ? t("champions")
+    : t(
+        reference
+          ? "flag"
+          : role === "district" || role === "local_leader"
+            ? "recognition"
+            : role === "supervisor"
+              ? "review"
+              : "title",
+      );
   if (role === "local_leader") return <Panel c={c} lang={lang} />;
   return (
     <>
       <button
+        className={coin ? "civicCoin" : undefined}
+        aria-label={
+          coin
+            ? t("champions") +
+              " · " +
+              (balance?.points ?? "…") +
+              " " +
+              t("points")
+            : undefined
+        }
+        aria-describedby={coin ? "civicTip" : undefined}
         type="button"
         onClick={() => {
           show(true);
           dialog.current?.showModal();
         }}
       >
-        {title}
+        {coin ? (
+          <>
+            <span aria-hidden className="coinMark">
+              ★
+            </span>
+            {balance?.points ?? "…"}
+            <span id="civicTip" role="tooltip">
+              <b>{t("champions")}</b>
+              {t("earn")}
+            </span>
+          </>
+        ) : (
+          title
+        )}
       </button>
       <dialog
         className="repairBoard"
@@ -53,6 +88,22 @@ export function Community({ c, lang, reference }: Props) {
             {t("close")}
           </button>
         </div>
+        {coin && (
+          <div className="coinHero">
+            <span className="coinMark" aria-hidden>
+              ★
+            </span>
+            <div>
+              <strong>
+                {balance?.points ?? "…"} {t("points")} · {t("allZones")}
+              </strong>
+              <div>
+                {t("impact")} · {balance?.confirmed ?? "…"}
+              </div>
+            </div>
+            <p>{t("earn")}</p>
+          </div>
+        )}
         {active && <Panel c={c} lang={lang} reference={reference} />}
       </dialog>
     </>
@@ -62,6 +113,7 @@ export function Community({ c, lang, reference }: Props) {
 function Panel({ c, lang, reference }: Props) {
   const f = useCommunity(c, reference),
     t = communityText(lang);
+  const screening = useScan(c, lang, f.photo);
   const { data: d, selected: r } = f;
   const citizen = f.role === "citizen",
     district = f.role === "district" || f.role === "local_leader";
@@ -69,7 +121,7 @@ function Panel({ c, lang, reference }: Props) {
     <div className="repairBody" aria-busy={f.busy}>
       {f.feedback && (
         <p role="status" className="notice">
-          {t(f.feedback)}
+          {t(f.feedback)} {f.feedback === "checkLimit" && t("retry")}
         </p>
       )}
       {!r && (
@@ -97,6 +149,14 @@ function Panel({ c, lang, reference }: Props) {
           </button>
         </div>
       )}
+      {d && !r && (
+        <div className="peerPolicy">
+          <b>
+            {t("activePolicy")} · {d.policy}
+          </b>
+          {citizen && <small>{t("peers")}</small>}
+        </div>
+      )}
       {f.busy && <progress />}
       {r ? (
         <section>
@@ -109,6 +169,8 @@ function Panel({ c, lang, reference }: Props) {
           {citizen ? (
             <>
               <p>{t("explain")}</p>
+              {screening.badge}
+              <small>{t("retry")}</small>
               <div className="row wrap">
                 {(["incomplete", "recurring"] as const).map((key) => (
                   <button
@@ -160,10 +222,35 @@ function Panel({ c, lang, reference }: Props) {
               <>
                 <b>{r.issue && t(r.issue)}</b>
                 <p>{f.proof.note}</p>
-                <img
-                  alt={t("evidence")}
-                  src={"data:image/jpeg;base64," + f.proof.photo}
-                />
+                <ScanBadge lang={lang} value={f.proof.ai_check} />
+                {f.proof.model && (
+                  <div className="screenPass">
+                    {t(
+                      f.proof.model === "category-terms-v1"
+                        ? "terms"
+                        : "localModel",
+                    )}{" "}
+                    · {t("screened")} · {t(f.proof.location ?? "unavailable")}
+                  </div>
+                )}
+                <div className="proofPair">
+                  {f.proof.after && (
+                    <div>
+                      <small>{t("after")}</small>
+                      <img
+                        alt={t("after")}
+                        src={"data:image/jpeg;base64," + f.proof.after}
+                      />
+                    </div>
+                  )}
+                  <div>
+                    <small>{t("evidence")}</small>
+                    <img
+                      alt={t("evidence")}
+                      src={"data:image/jpeg;base64," + f.proof.photo}
+                    />
+                  </div>
+                </div>
               </>
             )
           )}
@@ -179,7 +266,7 @@ function Panel({ c, lang, reference }: Props) {
             <button
               type="button"
               className="primary"
-              disabled={!f.ready}
+              disabled={!f.ready || screening.disabled}
               onClick={f.submit}
             >
               {t("send")}
@@ -225,7 +312,12 @@ function Panel({ c, lang, reference }: Props) {
                 <small>
                   {t("demo")} {d.program}
                 </small>
-                {citizen && <small>{t("privacy")}</small>}
+                {citizen && (
+                  <small>
+                    {t("privacy")} {t("continuity")}
+                  </small>
+                )}
+                {citizen && d.opted && <small>✓ {t("enrolled")}</small>}
                 {citizen && !!d.points && (
                   <button type="button" disabled={f.busy} onClick={f.enroll}>
                     {t(d.opted ? "leave" : "join")}
@@ -280,8 +372,18 @@ function Panel({ c, lang, reference }: Props) {
                   {categoryText(item.category, lang)} ·{" "}
                   {item.issue ? t(item.issue) : statusLabel(item.state, lang)}
                 </strong>
+                {item.previous_policy && (
+                  <small>
+                    {t("earlier")} {d.policy}
+                  </small>
+                )}
+                {item.demo_site && (
+                  <b className="demoSite">
+                    {t("sample")} · {item.demo_site}
+                  </b>
+                )}
                 <small>
-                  {item.ref} · {localDate(lang, item.at)}
+                  {item.department} · {item.ref} · {localDate(lang, item.at)}
                 </small>
                 <button
                   type="button"

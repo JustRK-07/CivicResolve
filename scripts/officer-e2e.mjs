@@ -39,6 +39,31 @@ try {
       location: { lat: 19.16, lon: 77.31, locality: "Station Road" },
     };
     const responses = {
+      "intake/sessions/draft/impact": {
+        score: 42,
+        tier: "moderate",
+        source: "rules",
+        dimensions: {
+          safety: 20,
+          congestion: 15,
+          population: 50,
+          duration_risk: 60,
+          recurrence: 40,
+        },
+        rationale: "Main factor: duration risk.",
+        factors: [],
+        disclaimer: "Advisory estimate only.",
+      },
+      "media/scan": {
+        ai_generated: false,
+        is_authentic: false,
+        signals: ["Missing camera metadata"],
+        score: 0.35,
+        source: "forensics",
+        verdict: "uncertain",
+        blocked: false,
+        warning: false,
+      },
       auth: {
         role,
         account: role,
@@ -243,6 +268,7 @@ try {
         await page.locator(".intakeSidebar textarea").first().inputValue(),
         draft.description,
       );
+      await page.locator(".intakeSidebar .impactMeter").waitFor();
       await shot("intake");
       await page.locator(".newsPreview button").first().click();
       await page.locator("dialog .newsItem.verified").waitFor();
@@ -280,7 +306,8 @@ try {
       await page.locator("dialog textarea").first().waitFor();
       assert.ok(
         await page
-          .locator("dialog")
+          .locator("dialog[open]")
+          .filter({ has: page.locator("textarea") })
           .evaluate((d) => d.scrollWidth <= d.clientWidth),
       );
       await shot("draft-narrow");

@@ -46,6 +46,9 @@ class Assisted(Input):
 
 
 class Draft(Input):
+    selected_services: list[Literal["water", "electric", "road", "drainage"]] | None = (
+        Field(default=None, max_length=4)
+    )
     answers: dict | None = None
     assisted: Assisted | None = None
     description: str = Field(min_length=2, max_length=2000)
@@ -129,6 +132,7 @@ def policy_result(cat, d, verified=False):
         (d["urgency"] in ("high", "unknown"), "urgency_review"),
         (not d.get("affected"), "missing_impact"),
         (cat.code == "other", "unclassified"),
+        (d.get("ai_review_required"), "image_screening"),
         (d.get("photo_unresolved"), "unverified_photo"),
         (cat.policy_data and d.get("confidence", 0) < 0.9, "low_confidence"),
     )
@@ -268,6 +272,12 @@ def view(c):
         masked_count=len(c.details.get("entities") or []),
     )
     for key in (
+        "impact",
+        "ai_review_required",
+        "notified_depts",
+        "notified_at",
+        "external_alert_queued",
+        "linked_services",
         "evidence_mode",
         "followup",
         "policy_version",
@@ -296,7 +306,7 @@ def intake_context(draft, *, private=False):
     return {
         key: draft[key]
         for key in (
-            ("channel", "filed_by", "on_behalf_of")
+            ("channel", "filed_by", "on_behalf_of", "ai_review_required")
             if private
             else ("channel", "filed_by")
         )
@@ -305,7 +315,7 @@ def intake_context(draft, *, private=False):
 
 
 def visible_draft(draft):
-    return {k: v for k, v in draft.items() if k != "on_behalf_of"}
+    return {k: v for k, v in draft.items() if k not in ("on_behalf_of", "_impact_key")}
 
 
 def snapshot(chat):
@@ -452,6 +462,21 @@ async def edit(db, u, chat, d, *, estimate=None):
         )
     if estimate:
         data["urgency_estimate"] = estimate
+    from .coordination import plan
+
+    same = all(
+        chat.draft.get(k) == data.get(k) for k in ("category", "zone", "description")
+    )
+    selected = d.selected_services
+    if (
+        not same
+        and chat.draft.get("category")
+        and selected == chat.draft.get("selected_services")
+    ):
+        selected = None
+    if same and "selected_services" not in d.model_fields_set:
+        selected = chat.draft.get("selected_services")
+    await plan(db, pack, data, selected)
     data["policy_gate"] = policy(cat, data)
     if d.consent and protected.entities and not cat.hidden:
         v = Vault(
@@ -530,7 +555,24 @@ async def submit(db, u, chat, d, sync_fp=None):
             policy_version=version,
             followup=missing(meta, chat.draft.get("answers", {})),
         )
-    rule = policy(cat, chat.draft)
+    from . import impact
+    from .db import Upload
+
+    value = impact.cached(chat) or impact.rules_score(
+        chat.draft, *await impact.context(db, chat.pack, cat, chat.draft)
+    )
+    data = dict(chat.draft, impact=value)
+    data.pop("_impact_key", None)
+    data.pop("dept_clarification", None)
+    if any(
+        (scan or {}).get("ai_generated")
+        for scan in await db.scalars(
+            select(Upload.ai_check).where(Upload.chat == chat.id, Upload.complete)
+        )
+    ):
+        data["ai_review_required"] = True
+    rule = policy(cat, data)
+    data["policy_gate"] = rule
     c = Case(
         id="CR-" + uid().replace("-", "")[:16].upper(),
         chat=chat.id,
@@ -539,7 +581,7 @@ async def submit(db, u, chat, d, sync_fp=None):
         category=cat.id,
         state="HUMAN_REVIEW" if rule in ("RESTRICTED", "MANUAL") else "SUBMITTED",
         restricted=rule == "RESTRICTED",
-        details=dict(chat.draft, evidence_mode=meta.get("evidence", "original")),
+        details=dict(data, evidence_mode=meta.get("evidence", "original")),
         lat=chat.draft.get("lat"),
         lon=chat.draft.get("lon"),
         locality=chat.draft.get("locality"),
@@ -565,6 +607,15 @@ async def submit(db, u, chat, d, sync_fp=None):
         intake=chat.id,
         **intake_context(chat.draft),
         intake_head=intake.checksum if intake else None,
+    )
+    audit(
+        db,
+        c,
+        "AI_SYSTEM",
+        "impact score",
+        source=value["source"],
+        score=value["score"],
+        disclaimer=value["disclaimer"],
     )
     audit(db, c, "AI_SYSTEM", rule)
     await emit(db, chat, "confirmation", receipt, c.trace)

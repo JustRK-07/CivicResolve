@@ -1,5 +1,8 @@
+import { ScanBadge } from "./Signals";
+import { AreaReports } from "./AreaReports";
 import { CivicMap } from "./CivicMap";
-import { hotspotPins } from "@civic/contracts";
+import { TaskDag } from "./TaskDag";
+import { hotspotHeat, hotspotPins } from "@civic/contracts";
 import { useState, useEffect } from "react";
 import {
   labels,
@@ -283,6 +286,7 @@ export function CasePolicy({ c, r, lang }: Props & { r: Ticket }) {
       )}
       {r.state === "IN_PROGRESS" &&
         r.evidence_mode === "officer_note" &&
+        !r.oversight &&
         c.auth?.role !== "citizen" && (
           <>
             <textarea
@@ -309,7 +313,8 @@ export function CasePolicy({ c, r, lang }: Props & { r: Ticket }) {
             {proof.has_gps ? "✓" : "—"} · EXIF {proof.timestamp ? "✓" : "—"}{" "}
             {proof.mismatch ? "⚠ GPS" : ""}
           </small>
-          {!proof.paired && (
+          <ScanBadge lang={lang} value={proof.ai_check} />
+          {!proof.paired && r.evidence_mode === "before_after" && (
             <small>
               {t(
                 "Before photo missing · approval unavailable",
@@ -323,7 +328,12 @@ export function CasePolicy({ c, r, lang }: Props & { r: Ticket }) {
             (["approve", "retry", "flag"] as const).map((x) => (
               <button
                 key={x}
-                disabled={c.busy || (x === "approve" && !proof.paired)}
+                disabled={
+                  c.busy ||
+                  (x === "approve" &&
+                    !proof.paired &&
+                    r.evidence_mode === "before_after")
+                }
                 onClick={() => api.decide(x)}
               >
                 {k[x]}
@@ -465,6 +475,8 @@ export function PolicyPanel({ c, lang }: Props) {
     [reason, explain] = useState(""),
     [search, filter] = useState(""),
     [taskFilter, filterTasks] = useState(""),
+    [selectedTaskId, setSelectedTaskId] = useState(""),
+    [heatMode, setHeatMode] = useState<"pins" | "heatmap" | "both">("both"),
     { sample, setSample, probe, result, screen } = l;
   const changes =
     l.diff?.changes?.filter((x) =>
@@ -477,6 +489,12 @@ export function PolicyPanel({ c, lang }: Props) {
       value.toLowerCase().includes(taskFilter.trim().toLowerCase()),
     ),
   );
+  const heat = hotspotHeat(l.spots);
+  useEffect(() => {
+    if (selectedTaskId && !visibleTasks.some((x) => x.id === selectedTaskId)) {
+      setSelectedTaskId("");
+    }
+  }, [selectedTaskId, visibleTasks]);
   const frozenTasks = visibleTasks.filter((x) => x.frozen);
   const loopAlerts = c.events.filter(
     (e) =>
@@ -632,7 +650,11 @@ export function PolicyPanel({ c, lang }: Props) {
                     "unknown_field",
                     "unsafe_closure",
                   ].map((v) => (
-                    <button key={v} onClick={() => l.change(true, v)}>
+                    <button
+                      key={v}
+                      disabled={l.busy}
+                      onClick={() => l.change(true, v)}
+                    >
                       {v.replaceAll("_", " ")}
                     </button>
                   ))}
@@ -762,10 +784,23 @@ export function PolicyPanel({ c, lang }: Props) {
             />
           </>
         )}
+        {!!visibleTasks.length && (
+          <TaskDag
+            tasks={visibleTasks}
+            lang={lang}
+            selectedId={selectedTaskId}
+            onSelect={setSelectedTaskId}
+            isSenior={isSenior}
+          />
+        )}
         {visibleTasks.map((x) => {
           const senior = isSenior(x.dept);
           return (
-            <article key={x.id}>
+            <article
+              key={x.id}
+              data-task-id={x.id}
+              className={selectedTaskId === x.id ? "dagSelected" : undefined}
+            >
               <strong>
                 {x.name} · {x.dept} ·{" "}
                 {x.frozen
@@ -841,40 +876,44 @@ export function PolicyPanel({ c, lang }: Props) {
                       )}
                     </button>
                   )}
-                {(x.frozen
-                  ? senior
-                    ? ["release"]
-                    : []
-                  : x.status === "proposed"
-                    ? ["approve", "dismiss"]
-                    : x.status === "blocked" ||
-                        x.status === "done" ||
-                        x.status === "dismissed"
-                      ? []
-                      : [x.status === "ready" ? "start" : "finish", "transfer"]
-                ).map((action) => (
-                  <button
-                    key={action}
-                    disabled={
-                      l.busy ||
-                      (["release", "approve", "dismiss", "transfer"].includes(
-                        action,
-                      ) &&
-                        !reason.trim()) ||
-                      (action === "transfer" && (!dept || dept === x.dept))
-                    }
-                    onClick={() =>
-                      l.act("work/" + x.id, {
-                        action,
-                        revision: x.revision ?? 0,
-                        department: dept,
-                        reason,
-                      })
-                    }
-                  >
-                    {action}
-                  </button>
-                ))}
+                {c.auth?.role !== "reviewer" &&
+                  (x.frozen
+                    ? senior
+                      ? ["release"]
+                      : []
+                    : x.status === "proposed"
+                      ? ["approve", "dismiss"]
+                      : x.status === "blocked" ||
+                          x.status === "done" ||
+                          x.status === "dismissed"
+                        ? []
+                        : [
+                            x.status === "ready" ? "start" : "finish",
+                            "transfer",
+                          ]
+                  ).map((action) => (
+                    <button
+                      key={action}
+                      disabled={
+                        l.busy ||
+                        (["release", "approve", "dismiss", "transfer"].includes(
+                          action,
+                        ) &&
+                          !reason.trim()) ||
+                        (action === "transfer" && (!dept || dept === x.dept))
+                      }
+                      onClick={() =>
+                        l.act("work/" + x.id, {
+                          action,
+                          revision: x.revision ?? 0,
+                          department: dept,
+                          reason,
+                        })
+                      }
+                    >
+                      {action}
+                    </button>
+                  ))}
               </div>
             </article>
           );
@@ -884,17 +923,72 @@ export function PolicyPanel({ c, lang }: Props) {
         <h3>
           {k.hot} · {l.spots.length}
         </h3>
+        {c.auth?.role !== "reviewer" && (
+          <AreaReports lang={lang} c={c} zone={zone} selectZone={selectZone} />
+        )}
         {!!l.spots.length && (
           <>
+            <div
+              className="heatToggle"
+              role="group"
+              aria-label={t(
+                "Hotspot map mode",
+                "हॉटस्पॉट नकाशा प्रकार",
+                "हॉटस्पॉट मानचित्र मोड",
+              )}
+            >
+              {(
+                [
+                  ["pins", t("Pins", "पिन", "पिन")],
+                  ["heatmap", t("Heatmap", "हीटमॅप", "हीटमैप")],
+                  ["both", t("Both", "दोन्ही", "दोनों")],
+                ] as const
+              ).map(([mode, label]) => (
+                <button
+                  type="button"
+                  key={mode}
+                  aria-pressed={heatMode === mode}
+                  onClick={() => setHeatMode(mode)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
             <div style={{ height: 300 }}>
               <CivicMap
                 lang={lang}
                 online={c.online}
+                heat={heatMode === "pins" ? undefined : heat}
                 markers={hotspotPins(l.spots)}
+                hideMarkers={heatMode === "heatmap"}
                 selected={zone}
                 onOpen={(id) => selectZone(zone === id ? "" : id)}
               />
             </div>
+            {heatMode !== "pins" && (
+              <div
+                className="heatLegend"
+                aria-label={t("Heatmap legend", "हीटमॅप सूची", "हीटमैप संकेत")}
+              >
+                <span>
+                  <i style={{ background: "#fde68a" }} />
+                  {t("Watch", "निरीक्षण", "निगरानी")}
+                </span>
+                <span>
+                  <i style={{ background: "#f59e0b" }} />
+                  {t("Elevated", "वाढता", "बढ़ा हुआ")}
+                </span>
+                <span>
+                  <i style={{ background: "#b91c1c" }} />
+                  {t("Critical", "गंभीर", "गंभीर")}
+                </span>
+                {l.spots.some((g) => g.simulated) && (
+                  <small>
+                    {t("Simulated dates", "चाचणी तारखा", "परीक्षण तिथियाँ")}
+                  </small>
+                )}
+              </div>
+            )}
             <button onClick={() => selectZone("")}>{zone || k.hot}</button>
           </>
         )}

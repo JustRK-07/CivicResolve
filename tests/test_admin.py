@@ -151,6 +151,7 @@ async def test_transfer_moves_the_scoped_queue_and_keeps_sla(client):
     assert result.status_code == 200, result.text
     receipt = result.json()
     assert receipt["state"] == "HUMAN_REVIEW" and receipt["category"] == "other"
+    assert receipt["evidence_mode"] == "original" and receipt["followup"] == []
     assert receipt["deadline"] == row["deadline"] and receipt["episode"] == 2
     timeline = (await client.get("public/timeline/" + ref)).json()
     assert (
@@ -355,6 +356,7 @@ async def test_district_live_map_is_redacted_and_read_only(client):
     rows = {r["ref"]: r for r in (await client.get("officer/queue?live=true")).json()}
     assert private["ref"] not in rows
     r = rows[ref]
+    assert r["impact"] == case["impact"] and r["linked_work"] == []
     assert r["oversight"] and not r["sla"] and r["urgency"] == "normal"
     assert "description" not in r and "chat" not in r
     assert (r["location"]["lat"], r["location"]["lon"]) == snap_pin(19.16321, 77.31234)

@@ -1,3 +1,4 @@
+import { DraftImpact } from "./Signals";
 import { Additional } from "./Policy";
 import { CivicMap } from "./CivicMap";
 import { Drawer } from "./OfficerMap";
@@ -9,6 +10,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   draftChecks,
   words,
+  signalLabels,
   questions,
   fields,
   useCandidates,
@@ -461,6 +463,7 @@ function len(n: number) {
 }
 
 export function NewsStrip({
+  onDismiss,
   c,
   lang,
   zone,
@@ -470,6 +473,7 @@ export function NewsStrip({
   lang: Locale;
   zone?: string;
   category?: string;
+  onDismiss?: () => void;
 }) {
   const k = intakeLabelSet(lang);
   const t = labels[lang],
@@ -575,6 +579,12 @@ export function NewsStrip({
       )}
     </section>
   );
+  if (onDismiss)
+    return (
+      <Drawer lang={lang} title={k.relatedNews} close={onDismiss}>
+        {content}
+      </Drawer>
+    );
   return (
     <div className="newsPreview">
       <button onClick={() => expand(true)}>
@@ -887,6 +897,10 @@ export function DraftContents({ c, t, lang, onCollapse }: Props) {
     setD((prev) => ({
       ...prev,
       [key]: value,
+      ...(["category", "description", "zone"].includes(key) &&
+      prev[key] !== value
+        ? { selected_services: undefined }
+        : {}),
       ...(key === "category" && prev.category !== value
         ? { answers: undefined }
         : {}),
@@ -915,6 +929,14 @@ export function DraftContents({ c, t, lang, onCollapse }: Props) {
   const dirty =
     JSON.stringify(fields(d)) !== JSON.stringify(remote) ||
     h.pack !== c.catalog?.pack;
+  const teams =
+    d.category === remote.category &&
+    d.zone === remote.zone &&
+    d.description === remote.description
+      ? h.draft.dept_clarification
+      : undefined;
+  const signals = signalLabels(lang);
+  const selected = d.selected_services ?? teams?.confirmed ?? [];
   const changedLabel = (key: string, label: string) => (
     <span className="fieldLabel">
       {label}
@@ -1274,7 +1296,7 @@ export function DraftContents({ c, t, lang, onCollapse }: Props) {
           </small>
         )}
         <div className="intakeMeta">
-          {c.isLocal && <small>{t[18]}</small>}
+          {c.isLocal && <small>Local · {t[18]}</small>}
           <span className="badge">
             {k.attachments}: {evidenceCount}
             <button
@@ -1296,6 +1318,45 @@ export function DraftContents({ c, t, lang, onCollapse }: Props) {
             />
             {t[31]}
           </label>
+        )}
+        <DraftImpact lang={lang} c={c} dirty={dirty} />
+        {h.draft.ai_review_required && <strong>{signals.review}</strong>}
+        {teams && (
+          <section className="signalBox teamChoice">
+            <strong>{signals.teams}</strong>
+            <small>
+              {signals.primary} · {signals.service[teams.primary]}.{" "}
+              {signals.help}
+            </small>
+            <div className="row wrap">
+              <button
+                type="button"
+                aria-pressed={selected.length === 1}
+                onClick={() => update("selected_services", [teams.primary])}
+              >
+                {signals.only}
+              </button>
+              {teams.candidates
+                .filter((x) => x.service !== teams.primary)
+                .map((x) => (
+                  <button
+                    type="button"
+                    key={x.service}
+                    aria-pressed={selected.includes(x.service)}
+                    onClick={() =>
+                      update(
+                        "selected_services",
+                        selected.includes(x.service)
+                          ? selected.filter((n) => n !== x.service)
+                          : [...selected, x.service],
+                      )
+                    }
+                  >
+                    {signals.service[x.service]} · {x.dept}
+                  </button>
+                ))}
+            </div>
+          </section>
         )}
         <Additional
           {...{ c, lang, d }}

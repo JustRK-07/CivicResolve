@@ -398,7 +398,10 @@ async def provider_window(db, u, chat, pack, enabled):
     if not enabled:
         yield
         return
-    version, original = chat.version, chat.draft.copy()
+    # A background preview may populate the score without changing user input.
+    from .impact import draft_key
+
+    version, original = chat.version, draft_key(chat)
     await db.commit()
     yield
     # Re-read the row with a lock; populate_existing avoids trusting the
@@ -408,7 +411,7 @@ async def provider_window(db, u, chat, pack, enabled):
         fresh
         and fresh.owner == u.id
         and fresh.version == version
-        and fresh.draft == original
+        and draft_key(fresh) == original
         and await current(db) == pack,
         409,
     )
@@ -711,7 +714,20 @@ async def intake_message(id, body, db, u, call: HelplineDraft | None = None):
         items = await news_module.retrieve(db, news_zone, cat_hint, news_query, lang)
         async with provider_window(db, u, chat, cat["pack"], external and bool(items)):
             answer = await news_module.summarize(items, lang, id)
+        provenance = dict(source=answer["source"], disclaimer=answer["disclaimer"])
+        await news_module.audit_news(
+            db,
+            "AI_SYSTEM",
+            id,
+            dict(
+                reason="grounded news",
+                method=answer["method"],
+                evidence=[item["id"] for item in answer["citations"]],
+                **provenance,
+            ),
+        )
         payload = dict(
+            **provenance,
             zone=news_zone,
             items=answer["items"],
             citations=answer["citations"],
@@ -724,6 +740,7 @@ async def intake_message(id, body, db, u, call: HelplineDraft | None = None):
             "message.delta",
             dict(
                 text=answer["reply"],
+                **provenance,
                 mode="news",
                 lang=lang,
                 method=answer["method"],
@@ -1260,7 +1277,12 @@ async def intake_message(id, body, db, u, call: HelplineDraft | None = None):
         risk = risk or place.risky
         data["locality"] = place.text[:120]
     data.update(intake_context(chat.draft, private=True))
+    prior = chat.draft
     d = Draft(
+        selected_services=prior.get("selected_services")
+        if (prior.get("zone"), prior.get("category"), prior.get("description"))
+        == (zone, code, data.get("description"))
+        else None,
         description=(data.get("description") or text)[:2000],
         category=code if code in codes else "",
         zone=zone,
@@ -1326,6 +1348,8 @@ async def intake_message(id, body, db, u, call: HelplineDraft | None = None):
     # Complete turns pass already masked text to edit().
     tags = [*(data.get("entities") or []), *p.entities]
     data["entities"] = list(dict.fromkeys(tag for tag in tags if tag in d.description))
+    for field in ("dept_clarification", "_impact_key", "impact", "selected_services"):
+        data.pop(field, None)
     chat.draft = dict(data, risk=risk, lang=lang)
     if missing:
         chat.version += 1
@@ -1340,6 +1364,12 @@ async def intake_message(id, body, db, u, call: HelplineDraft | None = None):
             lang=lang,
             confidence=0,
         )
+        if d.category and d.zone:
+            from .coordination import plan
+
+            data = dict(chat.draft)
+            await plan(db, chat.pack, data, d.selected_services)
+            chat.draft = data
         if estimate:
             chat.draft = dict(chat.draft, urgency_estimate=estimate)
         await emit(db, chat, "draft", snapshot(chat))
@@ -1600,3 +1630,48 @@ async def transcribe_upload(file, consent, lang=None, problem=False):
         raise
     except Exception:
         require(False, 422, "unable to transcribe")
+
+
+class ImpactPreview(Input):
+    version: int = Field(ge=1)
+
+
+@router.post("/intake/sessions/{id}/impact")
+async def preview_impact(id: str, body: ImpactPreview, db=DB, u=AUTH):
+    from . import impact
+
+    chat = await scoped_chat(db, u, id)
+    require(
+        chat.version == body.version
+        and chat.pack == await current(db)
+        and chat.draft.get("category")
+        and chat.draft.get("zone")
+        and not await db.scalar(select(Case.id).where(Case.chat == id))
+        and not await db.scalar(select(Support.id).where(Support.chat == id)),
+        409,
+        "Preview a current draft",
+    )
+    if value := impact.cached(chat):
+        return value
+    cat, _ = await mapping(db, chat.pack, chat.draft)
+    signals = await impact.context(db, chat.pack, cat, chat.draft)
+    key = impact.draft_key(chat)
+    async with provider_window(db, u, chat, chat.pack, True):
+        value = await impact.score_with_llm(chat.draft, cat, *signals)
+    if existing := impact.cached(chat):
+        return existing
+    chat.draft = dict(chat.draft, impact=value, _impact_key=key)
+    db.add(
+        Audit(
+            actor="AI_SYSTEM",
+            trace=id,
+            decision=dict(
+                reason="impact preview",
+                version=body.version,
+                source=value["source"],
+                score=value["score"],
+                disclaimer=value["disclaimer"],
+            ),
+        )
+    )
+    return value
