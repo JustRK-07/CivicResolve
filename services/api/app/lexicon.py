@@ -18,13 +18,14 @@ phrases = json.loads(
 
 
 def aliases(code):
-    return [term for term in _terms(phrases.get(code, "")) if "?" not in term]
+    return list(_terms(phrases.get(code, "")))
 
 
 def _terms(pattern):
     for raw in pattern.split("|"):
         term = re.sub(r"\\[bB]|\(\?![^)]*\)", "", raw).strip().casefold()
-        if term and term.isprintable():
+        # Aliases and masking hints must contain literal text only.
+        if term and term.isprintable() and not re.search(r"[.{}\[\]*+?()\\]", term):
             yield term
 
 

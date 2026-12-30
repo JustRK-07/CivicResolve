@@ -52,7 +52,7 @@ npm run desktop
 3. Select **Nanded** for water maintenance, **Bhokar** for a delayed repair or **Loha** for a completed streetlight job. Seeded estimates run from the time of first import.
 4. For a conversation with an officer, submit a water complaint in Nanded using category `C004`. Sign out and sign back in as `water` to reply. The development accounts share the generated password.
 
-The API binds to `127.0.0.1:8741`. Check [readiness](http://127.0.0.1:8741/health/ready) and the [development API explorer](http://127.0.0.1:8741/docs). Swagger, ReDoc and the live schema are disabled outside development. A [static OpenAPI snapshot](docs/openapi.json) covers 71 paths.
+The API binds to `127.0.0.1:8741`. Check [readiness](http://127.0.0.1:8741/health/ready) and the [development API explorer](http://127.0.0.1:8741/docs). Swagger, ReDoc and the live schema are disabled outside development. A [static OpenAPI snapshot](docs/openapi.json) covers 73 paths.
 
 ~~~sh
 docker compose -f compose.yaml -f compose.demo.yaml ps
@@ -67,13 +67,22 @@ Only run one stack on the default port at a time. `make demo` uses its own Compo
 | Account | What to try |
 |---|---|
 | `citizen`, `second` | Create separate reports, review drafts, add evidence, vote and follow case threads |
+| `admin` | District-wide operations workspace across every public department/area, staff workload directory, filters and shared officer map/queue |
 | `water` | Review Nanded water cases, respond, request consent for a callback and update the local ETA |
 | `water_head` | Review limited water escalation records from 24 hours overdue |
 | `district` | Review ordinary cases from 48 hours overdue and approve delay plans at 72 hours |
-| `lead` | Supervise the water department across the district |
+| `lead` | Supervise water supply cases in Nanded |
 | `roads`, `lights`, `sanitation`, `transport` | Manage advisories for the corresponding department |
 | `safety` | Review protected Nanded cases through an anonymous masked thread |
 | `routing` | Inspect the routing queue within its assigned scope |
+
+### Admin routing review
+
+Sign in as `admin`. Select **Show all departments** or tap a department card, then choose an area. Select **Officer** or **Supervisor** to see the team. Tap a staff card to inspect its shared department and area queue. Counts describe that queue, not personal assignments. Staff outside the active public directory remain visible without a queue link.
+
+Open an active case and choose **Review routing**. A keyword match can suggest a different department. Check the description, destination, category and available local staff before choosing **Confirm transfer**. The server validates the category against the current area and policy pack. A department with no local staff requires admin follow-up. Transferring starts a new review episode, keeps the deadline, rechecks overdue alerts and records the previous and new routes in the passport. Changing departments ends access to the prior callback consent. Protected cases stay with their scoped reviewers.
+
+To exercise the transfer with disposable demo data, run `npm run build -w desktop` and `node scripts/admin-routing-e2e.mjs`.
 
 ## Walkthrough
 

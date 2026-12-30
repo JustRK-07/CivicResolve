@@ -15,9 +15,33 @@ import {
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Svg, { Path } from "react-native-svg";
-import { talukaName, nandedTalukas, teal, type Locale } from "@civic/design";
-import type { Client, Chat } from "@civic/contracts";
-import { answer, initialCall, question, readback } from "./helpline";
+import {
+  talukaName,
+  nandedTalukas,
+  statusLabel,
+  categoryText,
+  localDate,
+  teal,
+  type Locale,
+} from "@civic/design";
+import { randomUUID } from "expo-crypto";
+import type { Client, Chat, Ticket } from "@civic/contracts";
+import {
+  answer,
+  DTMF_KEYS,
+  helplineBadge,
+  initialCall,
+  keyLabels,
+  keypadHint,
+  keypadMode,
+  question,
+  readback,
+  spokenPrompt,
+  submittedSpokenPrompt,
+  summaryActionLabels,
+  summarySpokenPrompt,
+  trackSpokenPrompt,
+} from "./helpline";
 import {
   finishCapture,
   startCapture,
@@ -50,6 +74,19 @@ const copy = {
     wait: "Please wait…",
     edit: "Check the transcript, then tap Next.",
     rest: "Start over",
+    track: "Track",
+    back: "Back",
+    trackKey: "Track complaint",
+    submittedTitle: "Complaint submitted",
+    openHistory: "Open in History",
+    newCall: "New call",
+    trackTitle: "Track complaints",
+    trackHint: "Dial 1–3 for recent cases, or enter a CR reference",
+    noCases: "No submitted complaints yet.",
+    notFound: "No complaint found for that reference.",
+    deadline: "Deadline",
+    submitHint: "1 Submit · 2 Review draft · 3 Edit problem",
+    doneHint: "1 History · 2 New call · 3 Track all",
   },
   mr: {
     call: "कॉल करा",
@@ -74,6 +111,19 @@ const copy = {
     wait: "कृपया थांबा…",
     edit: "लिखाण तपासा आणि पुढे दाबा.",
     rest: "पुन्हा सुरू करा",
+    track: "स्थिती पहा",
+    back: "मागे",
+    trackKey: "स्थिती पहा",
+    submittedTitle: "तक्रार नोंदवली गेली",
+    openHistory: "इतिहासात पहा",
+    newCall: "नवीन कॉल",
+    trackTitle: "तक्रारींची स्थिती",
+    trackHint: "अलीकडील तक्रारीसाठी १–३ दाबा किंवा CR क्रमांक टाका",
+    noCases: "अद्याप कोणतीही नोंदवलेली तक्रार नाही.",
+    notFound: "या क्रमांकाची तक्रार सापडली नाही.",
+    deadline: "अंतिम मुदत",
+    submitHint: "१ पाठवा · २ मसुदा तपासा · ३ समस्या बदला",
+    doneHint: "१ इतिहास · २ नवीन कॉल · ३ सर्व तक्रारी",
   },
   hi: {
     call: "कॉल करें",
@@ -98,6 +148,19 @@ const copy = {
     wait: "कृपया रुकें…",
     edit: "लिखा हुआ जवाब जाँचें और आगे दबाएँ।",
     rest: "दोबारा शुरू करें",
+    track: "स्थिति देखें",
+    back: "वापस",
+    trackKey: "स्थिति देखें",
+    submittedTitle: "शिकायत दर्ज हो गई",
+    openHistory: "इतिहास में खोलें",
+    newCall: "नई कॉल",
+    trackTitle: "शिकायत स्थिति",
+    trackHint: "हाल की शिकायत के लिए 1–3 दबाएँ या CR नंबर डालें",
+    noCases: "अभी कोई दर्ज शिकायत नहीं है।",
+    notFound: "इस नंबर की कोई शिकायत नहीं मिली।",
+    deadline: "समय सीमा",
+    submitHint: "1 जमा करें · 2 मसौदा जाँचें · 3 समस्या बदलें",
+    doneHint: "1 इतिहास · 2 नई कॉल · 3 सभी शिकायतें",
   },
 };
 
@@ -107,6 +170,7 @@ type Props = {
   recorder: Recorder;
   close: () => void;
   review: (lang: Locale) => void;
+  openCase: (chat: string, lang: Locale) => void;
 };
 function Action({
   title,
@@ -134,13 +198,25 @@ function Action({
     </Pressable>
   );
 }
-export function HelplineCall({ c, lang, recorder, close, review }: Props) {
+export function HelplineCall({
+  c,
+  lang,
+  recorder,
+  close,
+  review,
+  openCase,
+}: Props) {
   const [phase, setPhase] = useState<"idle" | "ring" | "connected">("idle");
+  const [view, setView] = useState<"call" | "submitted" | "track">("call");
   const [seconds, tick] = useState(0);
   const [state, set] = useState(() => initialCall(lang));
   const [input, type] = useState("");
+  const [trackRef, setTrackRef] = useState("");
+  const [picked, setPicked] = useState<Ticket | null>(null);
+  const [submitted, setSubmitted] = useState<Ticket | null>(null);
   const [warning, warn] = useState("");
-  const [keypad, keys] = useState(false);
+  const [keypad, keys] = useState(true);
+  const [pressedKey, setPressedKey] = useState<string | null>(null);
   const [accepted, accept] = useState(false);
   const [spoken, caption] = useState("");
   const [recording, record] = useState(false);
@@ -149,16 +225,80 @@ export function HelplineCall({ c, lang, recorder, close, review }: Props) {
   const active = useRef(true),
     capturing = useRef(false),
     processing = useRef(false),
+    pendingDraft = useRef<Chat | null>(null),
+    pendingOp = useRef<string | null>(null),
     timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const consent = useRef(false);
   const t = copy[state.lang],
     q = question(state);
+  const padMode = keypadMode(state);
+  const baseLabels = keyLabels(state);
+  const helplineChats = new Set(
+    c.history
+      .filter((h) => h.draft.channel === "helpline_sim")
+      .map((h) => h.chat),
+  );
+  const recentCases = c.cases.slice(0, 3);
+  const summaryText =
+    state.step === "summary"
+      ? readback({ ...state, ...safe }, talukaName(state.zone, state.lang))
+      : "";
   const prompt =
-    (state.step === "summary"
-      ? readback({ ...state, ...safe }, talukaName(state.zone, state.lang)) +
-        ". "
-      : "") + q.text;
-  const needsOwner = state.step === "name" && !accepted;
+    view === "submitted" && submitted
+      ? `${t.submittedTitle}: ${submitted.ref} · ${statusLabel(submitted.state, state.lang)}`
+      : view === "track"
+        ? picked
+          ? `${picked.ref} · ${statusLabel(picked.state, state.lang)} · ${talukaName(picked.zone, state.lang)}`
+          : t.trackTitle
+        : (summaryText ? summaryText + ". " : "") + q.text;
+  const padLabels: Record<string, string> =
+    view === "submitted"
+      ? { 1: t.openHistory, 2: t.newCall, 3: t.track }
+      : view === "track"
+        ? recentCases.length
+          ? Object.fromEntries(
+              recentCases.map((item, i) => [String(i + 1), item.ref.slice(-4)]),
+            )
+          : { 1: t.back }
+        : state.step === "summary"
+          ? summaryActionLabels(state.lang)
+          : state.step === "who"
+            ? { ...baseLabels, 3: t.trackKey }
+            : baseLabels;
+  const padHintText =
+    view === "submitted"
+      ? t.doneHint
+      : view === "track"
+        ? recentCases.length
+          ? t.trackHint
+          : t.back
+        : state.step === "summary"
+          ? t.submitHint
+          : keypadHint(state);
+  const voiceText =
+    view === "submitted" && submitted
+      ? submittedSpokenPrompt(
+          state.lang,
+          submitted.ref,
+          statusLabel(submitted.state, state.lang),
+        )
+      : view === "track"
+        ? picked
+          ? `${picked.ref.replace(/^CR-/, "C R ")}. ${statusLabel(picked.state, state.lang)}. ${talukaName(picked.zone, state.lang)}.`
+          : trackSpokenPrompt(
+              state.lang,
+              recentCases.map((item) => ({
+                ref: item.ref,
+                stateText: statusLabel(item.state, state.lang),
+                zoneText: talukaName(item.zone, state.lang),
+              })),
+            )
+        : state.step === "summary"
+          ? summarySpokenPrompt(state, summaryText)
+          : state.step === "who"
+            ? `${spokenPrompt(state, summaryText)} ${state.lang === "mr" ? "तक्रार स्थितीसाठी ३ दाबा." : state.lang === "hi" ? "शिकायत स्थिति के लिए 3 दबाएँ।" : "Press 3 to track a complaint."}`
+            : spokenPrompt(state, summaryText);
+  const needsOwner = view === "call" && state.step === "name" && !accepted;
   const blocked = busy || recording || needsOwner;
   const account = c.auth?.account ?? "";
   function cleanup() {
@@ -203,30 +343,40 @@ export function HelplineCall({ c, lang, recorder, close, review }: Props) {
     }
   }, [phase]);
   function replay() {
-    void speakText(prompt, state.lang, true);
+    void speakText(voiceText, state.lang, true);
   }
   useEffect(() => {
     if (phase === "connected") replay();
-  }, [phase, prompt, state.lang]);
+  }, [phase, voiceText, state.lang]);
   function lock(value: boolean) {
     processing.current = value;
     wait(value);
   }
-  async function submit(value: string) {
-    if (blocked || processing.current || !active.current) return;
-    const next = answer(state, value, nandedTalukas);
-    if (!next) {
-      warn(t.invalid);
-      return;
-    }
+  function resetCall() {
+    stopSpeaking();
+    pendingDraft.current = null;
+    pendingOp.current = null;
+    setView("call");
+    setSubmitted(null);
+    setPicked(null);
+    setTrackRef("");
+    set(initialCall(state.lang));
+    caption("");
+    warn("");
+    type("");
+    accept(false);
+    keys(true);
+  }
+  async function finalizeDraft(submitNow: boolean) {
+    if (processing.current || !active.current) return;
     Keyboard.dismiss();
     stopSpeaking();
     warn("");
-    keys(false);
     lock(true);
     try {
-      if (next === "review") {
-        const entry = await c.request<Chat>("helpline/draft", {
+      const entry =
+        pendingDraft.current ??
+        (await c.request<Chat>("helpline/draft", {
           lang: state.lang,
           problem: state.problem,
           locality: state.locality,
@@ -237,11 +387,99 @@ export function HelplineCall({ c, lang, recorder, close, review }: Props) {
           on_behalf_of: state.name,
           owner_account: account,
           read_back: true,
-        });
-        if (!active.current) return;
+        }));
+      pendingDraft.current = entry;
+      if (!active.current) return;
+      if (!submitNow || entry.draft.missing?.length) {
         cleanup();
         c.openCallDraft(entry);
+        await c.refresh();
         review(state.lang);
+        return;
+      }
+      const op = pendingOp.current ?? randomUUID();
+      pendingOp.current = op;
+      const receipt = await c.request<Ticket>(
+        "intake/sessions/" + encodeURIComponent(entry.chat) + "/confirm",
+        {
+          version: entry.version,
+          confirm: true,
+          operation: op,
+        },
+      );
+      if (!active.current) return;
+      c.openCallDraft(entry);
+      await c.refresh();
+      await c.sync();
+      pendingDraft.current = null;
+      pendingOp.current = null;
+      setSubmitted(receipt);
+      setView("submitted");
+      keys(true);
+    } catch {
+      if (active.current) warn(t.fail);
+    } finally {
+      if (active.current) lock(false);
+    }
+  }
+  function lookupRef(raw: string) {
+    const clean = raw.trim().toUpperCase();
+    if (!clean) return;
+    const found = c.cases.find(
+      (item) =>
+        item.ref.toUpperCase() === clean ||
+        item.ref.toUpperCase().endsWith(clean),
+    );
+    if (!found) {
+      setPicked(null);
+      warn(t.notFound);
+      return;
+    }
+    warn("");
+    setPicked(found);
+  }
+  async function submit(value: string) {
+    if (blocked || processing.current || !active.current) return;
+    if (view === "call" && state.step === "who" && value.trim() === "3") {
+      stopSpeaking();
+      warn("");
+      setPicked(null);
+      setView("track");
+      void c.refresh();
+      return;
+    }
+    if (view === "call" && state.step === "summary") {
+      if (value.trim() === "1") {
+        await finalizeDraft(true);
+        return;
+      }
+      if (value.trim() === "2") {
+        await finalizeDraft(false);
+        return;
+      }
+      if (value.trim() === "3") {
+        stopSpeaking();
+        pendingDraft.current = null;
+        pendingOp.current = null;
+        warn("");
+        type("");
+        set({ ...state, step: "problem" });
+        return;
+      }
+    }
+    const next = answer(state, value, nandedTalukas);
+    if (!next) {
+      warn(t.invalid);
+      return;
+    }
+    Keyboard.dismiss();
+    stopSpeaking();
+    warn("");
+    lock(true);
+    try {
+      if (next === "review") {
+        lock(false);
+        await finalizeDraft(true);
         return;
       }
       if (next.step === "summary") {
@@ -252,9 +490,12 @@ export function HelplineCall({ c, lang, recorder, close, review }: Props) {
         if (!active.current) return;
         preview(text);
       }
+      pendingDraft.current = null;
+      pendingOp.current = null;
       caption(value);
       type("");
       set(next);
+      if (keypadMode(next) !== "text") keys(true);
     } catch {
       if (active.current) warn(t.fail);
     } finally {
@@ -332,6 +573,74 @@ export function HelplineCall({ c, lang, recorder, close, review }: Props) {
       },
     ]);
   }
+  function dialKey(d: string) {
+    if (blocked) return;
+    setPressedKey(d);
+    setTimeout(() => setPressedKey((cur) => (cur === d ? null : cur)), 180);
+    if (view === "submitted" && submitted) {
+      if (d === "1") {
+        cleanup();
+        openCase(submitted.chat, state.lang);
+      } else if (d === "2") {
+        resetCall();
+      } else if (d === "3") {
+        stopSpeaking();
+        setPicked(submitted);
+        setView("track");
+        void c.refresh();
+      }
+      return;
+    }
+    if (view === "track") {
+      if (d === "*") {
+        setPicked(null);
+        setTrackRef("");
+        setView("call");
+        return;
+      }
+      if (d === "#") {
+        lookupRef(trackRef);
+        return;
+      }
+      if (!recentCases.length && d === "1") {
+        setView("call");
+        return;
+      }
+      const idx = Number(d) - 1;
+      if (idx >= 0 && idx < recentCases.length) {
+        warn("");
+        setPicked(recentCases[idx]);
+      }
+      return;
+    }
+    if (d === "*") {
+      if (padMode !== "choice") type(input.slice(0, -1));
+      return;
+    }
+    if (d === "#") {
+      if (input.trim()) void submit(input);
+      return;
+    }
+    if (state.step === "summary" && (d === "1" || d === "2" || d === "3")) {
+      void submit(d);
+      return;
+    }
+    if (state.step === "who" && d === "3") {
+      void submit("3");
+      return;
+    }
+    if (padMode === "choice") {
+      if (padLabels[d]) void submit(d);
+      return;
+    }
+    if (padMode === "example" && padLabels[d]) {
+      void submit(padLabels[d]);
+      return;
+    }
+    if (padMode === "number") {
+      type((input + d).slice(0, 7));
+    }
+  }
   const duration = [Math.floor(seconds / 60), seconds % 60]
     .map((n) => String(n).padStart(2, "0"))
     .join(":");
@@ -395,13 +704,89 @@ export function HelplineCall({ c, lang, recorder, close, review }: Props) {
                     <Text accessibilityLiveRegion="polite" style={s.prompt}>
                       {prompt}
                     </Text>
-                    {!!spoken && state.step !== "summary" && (
-                      <Text numberOfLines={2} style={s.muted}>
-                        {t.reply} · {spoken}
-                      </Text>
-                    )}
+                    {!!spoken &&
+                      view === "call" &&
+                      state.step !== "summary" && (
+                        <Text numberOfLines={2} style={s.muted}>
+                          {t.reply} · {spoken}
+                        </Text>
+                      )}
                   </View>
-                  {state.step === "name" && (
+                  {view === "submitted" && submitted && (
+                    <View style={s.card}>
+                      <Text style={s.label}>
+                        {t.submittedTitle} · {helplineBadge(state.lang)}
+                      </Text>
+                      <Text style={s.number}>{submitted.ref}</Text>
+                      <Text style={s.muted}>
+                        {categoryText(submitted.category, state.lang)} ·{" "}
+                        {talukaName(submitted.zone, state.lang)} ·{" "}
+                        {statusLabel(submitted.state, state.lang)}
+                      </Text>
+                      {!!submitted.deadline && (
+                        <Text style={s.muted}>
+                          {t.deadline}:{" "}
+                          {localDate(state.lang, submitted.deadline)}
+                        </Text>
+                      )}
+                      <Action
+                        primary
+                        title={t.openHistory}
+                        press={() => {
+                          cleanup();
+                          openCase(submitted.chat, state.lang);
+                        }}
+                      />
+                    </View>
+                  )}
+                  {view === "track" && (
+                    <View style={s.card}>
+                      <View style={s.row}>
+                        <TextInput
+                          style={s.input}
+                          accessibilityLabel={t.trackTitle}
+                          placeholder="CR-..."
+                          value={trackRef}
+                          onChangeText={setTrackRef}
+                          onSubmitEditing={() => lookupRef(trackRef)}
+                        />
+                        <Action
+                          title={t.track}
+                          press={() => lookupRef(trackRef)}
+                        />
+                      </View>
+                      {!recentCases.length ? (
+                        <Text style={s.muted}>{t.noCases}</Text>
+                      ) : (
+                        recentCases.map((item, i) => (
+                          <Action
+                            key={item.ref}
+                            primary={picked?.ref === item.ref}
+                            title={`${i + 1} · ${item.ref.slice(-6)} · ${
+                              helplineChats.has(item.chat)
+                                ? helplineBadge(state.lang) + " · "
+                                : ""
+                            }${statusLabel(item.state, state.lang)}`}
+                            press={() => {
+                              warn("");
+                              setPicked(item);
+                            }}
+                          />
+                        ))
+                      )}
+                      {picked && (
+                        <Action
+                          primary
+                          title={`${t.openHistory} (${picked.ref.slice(-6)})`}
+                          press={() => {
+                            cleanup();
+                            openCase(picked.chat, state.lang);
+                          }}
+                        />
+                      )}
+                    </View>
+                  )}
+                  {view === "call" && state.step === "name" && (
                     <Pressable
                       accessibilityRole="checkbox"
                       accessibilityState={{ checked: accepted }}
@@ -414,87 +799,126 @@ export function HelplineCall({ c, lang, recorder, close, review }: Props) {
                       </Text>
                     </Pressable>
                   )}
-                  <View style={s.row}>
-                    {q.chips.map((value, i) => (
-                      <Action
-                        key={value}
-                        disabled={blocked}
-                        title={(q.choice ? i + 1 + " · " : "") + value}
-                        press={() => void submit(value)}
+                  {view === "call" && (
+                    <View style={s.row}>
+                      <TextInput
+                        style={s.input}
+                        editable={!busy && !recording}
+                        accessibilityLabel={t.reply}
+                        placeholder={t.reply}
+                        value={input}
+                        onChangeText={(v) => {
+                          type(v);
+                          warn("");
+                        }}
+                        onSubmitEditing={() => void submit(input)}
+                        maxLength={1500}
                       />
-                    ))}
-                  </View>
-                  <View style={s.row}>
-                    <TextInput
-                      style={s.input}
-                      editable={!busy && !recording}
-                      accessibilityLabel={t.reply}
-                      placeholder={t.reply}
-                      value={input}
-                      onChangeText={(v) => {
-                        type(v);
-                        warn("");
-                      }}
-                      onSubmitEditing={() => void submit(input)}
-                      maxLength={1500}
-                    />
-                    <Action
-                      primary
-                      disabled={!input.trim() || blocked}
-                      title={t.next}
-                      press={() => void submit(input)}
-                    />
-                  </View>
+                      <Action
+                        primary
+                        disabled={!input.trim() || blocked}
+                        title={t.next}
+                        press={() => void submit(input)}
+                      />
+                    </View>
+                  )}
                   {(!!warning || busy) && (
                     <Text accessibilityLiveRegion="polite" style={s.info}>
                       {busy ? t.wait : warning}
                     </Text>
                   )}
                   {keypad && (
-                    <View style={s.keys}>
-                      {[
-                        "1",
-                        "2",
-                        "3",
-                        "4",
-                        "5",
-                        "6",
-                        "7",
-                        "8",
-                        "9",
-                        "*",
-                        "0",
-                        "#",
-                      ].map((d) => (
-                        <Pressable
-                          key={d}
-                          disabled={blocked}
-                          accessibilityRole="button"
-                          style={s.key}
-                          onPress={() => {
-                            if (d === "*") type(input.slice(0, -1));
-                            else if (d === "#") void submit(input);
-                            else if (q.choice) void submit(d);
-                            else type((input + d).slice(0, 1500));
-                          }}
-                        >
-                          <Text style={s.number}>{d}</Text>
-                        </Pressable>
-                      ))}
+                    <View style={s.padWrap}>
+                      <Text style={s.padHint}>{padHintText}</Text>
+                      <View style={s.keys}>
+                        {DTMF_KEYS.map((d) => {
+                          const sub =
+                            padLabels[d] ??
+                            (d === "*" ? "⌫" : d === "#" ? "↵" : "");
+                          const activeKey =
+                            view === "submitted"
+                              ? d === "1" || d === "2" || d === "3"
+                              : view === "track"
+                                ? d === "*"
+                                  ? true
+                                  : d === "#"
+                                    ? trackRef.trim().length > 0
+                                    : !!padLabels[d]
+                                : d === "*"
+                                  ? padMode !== "choice" && input.length > 0
+                                  : d === "#"
+                                    ? input.trim().length > 0
+                                    : padMode === "number"
+                                      ? true
+                                      : !!padLabels[d];
+                          const disabledKey = blocked || !activeKey;
+                          return (
+                            <Pressable
+                              key={d}
+                              disabled={disabledKey}
+                              accessibilityRole="button"
+                              accessibilityLabel={sub ? `${d} ${sub}` : d}
+                              style={[
+                                s.key,
+                                activeKey &&
+                                  (view !== "call" || padMode !== "number") &&
+                                  s.keyActive,
+                                pressedKey === d && s.keyPressed,
+                                disabledKey && s.keyDim,
+                              ]}
+                              onPress={() => dialKey(d)}
+                            >
+                              <Text
+                                style={[
+                                  s.number,
+                                  activeKey &&
+                                    (view !== "call" || padMode !== "number") &&
+                                    s.keyActiveText,
+                                ]}
+                              >
+                                {d}
+                              </Text>
+                              {!!sub && (
+                                <Text
+                                  numberOfLines={1}
+                                  style={[
+                                    s.keySub,
+                                    activeKey &&
+                                      (view !== "call" ||
+                                        padMode !== "number") &&
+                                      s.keyActiveText,
+                                  ]}
+                                >
+                                  {sub}
+                                </Text>
+                              )}
+                            </Pressable>
+                          );
+                        })}
+                      </View>
                     </View>
                   )}
-                  <Action
-                    disabled={recording || busy}
-                    title={t.rest}
-                    press={() => {
-                      set(initialCall(state.lang));
-                      caption("");
-                      warn("");
-                      type("");
-                      accept(false);
-                      keys(false);
-                    }}
-                  />
+                  <View style={s.row}>
+                    <Action
+                      disabled={recording || busy}
+                      title={view === "track" ? t.back : t.track}
+                      press={() => {
+                        stopSpeaking();
+                        warn("");
+                        setPicked(null);
+                        if (view === "track") setView("call");
+                        else {
+                          setView("track");
+                          void c.refresh();
+                        }
+                      }}
+                    />
+                    <Action
+                      disabled={recording || busy}
+                      title={t.rest}
+                      press={resetCall}
+                    />
+                  </View>
                 </>
               )
             )}
@@ -628,19 +1052,57 @@ const s = StyleSheet.create({
   primary: { backgroundColor: teal },
   label: { fontSize: 15, fontWeight: "600", color: "#114c46" },
   white: { color: "white", textAlign: "center" },
+  padWrap: {
+    gap: 8,
+    padding: 10,
+    borderRadius: 18,
+    backgroundColor: "#eef5f3",
+    borderWidth: 1,
+    borderColor: "#d2e5df",
+  },
+  padHint: {
+    fontSize: 13,
+    fontWeight: "600",
+    color: "#114c46",
+    textAlign: "center",
+  },
   keys: {
     flexDirection: "row",
     flexWrap: "wrap",
     justifyContent: "space-between",
-    gap: 6,
+    gap: 8,
   },
   key: {
     width: "31%",
     alignItems: "center",
-    padding: 10,
-    borderRadius: 12,
+    justifyContent: "center",
+    paddingVertical: 10,
+    paddingHorizontal: 6,
+    borderRadius: 14,
     backgroundColor: "white",
-    minHeight: 46,
+    borderWidth: 1,
+    borderColor: "#dce8e5",
+    minHeight: 58,
+  },
+  keyActive: {
+    backgroundColor: "#dff6ef",
+    borderColor: teal,
+    borderWidth: 1.5,
+  },
+  keyPressed: {
+    backgroundColor: "#bfeadf",
+  },
+  keyDim: {
+    opacity: 0.42,
+  },
+  keyActiveText: {
+    color: teal,
+  },
+  keySub: {
+    fontSize: 11,
+    fontWeight: "600",
+    color: "#526765",
+    marginTop: 2,
   },
   footer: {
     paddingHorizontal: 16,

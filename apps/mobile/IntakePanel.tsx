@@ -114,6 +114,14 @@ export function PinPicker({
       ? focusMap(...projectLatLon(value.lat, value.lon))
       : initialPinFrame,
   );
+  const town = nandedTalukas.find((t) => t.zone === value.zone);
+  // Frame a zone without fabricating a pin. Do not recenter during manual dragging.
+  useEffect(() => {
+    if (value.lat != null && value.lon != null) {
+      if (value.precision === "gps")
+        setFrame(focusMap(...projectLatLon(value.lat, value.lon), 7.8125));
+    } else setFrame(town ? focusMap(town.x, town.y, 31.25) : initialPinFrame);
+  }, [town, value.lat, value.lon, value.precision]);
   const [expanded, expand] = useState(false);
   const point =
     value.lat != null && value.lon != null
@@ -124,6 +132,7 @@ export function PinPicker({
       lang={lang}
       online={c.online}
       spot={point}
+      area={town}
       markers={
         point
           ? [
@@ -189,7 +198,7 @@ export function PinPicker({
       precision: "pin",
     });
   }
-  const side = Math.min(size, 300);
+  const side = Math.min(size, 380);
   function touch(e: GestureResponderEvent) {
     const { locationX, locationY } = e.nativeEvent;
     const x = locationX - (size - side) / 2;
@@ -256,7 +265,7 @@ export function PinPicker({
       >
         <Svg
           width={size}
-          height={Math.min(size, 300)}
+          height={Math.min(size, 380)}
           viewBox={[frame.left, frame.top, frame.size, frame.size].join(" ")}
         >
           {nandedTalukas.map((tk) => (

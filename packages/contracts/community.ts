@@ -106,8 +106,9 @@ export function useCommunity(c: Client, ref = "") {
     page(start);
   }
   useEffect(() => {
+    reset();
     void run(() => load());
-  }, []);
+  }, [ref, c.auth?.account]);
   const refresh = (area = zone, start = offset) =>
     run(async () => {
       reset();
@@ -117,7 +118,11 @@ export function useCommunity(c: Client, ref = "") {
     void run(async () => {
       reset();
       if (item.id)
-        view(await c.request<Evidence>("community/checks/" + item.id));
+        view(
+          await c.request<Evidence>(
+            "community/checks/" + encodeURIComponent(item.id),
+          ),
+        );
       select(item);
     });
   }
@@ -134,14 +139,18 @@ export function useCommunity(c: Client, ref = "") {
     if (!selected || !consent) return;
     if (selected.id) return;
     save(
-      selected.ref + "/report",
+      encodeURIComponent(selected.ref) + "/report",
       { episode: selected.episode, issue, observation: note, photo, consent },
       "submittedCheck",
     );
   };
   function decide(outcome: "confirmed" | "rejected") {
     if (consent && selected?.id)
-      save("checks/" + selected.id, { outcome, field_checked: true }, outcome);
+      save(
+        "checks/" + encodeURIComponent(selected.id),
+        { outcome, field_checked: true },
+        outcome,
+      );
   }
   return {
     data,
@@ -169,6 +178,7 @@ export function useCommunity(c: Client, ref = "") {
     decide,
     ready: !busy && consent && !!photo && note.trim().length >= 15,
     enroll: () => save("enroll", { zone, opted: !data?.opted }, "savedChoice"),
-    recognize: (code: string) => save("recognize/" + code, {}, "honoured"),
+    recognize: (code: string) =>
+      save("recognize/" + encodeURIComponent(code), {}, "honoured"),
   };
 }

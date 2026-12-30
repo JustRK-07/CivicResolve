@@ -29,6 +29,7 @@ from .db import (
     utc,
 )
 from .geo import nearest_zone, protect_terms, valid_pin
+from .intake_text import needs_issue
 from .lexicon import suggest
 from .privacy import mask, seal
 
@@ -153,9 +154,14 @@ async def owned(db, u, ref):
 
 
 def can_review(u, c, dept):
+    # Admin is the cross-department/district operations role for public cases.
+    # Restricted/sensitive cases stay strictly with a scoped reviewer.
+    if c.restricted:
+        return u.role == "reviewer" and u.dept == dept.code and u.zone == dept.zone
+    if u.role == "admin":
+        return True
     return (
-        u.role
-        in (("reviewer",) if c.restricted else ("officer", "supervisor", "reviewer"))
+        u.role in ("officer", "supervisor", "reviewer")
         and u.dept == dept.code
         and u.zone == dept.zone
     )
@@ -229,6 +235,7 @@ def view(c):
         ref=c.id,
         chat=c.chat,
         category=c.details["category"],
+        urgency=c.details.get("urgency", "unknown"),
         zone=c.details["zone"],
         state=c.state,
         version=c.version,
@@ -308,6 +315,7 @@ async def edit(db, u, chat, d, *, estimate=None):
     data = d.model_dump(exclude={"version", "consent"})
     data.update(intake_context(chat.draft, private=True))
     zones = await pack_zones(db, pack)
+    require(not needs_issue(d.description, zones), 422, "Describe the issue")
     apply_location(data, zones)
     cat, _ = await mapping(db, pack, data)
     protect = protect_terms(zones)
@@ -432,6 +440,11 @@ async def submit(db, u, chat, d, sync_fp=None):
         and not await db.scalar(select(Case.id).where(Case.chat == chat.id)),
         409,
         "preview again",
+    )
+    require(
+        not needs_issue(chat.draft.get("description"), await pack_zones(db, chat.pack)),
+        422,
+        "Describe the issue",
     )
     cat, _ = await mapping(db, chat.pack, chat.draft)
     rule = policy(cat, chat.draft)

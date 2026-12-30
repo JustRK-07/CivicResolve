@@ -6,6 +6,7 @@
     ".": "./index.ts",
     "./mapTiles": "./mapTiles.ts",
     "./useMap": "./useMap.ts",
-    "./streetMap": "./streetMap.ts"
+    "./streetMap": "./streetMap.ts",
+    "./helpline": "./helpline.ts"
   }
 }

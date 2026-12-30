@@ -28,6 +28,7 @@ from services.api.app.db import (
     Category,
     Chat,
     Department,
+    Event,
     RegionalAdvisory,
     Support,
     Upload,
@@ -201,6 +202,56 @@ async def test_stt_and_ocr_preserve_risky(client, monkeypatch):
         json=dict(text=r.json()["transcript"], smart="voice", version=0),
     )
     assert r2.json()["draft"]["risk"] is True
+
+
+@needs_datasets
+async def test_voice_turn_uses_llm_only_when_safe(client, monkeypatch):
+    await login(client, "citizen")
+    await activate(DATASETS, seed=True)
+    seen = []
+
+    async def no_sarvam(text, labels):
+        seen.append(("sarvam", dict(labels)))
+        return None
+
+    async def cmd(text, labels, session_id):
+        seen.append(("cmd", dict(labels)))
+        return "C004"
+
+    monkeypatch.setenv("CHAT_LLM_PHRASING", "off")
+    monkeypatch.setenv("SARVAM_API_KEY", "test")
+    monkeypatch.setenv("CMD_API_KEY", "test")
+    monkeypatch.setenv("ORCH_LLM_URL", "https://llm.example.test/chat")
+    monkeypatch.setattr(chat_module, "sarvam_classify", no_sarvam)
+    monkeypatch.setattr(chat_module, "commandcode_classify", cmd)
+
+    chat = (await client.post("intake/sessions")).json()["chat"]
+    ok = await client.post(
+        f"intake/sessions/{chat}/messages",
+        json=dict(text="zxqv plmok Nanded odd problem", smart="voice", version=0),
+    )
+    assert ok.status_code == 200, ok.text
+    assert [name for name, _ in seen] == ["sarvam", "cmd"]
+    assert ok.json()["draft"]["category"] == "C004"
+    async with sessions() as db:
+        hidden = set(
+            await db.scalars(
+                select(Category.code)
+                .join(Department, Category.department == Department.id)
+                .where(Category.hidden | Category.sensitive)
+            )
+        )
+    assert hidden and not (hidden & set(seen[0][1]))
+
+    seen.clear()
+    risky_chat = (await client.post("intake/sessions")).json()["chat"]
+    risky = await client.post(
+        f"intake/sessions/{risky_chat}/messages",
+        json=dict(text="मला धमकी दिली", smart="voice", version=0),
+    )
+    assert risky.status_code == 200, risky.text
+    assert risky.json()["draft"]["risk"] is True
+    assert seen == []
 
 
 @needs_datasets
@@ -573,7 +624,7 @@ async def test_health_and_env_flags(client, monkeypatch):
     for key in (
         "VISION_PROVIDER=off",
         "GEMINI_API_KEY=",
-        "GEMINI_MODEL=gemini-2.5-flash",
+        "GEMINI_MODEL=gemini-3.5-flash-lite",
         "GEMINI_TIMEOUT_SECONDS=20",
         "NEWS_FEED_ENABLED=0",
         "NEWS_ALLOWLIST_DOMAINS=",
@@ -629,7 +680,7 @@ async def test_vision_off_consent_and_gemini_mock(client, monkeypatch):
         seen["audit"] = audit.id
         return dict(
             provider="gemini",
-            model="gemini-2.5-flash",
+            model="gemini-3.5-flash-lite",
             suggested_category="water",
             summary="Broken pipe near 9876543210",
             extracted_text="Please pay bribe water Central 9876543210",
@@ -661,11 +712,32 @@ async def test_vision_off_consent_and_gemini_mock(client, monkeypatch):
         "risky",
     }
     chat_id = prefix.split("/")[2]
+    assert data["missing"] == ["affected"]
+    assert "From your photo: Broken pipe near [PHONE_1]." in data["prompt"]
+    assert "How many people are affected?" in data["prompt"]
+    draft = data["draft"]["draft"]
+    assert draft["description"] == "Broken pipe near [PHONE_1]"
+    assert draft["category"] == "water"
+    assert draft["zone"] == "Central"
+    assert draft["urgency"] == "high"
+    assert draft["urgency_estimate"]["factors"]
+    assert "photo" in draft["urgency_estimate"]["factors"]
     async with sessions() as db:
         chat_row = await db.get(Chat, chat_id)
         upload = await db.get(Upload, upload_id)
+        case_row = await db.scalar(select(Case).where(Case.chat == chat_id))
+        delta = await db.scalar(
+            select(Event)
+            .where(Event.chat == chat_id, Event.kind == "message.delta")
+            .order_by(Event.seq.desc())
+        )
     assert chat_row.draft["risk"] is True and upload.analysis
+    assert case_row is None, "photo analysis must never auto-submit"
+    assert delta is not None and delta.payload["mode"] == "vision"
+    assert delta.payload["text"] == data["prompt"]
     assert "9876543210" not in json.dumps(upload.analysis)
+    assert "9876543210" not in json.dumps(chat_row.draft)
+    assert "9876543210" not in json.dumps(delta.payload)
 
     # Cached: provider is not called twice.
     async def boom(*args, **kwargs):
@@ -676,6 +748,109 @@ async def test_vision_off_consent_and_gemini_mock(client, monkeypatch):
         f"{prefix}evidence/{upload_id}/analyze", json={"consent": True}
     )
     assert r2.status_code == 200 and r2.json()["cached"] is True
+    assert r2.json()["draft"]["chat"] == chat_id
+
+
+async def test_vision_autofill_followup_and_preserve_existing(client, monkeypatch):
+    await login(client, "citizen")
+    monkeypatch.setenv("VISION_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "secret-test-key")
+
+    # Partial photo + existing citizen text/affected: preserve user fields and ask zone.
+    prefix1, upload1 = await upload_png(client)
+    chat1 = prefix1.split("/")[2]
+    msg = await client.post(
+        f"{prefix1}messages",
+        json={"text": "Issue affecting 12 people", "version": 0},
+    )
+    assert msg.status_code == 200, msg.text
+    assert msg.json()["draft"]["category"] == ""
+    assert msg.json()["draft"]["affected"] == 12
+
+    async def partial_analyze(provider, blob, labels=None):
+        return dict(
+            provider="gemini",
+            model="gemini-3.5-flash-lite",
+            suggested_category="water",
+            summary="Leaking street pipe",
+            extracted_text="",
+            urgency_hint="normal",
+            hazard_flags=[],
+            confidence=0.85,
+        )
+
+    monkeypatch.setattr(vision_module, "analyze", partial_analyze)
+    r1 = await client.post(
+        f"{prefix1}evidence/{upload1}/analyze", json={"consent": True}
+    )
+    assert r1.status_code == 200, r1.text
+    d1 = r1.json()
+    assert d1["missing"] == ["zone"]
+    assert "Which area?" in d1["prompt"]
+    draft1 = d1["draft"]["draft"]
+    assert draft1["description"] == "Issue affecting 12 people"
+    assert draft1["affected"] == 12
+    assert draft1["category"] == "water"
+    assert draft1["urgency"] != "unknown"
+    async with sessions() as db:
+        assert await db.scalar(select(Case).where(Case.chat == chat1)) is None
+
+    # Complete photo: fills all slots, never downgrades hazard urgency, never auto-submits.
+    prefix2, upload2 = await upload_png(client)
+    chat2 = prefix2.split("/")[2]
+
+    async def full_analyze(provider, blob, labels=None):
+        return dict(
+            provider="gemini",
+            model="gemini-3.5-flash-lite",
+            suggested_category="water",
+            summary="Broken pipe flooding Central market affecting 60 people",
+            extracted_text="Central 60 people",
+            urgency_hint="low",
+            hazard_flags=["flash flood"],
+            confidence=0.95,
+        )
+
+    monkeypatch.setattr(vision_module, "analyze", full_analyze)
+    r2 = await client.post(
+        f"{prefix2}evidence/{upload2}/analyze", json={"consent": True}
+    )
+    assert r2.status_code == 200, r2.text
+    d2 = r2.json()
+    assert d2["missing"] == []
+    assert "Check the masked draft before confirming." in d2["prompt"]
+    draft2 = d2["draft"]["draft"]
+    assert draft2["category"] == "water"
+    assert draft2["zone"] == "Central"
+    assert draft2["affected"] == 60
+    assert draft2["urgency"] == "high"
+    assert draft2["confidence"] == 0.0
+    async with sessions() as db:
+        assert await db.scalar(select(Case).where(Case.chat == chat2)) is None
+
+    # Blank photo: asks citizen to describe issue and area instead of failing.
+    prefix3, upload3 = await upload_png(client)
+
+    async def blank_analyze(provider, blob, labels=None):
+        return dict(
+            provider="gemini",
+            model="gemini-3.5-flash-lite",
+            suggested_category="",
+            summary="",
+            extracted_text="",
+            urgency_hint="unknown",
+            hazard_flags=[],
+            confidence=0.0,
+        )
+
+    monkeypatch.setattr(vision_module, "analyze", blank_analyze)
+    r3 = await client.post(
+        f"{prefix3}evidence/{upload3}/analyze", json={"consent": True}
+    )
+    assert r3.status_code == 200, r3.text
+    d3 = r3.json()
+    assert d3["missing"] == ["description", "category", "zone", "affected"]
+    assert d3["prompt"] == "Please describe the issue and the area."
 
 
 def test_vision_schema_validation_and_errors(monkeypatch):
@@ -748,7 +923,7 @@ def test_vision_schema_validation_and_errors(monkeypatch):
             return FakeResponse(self.status, self.body)
 
     monkeypatch.setenv("GEMINI_API_KEY", "secret-key")
-    monkeypatch.setenv("GEMINI_MODEL", "gemini-2.5-flash")
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
     monkeypatch.setenv("GEMINI_ENDPOINT", "https://gemini.example.test/v1/generate")
     monkeypatch.setattr(
         news_module, "_public_addresses", lambda host: ["93.184.216.34"]
@@ -1232,3 +1407,230 @@ async def test_news_pagination_source_scope_and_delimiters(client):
     assert not pages[2]
     assert "</untrusted>" not in str(pages)
     assert (await client.get(url + "&offset=-1")).status_code == 422
+
+
+async def test_chat_intent_routing_clear(client):
+    from services.api.app.regions import detect_region_question
+
+    assert detect_region_question("Northern lights", {"North", "Central"}) is None
+    assert detect_region_question("How is Central?", {"North", "Central"}) == "Central"
+
+    await login(client, "citizen")
+    # Greeting / help does not start a draft.
+    c_help, snap_help = await session(client, "help")
+    assert snap_help.get("help") is True
+    assert not snap_help["draft"].get("description")
+    assert (await events_for(client, c_help))[-1]["payload"]["mode"] == "help"
+
+    # Explicit "want to report a problem" guides citizen without polluting description.
+    c_rep, snap_rep = await session(client, "I want to report a problem")
+    assert snap_rep.get("report") is True
+    assert not snap_rep["draft"].get("description")
+    assert (await events_for(client, c_rep))[-1]["payload"]["mode"] == "report"
+
+    # People's issues without area asks or summarizes overview; bare zone resolves pending_issues.
+    c_iss = (await client.post("intake/sessions")).json()["chat"]
+    r1 = await client.post(
+        f"intake/sessions/{c_iss}/messages",
+        json=dict(text="Issues reported by people", version=0),
+    )
+    assert r1.status_code == 200
+    d1 = (await events_for(client, c_iss))[-1]["payload"]
+    assert d1["mode"] == "issues" and d1.get("pending_issues")
+    r2 = await client.post(
+        f"intake/sessions/{c_iss}/messages",
+        json=dict(text="Central", version=0),
+    )
+    assert r2.status_code == 200
+    d2 = (await events_for(client, c_iss))[-1]["payload"]
+    assert d2["mode"] == "issues" and "Central" in d2["text"]
+    assert not r2.json()["draft"].get("description")
+
+    # Latest updates resolves pending_news when answered with zone.
+    c_news = (await client.post("intake/sessions")).json()["chat"]
+    rn1 = await client.post(
+        f"intake/sessions/{c_news}/messages",
+        json=dict(text="latest updates", version=0),
+    )
+    assert rn1.status_code == 200
+    assert (await events_for(client, c_news))[-1]["payload"]["mode"] == "news"
+    rn2 = await client.post(
+        f"intake/sessions/{c_news}/messages",
+        json=dict(text="Central", version=0),
+    )
+    assert rn2.status_code == 200 and rn2.json()["news"]["zone"] == "Central"
+
+    # Concrete report with zone drafts complaint instead of returning area status.
+    c_bug, snap_bug = await session(client, "water leak in Central")
+    assert snap_bug["draft"]["category"] == "water"
+    assert snap_bug["draft"]["zone"] == "Central"
+    assert (await events_for(client, c_bug))[-1]["payload"]["mode"] not in (
+        "news",
+        "region",
+        "issues",
+        "help",
+        "report",
+    )
+
+    # Voice turn asking region status routes to region; risky voice turn stays restricted.
+    c_v = (await client.post("intake/sessions")).json()["chat"]
+    rv = await client.post(
+        f"intake/sessions/{c_v}/messages",
+        json=dict(text="Central status", smart="voice", version=0),
+    )
+    assert rv.status_code == 200 and rv.json()["region"]["zone"] == "Central"
+    assert (await events_for(client, c_v))[-1]["payload"]["mode"] == "region"
+
+    c_vr = (await client.post("intake/sessions")).json()["chat"]
+    rvr = await client.post(
+        f"intake/sessions/{c_vr}/messages",
+        json=dict(text="मला धमकी दिली Central status", smart="voice", version=0),
+    )
+    assert rvr.status_code == 200 and rvr.json()["draft"]["risk"] is True
+    assert (await events_for(client, c_vr))[-1]["payload"]["mode"] != "region"
+
+
+@needs_datasets
+async def test_vague_intro_zone_then_problem(client):
+    await activate(DATASETS, seed=True)
+    await login(client, "citizen")
+    for intro in [
+        "report issue",
+        "reporting issue",
+        "i wanna report one issue",
+        "I want to report an issue",
+        "this photo",
+        "There is a problem",
+    ]:
+        chat, snap = await session(client, intro)
+        assert not snap["draft"].get("description")
+        assert "what" in (await events_for(client, chat))[-1]["payload"]["text"].lower()
+    for text in ["Nanded", "water is not coming from the tap", "5"]:
+        r = await client.post(
+            f"intake/sessions/{chat}/messages",
+            json=dict(text=text, version=snap["version"]),
+        )
+        assert r.status_code == 200, r.text
+        snap = r.json()
+        if text == "Nanded":
+            assert not snap["draft"].get("description")
+            assert snap["draft"]["zone"] == "Nanded"
+    d = snap["draft"]
+    assert d["description"] == "water is not coming from the tap"
+    assert (d["category"], d["zone"], d["affected"]) == ("C004", "Nanded", 5)
+    assert not d.get("missing")
+    _, direct = await session(client, "I want to report a collapsed bridge in Nanded")
+    assert "collapsed bridge" in direct["draft"]["description"]
+
+
+@needs_datasets
+async def test_gps_upload_independent_of_vision_and_budget(client, monkeypatch):
+    from services.api.app.privacy import unseal
+
+    await activate(DATASETS, seed=True)
+    await login(client)
+    stream = io.BytesIO()
+    meta = Image.Exif()
+    meta[34853] = {1: "N", 2: (19, 9, 36), 3: "E", 4: (77, 18, 36)}
+    Image.new("RGB", (64, 64), "blue").save(stream, "JPEG", exif=meta)
+    raw = stream.getvalue()
+    chat = (await client.post("intake/sessions")).json()["chat"]
+    prefix = f"intake/sessions/{chat}/"
+    body = dict(
+        offset=0,
+        data=base64.b64encode(raw).decode(),
+        consent=True,
+        mime="image/jpeg",
+        size=len(raw),
+        digest=hashlib.sha256(raw).hexdigest(),
+    )
+    done = (await client.put(prefix + "evidence", json=body)).json()
+    assert done["geotag"] == {"lat": 19.16, "lon": 77.31, "zone": "Nanded"}
+    assert done["draft"]["draft"]["missing"][0] == "description"
+    assert (await client.put(prefix + "evidence", json=body)).json() == done
+    prompts = [
+        e["payload"]["text"]
+        for e in await events_for(client, chat)
+        if e["kind"] == "message.delta"
+    ]
+    assert len(prompts) == 1 and "What problem" in prompts[0]
+    async with sessions() as db:
+        row = await db.get(Upload, done["id"])
+        assert not Image.open(
+            io.BytesIO(unseal(row.encrypted, chat + row.digest))
+        ).getexif()
+        used = 1000 - await vision_module.remaining(db)
+    monkeypatch.setenv("GEMINI_PHOTO_LIMIT", str(used + 2))
+    monkeypatch.setenv("GEMINI_API_KEY", "mock")
+    monkeypatch.setenv("VISION_PROVIDER", "gemini")
+    calls = []
+
+    async def fake(provider, blob, labels):
+        calls.append(provider)
+        assert not Image.open(io.BytesIO(blob)).getexif()
+        if len(calls) == 1:
+            raise vision_module.VisionError("model_unavailable")
+        return dict(
+            provider=provider,
+            model="mock",
+            summary="Broken road near a junction",
+            suggested_category="C001",
+        )
+
+    monkeypatch.setattr(vision_module, "analyze", fake)
+    url = prefix + "evidence/" + done["id"] + "/analyze"
+    assert (await client.post(url, json={"consent": True})).status_code == 502
+    snap = (
+        await client.post(
+            prefix + "messages",
+            json=dict(version=done["draft"]["version"], text="this photo"),
+        )
+    ).json()
+    assert snap["draft"]["lat"] == 19.16 and not snap["draft"]["description"]
+    result = (await client.post(url, json={"consent": True})).json()
+    assert result["missing"] == ["affected"]
+    assert result["draft"]["draft"]["description"] == "Broken road near a junction"
+    assert result["draft"]["draft"]["zone"] == "Nanded"
+    assert (await client.post(url, json={"consent": True})).json()["cached"]
+    second, other = await upload_png(client)
+    assert (
+        await client.post(
+            second + "evidence/" + other + "/analyze", json={"consent": True}
+        )
+    ).status_code == 429
+    assert len(calls) == 2
+    assert (await client.get("http://test/health/models")).json()[
+        "vision_active"
+    ] == "off"
+    await login(client, "second")
+    assert (await client.put(prefix + "evidence", json=body)).status_code in (403, 404)
+
+
+async def test_picker_metadata_and_existing_pin(client):
+    stream = io.BytesIO()
+    Image.new("RGB", (20, 20), "yellow").save(stream, "PNG")
+    raw = stream.getvalue()
+    chat = (await client.post("intake/sessions")).json()["chat"]
+    path = f"intake/sessions/{chat}/evidence"
+    body = dict(
+        offset=0,
+        data=base64.b64encode(raw).decode(),
+        consent=True,
+        mime="image/png",
+        size=len(raw),
+        digest=hashlib.sha256(raw).hexdigest(),
+        lang="mr",
+        photo_gps={"lat": 19.16, "lon": 77.31},
+    )
+    saved = (await client.put(path, json=body)).json()
+    assert saved["draft"]["draft"]["lat"] == 19.16
+    assert "फोटो" in (await events_for(client, chat))[-1]["payload"]["text"]
+    other, _ = await session(client, "Water leak", lat=19.17, lon=77.32)
+    done = (await client.put(f"intake/sessions/{other}/evidence", json=body)).json()
+    assert done["draft"]["draft"]["lat"] == 19.17
+    outside = (await client.post("intake/sessions")).json()["chat"]
+    body["photo_gps"]["lat"] = 35
+    rejected = (
+        await client.put(f"intake/sessions/{outside}/evidence", json=body)
+    ).json()
+    assert rejected["complete"] and rejected["geotag"] is None

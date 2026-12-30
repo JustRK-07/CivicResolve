@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import select
 
+from .admin import router as admin_router
 from .api import router
 from .chat import router as chat_router
 from .community import router as community_router
@@ -60,6 +61,7 @@ app.add_middleware(
 
 
 app.include_router(router)
+app.include_router(admin_router)
 app.include_router(community_router)
 app.include_router(telegram_router)
 app.include_router(participation_router)

@@ -55,3 +55,21 @@ test("CSP accepts just a concrete HTTPS XYZ origin", () => {
   ])
     assert.equal(tileOrigin(v), "");
 });
+
+test("report fit keeps Nanded visible without fabricating town locations", async () => {
+  const { reportFrame, project } =
+    await import("../packages/design/mapTiles.ts");
+  const pins = [
+    { lat: 19.16, lon: 77.31 },
+    { lat: 19.18, lon: 77.32 },
+  ];
+  const f = reportFrame(pins);
+  assert.ok(f.size <= 31.25);
+  for (const p of pins) {
+    const [x, y] = project(p, false);
+    assert.ok(
+      x > f.left && y > f.top && x < f.left + f.size && y < f.top + f.size,
+    );
+  }
+  assert.deepEqual(reportFrame([]), { left: 0, top: 0, size: 1000 });
+});

@@ -23,15 +23,19 @@ export async function speakText(
     await Speech.stop();
     if (request !== speechRequest) return;
     const language = TTS_LANG[lang ?? ""] ?? "en-IN";
+    const prefix = language.split("-")[0].toLowerCase();
+    const voices = matchVoice ? await Speech.getAvailableVoicesAsync() : [];
+    const norm = (v: string) => v.replace(/_/g, "-").toLowerCase();
     const voice = matchVoice
-      ? (await Speech.getAvailableVoicesAsync()).find(
-          (v) =>
-            v.language.replace("_", "-").toLowerCase() ===
-            language.toLowerCase(),
-        )
+      ? (voices.find((v) => norm(v.language) === language.toLowerCase()) ??
+        voices.find((v) => norm(v.language).startsWith(prefix + "-")) ??
+        voices.find((v) => norm(v.language) === prefix))
       : undefined;
-    if (request !== speechRequest || (matchVoice && !voice)) return;
-    Speech.speak(text, { language, voice: voice?.identifier });
+    if (request !== speechRequest) return;
+    Speech.speak(
+      text,
+      voice ? { language, voice: voice.identifier } : { language },
+    );
   } catch {
     /* speech engine unavailable; text remains visible */
   }

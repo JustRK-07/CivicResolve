@@ -20,7 +20,10 @@ async function api(path, token, body, method) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw Error(`${method ?? "POST"} ${path} → ${res.status} ${JSON.stringify(data)}`);
+  if (!res.ok)
+    throw Error(
+      `${method ?? "POST"} ${path} → ${res.status} ${JSON.stringify(data)}`,
+    );
   return { status: res.status, data };
 }
 async function tokenFor(account) {
@@ -74,9 +77,11 @@ const escalationCase = await createCase("citizen", {
   category: "C004",
   zone: "Nanded",
 });
-// Simulate SLA breach so the citizen escalation gate becomes eligible in the UI.
+// Keep this disposable-stack walkthrough repeatable: clear prior test
+// escalations (rolling account cap) and simulate an SLA breach so the citizen
+// escalation gate becomes eligible in the UI.
 execSync(
-  `docker compose exec -T db psql -U civic -d civic -c "update grievances set deadline = now() - interval '1 hour' where id = '${escalationCase.ref}'"`,
+  `docker compose exec -T db psql -U civic -d civic -q -c "delete from case_messages where kind = 'escalation' and ref in (select id from grievances where owner = 'citizen')" -c "update grievances set deadline = now() - interval '1 hour' where id = '${escalationCase.ref}'"`,
   { cwd: process.cwd(), stdio: "pipe" },
 );
 
@@ -89,7 +94,11 @@ assert.ok(!waterQueue.some((r) => r.ref === restricted.ref));
 const safetyToken = await tokenFor("safety");
 const safetyQueue = (await api("officer/queue", safetyToken)).data;
 const restrictedEntry = safetyQueue.find((r) => r.ref === restricted.ref);
-assert.ok(restrictedEntry && restrictedEntry.hidden === true && restrictedEntry.restricted === true);
+assert.ok(
+  restrictedEntry &&
+    restrictedEntry.hidden === true &&
+    restrictedEntry.restricted === true,
+);
 
 const app = await electron.launch({
   args: [
@@ -131,13 +140,18 @@ async function login(name) {
 }
 async function ensureRail() {
   if ((await page.getByRole("button", { name: /· Sign out/ }).count()) === 0) {
-    await page.locator("header").getByRole("button", { name: "History" }).click();
+    await page
+      .locator("header")
+      .getByRole("button", { name: "History" })
+      .click();
     await pause(600);
   }
 }
 async function signOut(account) {
   await ensureRail();
-  await page.getByRole("button", { name: new RegExp(account + " · Sign out") }).click();
+  await page
+    .getByRole("button", { name: new RegExp(account + " · Sign out") })
+    .click();
   await page.waitForSelector("form");
   await pause(300);
 }
@@ -153,9 +167,12 @@ async function openCitizenCase(desc, ref) {
   return { receipt, details };
 }
 async function openStaffCase(ref) {
-  const card = page.locator(".content article", { hasText: ref }).first();
+  const row = page.locator(".caseList .queueRow", { hasText: ref }).first();
+  await row.waitFor();
+  await row.click();
+  await pause(500);
+  const card = page.locator(".smartCard").filter({ hasText: ref }).first();
   await card.waitFor();
-  await pause(400);
   const details = card.locator("details.caseThread");
   await details.locator("summary").click();
   await details.locator(".threadComposer textarea").waitFor();
@@ -183,7 +200,9 @@ try {
         (x.textContent || "").includes("[EMAIL_1]"),
     ),
   );
-  const citizenMsgs = (await citizenView.details.locator(".threadMsg").allTextContents()).join(" ");
+  const citizenMsgs = (
+    await citizenView.details.locator(".threadMsg").allTextContents()
+  ).join(" ");
   assert.ok(!citizenMsgs.includes("9876543210"));
   assert.ok(!citizenMsgs.includes("a@example.org"));
   assert.match(citizenMsgs, /Simulated notification \(mock_notify\)/);
@@ -213,8 +232,13 @@ try {
   assert.match(quotaText, /2 replies left until officer responds/);
   assert.match(quotaText, /4\/5 this hour/);
   assert.match(quotaText, /Wait \d+s…/);
-  const escalateBefore = await citizenView.details.locator(".escalateBox").textContent();
-  assert.match(escalateBefore, /Available after SLA breach or 24h without response/);
+  const escalateBefore = await citizenView.details
+    .locator(".escalateBox")
+    .textContent();
+  assert.match(
+    escalateBefore,
+    /Available after SLA breach or 24h without response/,
+  );
   assert.equal(
     await citizenView.details
       .getByRole("button", { name: "Escalate to department head" })
@@ -227,8 +251,12 @@ try {
   await signOut("citizen");
   await login("water");
   const officerView = await openStaffCase(main.ref);
-  const threadText = await officerView.details.locator(".threadMsg").allTextContents();
-  assert.ok(threadText.some((t) => t.includes("[PHONE_1]") && t.includes("[EMAIL_1]")));
+  const threadText = await officerView.details
+    .locator(".threadMsg")
+    .allTextContents();
+  assert.ok(
+    threadText.some((t) => t.includes("[PHONE_1]") && t.includes("[EMAIL_1]")),
+  );
   await officerView.details
     .locator(".threadComposer textarea")
     .fill(
@@ -244,7 +272,9 @@ try {
         (x.textContent || "").includes("[PHONE_1]"),
     ),
   );
-  const officerMsgs = (await officerView.details.locator(".threadMsg").allTextContents()).join(" ");
+  const officerMsgs = (
+    await officerView.details.locator(".threadMsg").allTextContents()
+  ).join(" ");
   assert.ok(!officerMsgs.includes("9123456780"));
   assert.ok(!officerMsgs.includes("officer@example.org"));
   assert.ok(!officerMsgs.includes("Suresh"));
@@ -270,13 +300,20 @@ try {
       (x.textContent || "").includes("Officer here"),
     ),
   );
-  const seen = (await citizenShared.details.locator(".threadMsg").allTextContents()).join(" ");
+  const seen = (
+    await citizenShared.details.locator(".threadMsg").allTextContents()
+  ).join(" ");
   assert.match(seen, /Officer here: call \[PHONE_1\]/);
   assert.ok(!seen.includes("9123456780"));
   assert.ok(!seen.includes("officer@example.org"));
   assert.ok(!seen.includes("Suresh"));
-  assert.match(await citizenShared.details.locator(".callbackBox h4").textContent(), /Share contact for this case/);
-  const consentBox = citizenShared.details.locator('.callbackBox input[type="checkbox"]');
+  assert.match(
+    await citizenShared.details.locator(".callbackBox h4").textContent(),
+    /Share contact for this case/,
+  );
+  const consentBox = citizenShared.details.locator(
+    '.callbackBox input[type="checkbox"]',
+  );
   assert.equal(await consentBox.isChecked(), false);
   await citizenShared.details
     .locator(".callbackBox input:not([type=checkbox])")
@@ -288,11 +325,15 @@ try {
   await citizenShared.details
     .getByRole("button", { name: "Revoke contact" })
     .waitFor();
-  const sharedBox = await citizenShared.details.locator(".callbackBox").textContent();
+  const sharedBox = await citizenShared.details
+    .locator(".callbackBox")
+    .textContent();
   assert.match(sharedBox, /Encrypted callback contact shared/);
   assert.match(sharedBox, /7-day encrypted expiry/);
   assert.match(
-    (await citizenShared.details.locator(".threadMsg").allTextContents()).join(" "),
+    (await citizenShared.details.locator(".threadMsg").allTextContents()).join(
+      " ",
+    ),
     /Citizen shared encrypted callback contact/,
   );
 
@@ -313,8 +354,17 @@ try {
   await officerRead.details
     .getByRole("button", { name: "View consented contact" })
     .click();
+  const confirmDialog = page
+    .locator("dialog.caseDrawer")
+    .filter({ hasText: "View consented contact" });
+  await confirmDialog.waitFor();
+  await confirmDialog
+    .getByRole("button", { name: "View consented contact" })
+    .click();
   await officerRead.details.locator(".callbackReveal").waitFor();
-  const reveal = await officerRead.details.locator(".callbackReveal").textContent();
+  const reveal = await officerRead.details
+    .locator(".callbackReveal")
+    .textContent();
   assert.match(reveal, /\+91 98765 43210/);
   assert.match(reveal, /Verified consent/);
   assert.match(reveal, /Access is audit-logged/);
@@ -331,11 +381,15 @@ try {
     .click();
   await page.waitForFunction(() =>
     [...document.querySelectorAll(".threadMsg")].some((x) =>
-      (x.textContent || "").includes("Citizen revoked shared callback contact."),
+      (x.textContent || "").includes(
+        "Citizen revoked shared callback contact.",
+      ),
     ),
   );
   assert.equal(
-    await citizenRevoke.details.getByRole("button", { name: "Revoke contact" }).count(),
+    await citizenRevoke.details
+      .getByRole("button", { name: "Revoke contact" })
+      .count(),
     0,
   );
   assert.equal(await citizenRevoke.details.locator(".callbackBox").count(), 0);
@@ -345,10 +399,15 @@ try {
   await login("water");
   const officerAfter = await openStaffCase(main.ref);
   assert.equal(
-    await officerAfter.details.getByRole("button", { name: "View consented contact" }).count(),
+    await officerAfter.details
+      .getByRole("button", { name: "View consented contact" })
+      .count(),
     0,
   );
-  assert.equal(await officerAfter.details.locator(".callbackReveal").count(), 0);
+  assert.equal(
+    await officerAfter.details.locator(".callbackReveal").count(),
+    0,
+  );
   const contactAfter = await fetch(
     `${apiBase}/officer/${main.ref}/callback-contact`,
     {
@@ -366,25 +425,25 @@ try {
   // has no callback controls for the scoped reviewer.
   await signOut("water");
   await login("safety");
-  const restrictedCard = page.locator(".content article", { hasText: restricted.ref }).first();
-  await restrictedCard.waitFor();
-  const protectedNotice = await restrictedCard.locator(".anonymousNote").first().textContent();
+  const restrictedView = await openStaffCase(restricted.ref);
+  const protectedNotice = await restrictedView.card
+    .locator(".anonymousNote")
+    .first()
+    .textContent();
   assert.match(protectedNotice, /Anonymous masked thread only/);
-  const restrictedDetails = restrictedCard.locator("details.caseThread");
-  await restrictedDetails.locator("summary").click();
-  await restrictedDetails.locator(".threadComposer textarea").waitFor();
+  const restrictedDetails = restrictedView.details;
   await pause(700);
   assert.equal(await restrictedDetails.locator(".callbackBox").count(), 0);
   assert.equal(
-    await restrictedDetails.getByRole("button", { name: "Request callback" }).count(),
+    await restrictedDetails
+      .getByRole("button", { name: "Request callback" })
+      .count(),
     0,
   );
   await restrictedDetails
     .locator(".threadComposer textarea")
     .fill("Protected reviewer masked reply 9555500001");
-  await restrictedDetails
-    .getByRole("button", { name: "Send message" })
-    .click();
+  await restrictedDetails.getByRole("button", { name: "Send message" }).click();
   await page.waitForFunction(() =>
     [...document.querySelectorAll(".threadMsg")].some(
       (x) =>
@@ -392,7 +451,9 @@ try {
         (x.textContent || "").includes("[PHONE_1]"),
     ),
   );
-  const restrictedMsgs = (await restrictedDetails.locator(".threadMsg").allTextContents()).join(" ");
+  const restrictedMsgs = (
+    await restrictedDetails.locator(".threadMsg").allTextContents()
+  ).join(" ");
   assert.ok(!restrictedMsgs.includes("9555500001"));
   await viewport(1240, 800);
   await page.screenshot({ path: ".cache/thread-restricted-reviewer-1240.png" });
@@ -402,10 +463,13 @@ try {
   // 510px narrow layout remain overflow-free.
   await signOut("safety");
   await login("citizen");
-  const escalateView = await openCitizenCase(escalationDesc, escalationCase.ref);
+  const escalateView = await openCitizenCase(
+    escalationDesc,
+    escalationCase.ref,
+  );
   await page.waitForFunction(() => {
-    const btn = [...document.querySelectorAll(".escalateBox button")].find((x) =>
-      (x.textContent || "").includes("Escalate to department head"),
+    const btn = [...document.querySelectorAll(".escalateBox button")].find(
+      (x) => (x.textContent || "").includes("Escalate to department head"),
     );
     return !!btn && !btn.disabled;
   });
@@ -422,8 +486,8 @@ try {
     ),
   );
   await page.waitForFunction(() => {
-    const btn = [...document.querySelectorAll(".escalateBox button")].find((x) =>
-      (x.textContent || "").includes("Escalate to department head"),
+    const btn = [...document.querySelectorAll(".escalateBox button")].find(
+      (x) => (x.textContent || "").includes("Escalate to department head"),
     );
     return !!btn && btn.disabled;
   });

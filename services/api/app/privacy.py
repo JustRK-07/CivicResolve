@@ -24,7 +24,7 @@ rules = {
     "EMAIL": r"[\w.+-]+@[\w.-]+",
     "ID": r"\b[A-Z]{5}\d{4}[A-Z]\b|(?:(?<![a-zA-Z\u0900-\u097f])(?:account|aadhaar)(?![a-zA-Z\u0900-\u097f])|(?:खाता|खाते|आधार))\s*(?:no\.?|number)?\s*[:#-]?\s*[\d -]{4,}",
     "PHONE": r"(?:\+?\d[\s().-]*){7,18}\d",
-    "ADDRESS": r"(?:(?<![a-zA-Z\u0900-\u097f])(?:house|flat)(?![a-zA-Z\u0900-\u097f])(?:\s*(?:no\.?|number|num\.?)\s*[:#-]?\s*|\s*[:#-]\s*|\s+(?=\d))|(?<![a-zA-Z\u0900-\u097f])address(?![a-zA-Z\u0900-\u097f])\s*[:#-]?\s*|(?<!\S)(?:पता|पत्ता|घर क्रमांक)\s*[:#-]?\s*)[^,.;\n।]{1,100}",
+    "ADDRESS": r"(?:(?<![a-zA-Z\u0900-\u097f])(?:house|flat)(?![a-zA-Z0-9_\u0900-\u097f])(?:\s*(?:no\.?|number|num\.?)\s*[:#-]?\s*|\s*[:#-]\s*|\s+(?=\d))|(?<![a-zA-Z\u0900-\u097f])address(?![a-zA-Z0-9_\u0900-\u097f])\s*[:#-]?\s*|(?<!\S)(?:पता|पत्ता|घर क्रमांक)\s*[:#-]?\s*)[^,.;\n।]{1,100}",
     "NUMBER": r"\d{4,}",
 }
 # Explicit introductions ("my name is …", "माझे नाव …") always mask. A bare
@@ -47,7 +47,15 @@ risk = re.compile(
 )
 
 
-def mask(text: str, ner: NER | None = None, protect: frozenset[str] = frozenset()):
+def mask(
+    text: str,
+    ner: NER | None = None,
+    protect: frozenset[str] | None = None,
+):
+    if protect is None:
+        from .geo import TOWNS, protect_terms
+
+        protect = protect_terms(TOWNS)
     text = unicodedata.normalize("NFKC", text)
     text = "".join(c for c in text if unicodedata.category(c) != "Cf")
     risky = bool(risk.search(text))

@@ -6,6 +6,11 @@ const pick = (row: Row, lang: Locale) =>
 
 // Mirrors services/api/app/i18n.py CATEGORY_LABELS (C001-C030).
 export const categoryLabels: Record<string, Row> = {
+  water: ["Water supply", "पाणीपुरवठा", "जल आपूर्ति"],
+  other: ["Other civic issue", "इतर नागरी समस्या", "अन्य नागरिक समस्या"],
+  receipt: ["Digital receipt", "डिजिटल पावती", "डिजिटल रसीद"],
+  harassment: ["Harassment", "छळ", "उत्पीड़न"],
+  anonymous: ["Anonymous report", "निनावी तक्रार", "गुमनाम शिकायत"],
   C001: ["Potholes / damaged roads", "खड्डे / खराब रस्ते", "गड्ढे / खराब सड़कें"],
   C002: [
     "Footpath / sidewalk damage",

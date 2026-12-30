@@ -361,6 +361,56 @@ REPLIES: dict[str, dict[str, str]] = {
         "mr": "स्थानिक बातम्या आणि अद्यतने कोणत्या परिसरासाठी पाहू?",
         "hi": "स्थानीय समाचार और अपडेट किस क्षेत्र के लिए देखूँ?",
     },
+    "ask_zone_issues": {
+        "en": "Which area should I check issues reported by people for?",
+        "mr": "लोकांनी नोंदवलेल्या समस्या कोणत्या परिसरासाठी पाहू?",
+        "hi": "लोगों द्वारा दर्ज समस्याएँ किस क्षेत्र के लिए देखूँ?",
+    },
+    "help_menu": {
+        "en": 'I can help with 4 things:\n• Local news & updates — e.g. "Mahur news"\n• Issues reported by people — e.g. "Issues in Nanded"\n• Area status — e.g. "Kinwat status"\n• Report a problem — describe the issue, or upload a photo / drop a pin.',
+        "mr": 'मी ४ गोष्टींमध्ये मदत करू शकतो:\n• स्थानिक बातम्या व अद्यतने — उदा. "महूर बातम्या"\n• लोकांनी नोंदवलेल्या समस्या — उदा. "नांदेड लोकांच्या तक्रारी"\n• परिसर स्थिती — उदा. "किनवट स्थिती"\n• तक्रार नोंदवा — समस्या लिहा, किंवा फोटो अपलोड करा / पिन ठेवा.',
+        "hi": 'मैं 4 कामों में मदद कर सकता हूँ:\n• स्थानीय समाचार व अपडेट — जैसे "महूर समाचार"\n• लोगों की शिकायतें — जैसे "नांदेड़ में लोगों की शिकायतें"\n• क्षेत्र की स्थिति — जैसे "किनवट स्थिति"\n• शिकायत दर्ज करें — समस्या लिखें, या फ़ोटो अपलोड करें / पिन लगाएँ।',
+    },
+    "report_start": {
+        "en": "What happened, and where? Describe the problem or attach a photo.",
+        "mr": "नेमकं काय झालं आणि कुठे? समस्या सांगा किंवा फोटो जोडा.",
+        "hi": "क्या हुआ और कहाँ? समस्या बताएँ या फ़ोटो जोड़ें।",
+    },
+    "ask_description": {
+        "en": "What happened there? Please describe the issue you want to report.",
+        "mr": "तिथे नेमकं काय झालं? तुम्हाला कोणती समस्या नोंदवायची आहे?",
+        "hi": "वहाँ क्या हुआ? आप किस समस्या की शिकायत करना चाहते हैं?",
+    },
+    "photo_issue": {
+        "en": "Photo attached. What problem does it show?",
+        "mr": "फोटो जोडला आहे. त्यात कोणती समस्या दिसते?",
+        "hi": "फ़ोटो जुड़ गई है। इसमें क्या समस्या दिख रही है?",
+    },
+    "photo_pin": {
+        "en": "I placed the photo pin in {zone}. Please check the location.",
+        "mr": "फोटोच्या स्थानानुसार {zone} येथे पिन ठेवली आहे. ठिकाण तपासा.",
+        "hi": "फ़ोटो के स्थान के अनुसार {zone} में पिन लगाई है। जगह जाँच लें।",
+    },
+    "issues_zone_summary": {
+        "en": "Public issues reported by people in {zone}: {summary}. Only aggregated non-sensitive groups (k>=3) and verified updates are shown. You can open the Area Map or describe your own issue to report it.",
+        "mr": "{zone} मधील लोकांनी नोंदवलेल्या सार्वजनिक समस्या: {summary}. फक्त गोपनीय नसलेले समूह (किमान ३) आणि पडताळलेली अद्यतने दाखवली जातात. नकाशा उघडा किंवा तुमची समस्या लिहा.",
+        "hi": "{zone} में लोगों द्वारा दर्ज सार्वजनिक समस्याएँ: {summary}. केवल गैर-संवेदनशील समूह (न्यूनतम 3) और सत्यापित अपडेट दिखाए जाते हैं। नक्शा खोलें या अपनी समस्या लिखें।",
+    },
+    "issues_none": {
+        "en": "No public issue clusters (k>=3) or active verified updates in {zone} yet. Describe your issue to report it or check the Area Map.",
+        "mr": "{zone} मध्ये अद्याप सार्वजनिक समस्या समूह (किमान ३) किंवा सक्रिय पडताळलेली अद्यतने नाहीत. तक्रार नोंदवण्यासाठी समस्या सांगा किंवा नकाशा पहा.",
+        "hi": "{zone} में अभी कोई सार्वजनिक समस्या समूह (न्यूनतम 3) या सक्रिय सत्यापित अपडेट नहीं हैं। शिकायत दर्ज करने के लिए समस्या लिखें या नक्शा देखें।",
+    },
+    "issues_overview": {
+        "en": "Areas with active public reports / updates right now: {summary}. Name an area for details, or describe a problem to report it.",
+        "mr": "सध्या सक्रिय सार्वजनिक तक्रारी / अद्यतने असलेले परिसर: {summary}. तपशिलासाठी परिसराचे नाव सांगा, किंवा तक्रार नोंदवण्यासाठी समस्या लिहा.",
+        "hi": "अभी सक्रिय सार्वजनिक रिपोर्ट / अपडेट वाले क्षेत्र: {summary}. विवरण के लिए क्षेत्र का नाम बताएँ, या शिकायत दर्ज करने के लिए समस्या लिखें।",
+    },
+    "issues_overview_none": {
+        "en": "No public issue clusters (k>=3) or active advisories are open right now. Name an area to check or describe a problem to report it.",
+        "mr": "सध्या कोणतेही सार्वजनिक समस्या समूह (किमान ३) किंवा सक्रिय सूचना खुल्या नाहीत. तपासण्यासाठी परिसराचे नाव सांगा किंवा समस्या नोंदवा.",
+        "hi": "अभी कोई सार्वजनिक समस्या समूह (न्यूनतम 3) या सक्रिय सूचना खुली नहीं है। जाँचने के लिए क्षेत्र का नाम बताएँ या समस्या दर्ज करें।",
+    },
     "append_hint": {
         "en": "You can append a short masked observation to the existing report or advisory, or keep filing a separate complaint.",
         "mr": "तुम्ही विद्यमान तक्रारीत किंवा सल्ल्यात लहान लपवलेली नोंद जोडू शकता, किंवा स्वतंत्र तक्रार दाखल करू शकता.",
@@ -370,6 +420,16 @@ REPLIES: dict[str, dict[str, str]] = {
         "en": "Check the masked draft before confirming.",
         "mr": "पुष्टी करण्यापूर्वी मसुदा तपासा.",
         "hi": "पुष्टि से पहले मसौदा जाँचें।",
+    },
+    "from_photo": {
+        "en": "From your photo: {summary}",
+        "mr": "तुमच्या फोटोनुसार: {summary}",
+        "hi": "आपकी फ़ोटो के आधार पर: {summary}",
+    },
+    "from_photo_filled": {
+        "en": "I filled the draft from your photo.",
+        "mr": "तुमच्या फोटोवरून मसुदा भरला आहे.",
+        "hi": "आपकी फ़ोटो से मसौदा भर दिया है।",
     },
     "case_status": {
         "en": "Case {ref}: {state} · {dept}. Service deadline: {deadline}. Open the case card for the full timeline.",
@@ -445,6 +505,7 @@ REPLIES: dict[str, dict[str, str]] = {
 }
 
 PROMPT_KEYS = {
+    "description": "ask_description",
     "category": "ask_category",
     "zone": "ask_zone",
     "urgency": "ask_urgency",

@@ -8,6 +8,7 @@ export async function health(base: string) {
 import { useEffect, useState, useRef } from "react";
 export type Draft = {
   lang?: "en" | "mr" | "hi";
+  channel?: string;
   description: string;
   category: string;
   zone: string;
@@ -54,6 +55,7 @@ export type SlaAlert = {
   acknowledged: boolean;
 };
 export type Ticket = {
+  route_hint?: { category: string; department: string };
   completion_max_distance_m?: number;
   urgency?: string;
   oversight?: boolean;
@@ -73,6 +75,7 @@ export type Ticket = {
   incident?: string;
   restricted?: boolean;
   hidden?: boolean;
+  department?: string;
   confidence?: number;
   reason?: string;
   episode?: number;
@@ -192,6 +195,40 @@ export type Catalog = {
     hours: number;
     department: string;
   }[];
+};
+export type AdminStaff = {
+  account: string;
+  role: string;
+  dept: string | null;
+  zone: string | null;
+  open_cases: number;
+  active: boolean;
+};
+export type AdminOverview = {
+  pack: string;
+  generated_at: string;
+  totals: {
+    cases: number;
+    open: number;
+    overdue: number;
+    resolved: number;
+    closed: number;
+    restricted_total: number;
+    restricted_open: number;
+  };
+  by_state: Record<string, number>;
+  by_department: Record<string, number>;
+  by_zone: Record<string, number>;
+  departments: {
+    code: string;
+    zone: string;
+    categories: string[];
+    open_cases: number;
+  }[];
+  zones: string[];
+  staff: AdminStaff[];
+  staff_by_role: Record<string, number>;
+  advisories: { total: number; active: number; verified: number };
 };
 type Session = {
   account: string;
@@ -342,6 +379,10 @@ export type AnalyzedPhoto = {
   model?: string | null;
   risky?: boolean;
   suggestion: VisionSuggestion | null;
+  draft?: Chat;
+  missing?: string[];
+  prompt?: string | null;
+  matches?: MatchCandidate[];
 };
 export type ModelStatus = {
   vision_provider: string;
@@ -441,7 +482,7 @@ export function notificationKind(e: Activity) {
     case "message.delta":
       return e.payload.sender !== "citizen" ? "botReply" : null;
     case "case.message":
-      return ["officer", "reviewer", "supervisor", "staff"].includes(
+      return ["officer", "reviewer", "supervisor", "admin", "staff"].includes(
         e.payload.sender ?? "",
       )
         ? "replied"
@@ -613,6 +654,11 @@ export function fields(d: Partial<Draft>): Draft {
       : {}),
   };
 }
+function starter(text: string) {
+  return /^(?:(?:(?:(?:i |we )?(?:want to |need to |wanna |would like to )?(?:report(?:ing)?|file|submit|register|raise)|there is|i have)\s*)?(?:(?:one|a|an|my|this|the) )?(?:issue|problem|complaint|report|photo|image|picture))$|^(?:तक्रार|समस्या|शिकायत|एक समस्या|हा फोटो|यह फ़ोटो)(?: आहे| है)?$/iu.test(
+    text.trim().replace(/[.!?।]+$/, ""),
+  );
+}
 function suggestion(text: string, catalog?: Catalog) {
   // Use only an unambiguous match from the synchronized catalogue.
   const normalized = text.toLowerCase();
@@ -632,7 +678,7 @@ function suggestion(text: string, catalog?: Catalog) {
   );
   const category = matches.size === 1 ? Array.from(matches)[0] : "";
   return fields({
-    description: text,
+    description: starter(text) ? "" : text,
     category,
     zone: catalog?.items.find((i) =>
       text.toLowerCase().includes(i.zone.toLowerCase()),
@@ -793,7 +839,13 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
       request<Chat[]>("intake/sessions"),
       auth?.role === "local_leader"
         ? []
-        : request<Ticket[]>(staff ? "officer/queue" : "grievances"),
+        : request<Ticket[]>(
+            staff
+              ? auth.role === "district"
+                ? "officer/queue?live=true"
+                : "officer/queue"
+              : "grievances",
+          ),
       request<Catalog>("catalog"),
       staff ? [] : request<Follow[]>("following"),
     ]);
@@ -932,13 +984,36 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
       return;
     polling.current = true;
     try {
+      const hadEvents = cache.current.events.length > 0;
       const after = cache.current.events.at(-1)?.seq ?? 0;
-      const batch =
+      let batch =
         background && streamed.current.live
           ? []
           : await request<Activity[]>("events?after=" + after);
+      // Catch up a fresh installation or polling fallback quickly instead of
+      // lagging one 100-event page per poll interval.
+      let pageLength = batch.length;
+      for (let page = 1; page < 20 && pageLength === 100; page++) {
+        const cursor = batch.at(-1)?.seq ?? after;
+        if (cursor <= after) break;
+        const next = await request<Activity[]>("events?after=" + cursor);
+        if (!next.length) break;
+        batch = batch.concat(next);
+        pageLength = next.length;
+        if (user.current !== auth) return;
+      }
       if (user.current !== auth) return;
       merge(batch);
+      if (!hadEvents && batch.length) {
+        // A fresh device/session replaying history should not surface the
+        // entire back-catalogue of old replies as unread notifications.
+        const seen = { ...cache.current.readSeq };
+        for (const event of cache.current.events) {
+          if (event.chat && event.seq > (seen[event.chat] ?? 0))
+            seen[event.chat] = event.seq;
+        }
+        update({ readSeq: seen });
+      }
       const { dirty, region } = streamed.current;
       streamed.current.dirty = streamed.current.region = false;
       if (
@@ -1086,6 +1161,7 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
       draft: {
         ...d,
         missing: [
+          !d.description.trim() && "description",
           !d.category && "category",
           !d.zone && "zone",
           d.urgency === "unknown" && "urgency",
@@ -1102,7 +1178,28 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
       if (!online) {
         if (pending.some((p) => p.op.local === chat))
           throw Error("Start a new chat while this draft is pending");
-        localDraft(suggestion(text, catalog));
+        const next = suggestion(text, catalog);
+        const base = isLocal && current ? fields(current.draft) : undefined;
+        if (next.zone?.toLowerCase() === text.trim().toLowerCase())
+          next.description = "";
+        const count = /^[1-9]\d{0,5}$/.test(text.trim()) ? Number(text) : null;
+        const merged = base
+          ? {
+              ...base,
+              description: [
+                starter(base.description) ? "" : base.description,
+                count ? "" : next.description,
+              ]
+                .filter(Boolean)
+                .join("\n")
+                .slice(0, 2000),
+              affected: count ?? base.affected,
+              category: base.category || next.category,
+              zone: base.zone || next.zone,
+              lang: current?.draft.lang,
+            }
+          : next;
+        localDraft(merged);
         type("");
         return;
       }
@@ -1319,6 +1416,7 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     );
   }
   function voice(file: Blob) {
+    let ok = false;
     return run(async () => {
       const id = await session();
       const heard = await transcribeVoice(file, id);
@@ -1330,29 +1428,56 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
         hint === "mr" || hint === "hi" || hint === "en" ? hint : undefined,
       );
       update({ audio: undefined });
-    });
+      ok = true;
+    }).then(() => ok);
   }
   async function upload(
     base64: string,
     digest: string,
     mime: string,
     size: number,
+    lang?: Draft["lang"],
+    photo_gps?: { lat: number; lon: number },
   ) {
     if (isLocal) throw Error("Sync this draft before uploading evidence");
     const id = await session();
     let offset = 0;
-    let done: { id: string; offset: number; complete: boolean } | undefined;
+    type Receipt = {
+      id: string;
+      offset: number;
+      complete: boolean;
+      draft?: Chat;
+      geotag?: { lat: number; lon: number; zone: string } | null;
+    };
+    let done: Receipt | undefined;
     while (offset < size) {
       const chunk = base64.slice((offset / 3) * 4, (offset / 3) * 4 + 256000);
-      done = await request<{ id: string; offset: number; complete: boolean }>(
+      done = await request<Receipt>(
         "intake/sessions/" + id + "/evidence",
-        { digest, size, offset, mime, data: chunk, consent: true },
+        {
+          digest,
+          size,
+          offset,
+          mime,
+          data: chunk,
+          consent: true,
+          lang,
+          photo_gps,
+        },
         "PUT",
       );
       if (done.offset <= offset) throw Error("Upload stalled");
       offset = done.offset;
     }
-    if (!done) throw Error("Upload empty");
+    if (!done?.complete) throw Error("Upload incomplete");
+    const saved = done.draft;
+    if (saved)
+      setRemote((previous) =>
+        previous.some((h) => h.chat === id && h.version > saved.version)
+          ? previous
+          : [saved, ...previous.filter((h) => h.chat !== id)],
+      );
+    else await refresh();
     await sync();
     return { ...done, chat: id };
   }
@@ -1405,7 +1530,23 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
   }
   return {
     auth,
-    history,
+    history: history.filter(
+      (h) =>
+        h.chat === chat ||
+        local.includes(h) ||
+        cases.some((r) => r.chat === h.chat) ||
+        h.draft.zone ||
+        h.draft.category ||
+        (h.draft.description && !starter(h.draft.description)) ||
+        events.some(
+          (e) =>
+            e.chat === h.chat &&
+            (e.kind === "evidence" ||
+              e.kind === "region_status" ||
+              (e.kind === "message.delta" &&
+                !["report", "rules-v1"].includes(e.payload.mode ?? ""))),
+        ),
+    ),
     chat,
     select,
     markRead,
@@ -1423,6 +1564,14 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     run,
     current,
     ticket,
+    transfer: (r: Ticket, department: string, category: string) =>
+      request<Ticket>("admin/cases/" + r.ref + "/transfer", {
+        version: r.version,
+        operation: uuid(),
+        confirm: true,
+        department,
+        category,
+      }),
     send: () => sendText(text),
     sendText,
     answerChip,
@@ -1540,15 +1689,26 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
           (source ? "&source_kind=" + encodeURIComponent(source) : "") +
           (category ? "&category=" + encodeURIComponent(category) : ""),
       ),
-    analyzePhoto: (chatId: string, uploadId: string) =>
-      request<AnalyzedPhoto>(
-        "intake/sessions/" +
-          encodeURIComponent(chatId) +
-          "/evidence/" +
-          encodeURIComponent(uploadId) +
-          "/analyze",
-        { consent: true },
-      ),
+    analyzePhoto: async (chatId: string, uploadId: string) => {
+      try {
+        return await request<AnalyzedPhoto>(
+          "intake/sessions/" +
+            encodeURIComponent(chatId) +
+            "/evidence/" +
+            encodeURIComponent(uploadId) +
+            "/analyze",
+          { consent: true },
+        );
+      } finally {
+        if (auth === user.current)
+          void fetch(base + "/health/models")
+            .then((r) => (r.ok ? r.json() : null))
+            .then((m) => {
+              if (m && auth === user.current) update({ models: m });
+            })
+            .catch(() => {});
+      }
+    },
     thumbnail:
       thumbnail?.id === snapshot.vision?.upload ? thumbnail?.uri : undefined,
     setThumbnail,
@@ -1739,7 +1899,7 @@ export function useTracker(c: Client, ref: string, version?: number) {
     return () => {
       active = false;
     };
-  }, [ref, version, c.online, latest]);
+  }, [ref, version, c.online, c.stamp, latest]);
   return { steps: timeline?.ref === ref ? timeline.rows : [], error };
 }
 export const radarPalette = {
@@ -1806,16 +1966,24 @@ export function useDelay(c: Client, r: Ticket) {
   };
 }
 
-export function useQueue(c: Client) {
+export type QueueScope = {
+  department?: string;
+  zone?: string;
+};
+
+export function useQueue(c: Client, scope?: QueueScope) {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
   useEffect(() => {
     setSearch("");
     setFilter("all");
-  }, [c.auth?.account]);
+    setUrgency("");
+  }, [c.auth?.account, scope?.department, scope?.zone]);
   const groups = [
     "all",
     "open",
+    "assigned",
+    "inReview",
     "working",
     "delayed",
     "waiting",
@@ -1828,32 +1996,47 @@ export function useQueue(c: Client) {
         ? "waiting"
         : r.state === "IN_PROGRESS"
           ? "working"
-          : "open";
+          : r.state === "ASSIGNED"
+            ? "assigned"
+            : r.state === "SUBMITTED"
+              ? "open"
+              : "inReview";
   const query = search.trim().toLowerCase();
   const labels = new Map(
     query ? c.catalog?.items.map((i) => [i.code, i.label]) : [],
   );
   const [urgency, setUrgency] = useState("");
-  const matches = c.cases
-    .filter(
-      (r) =>
-        (!r.restricted || c.auth?.role === "reviewer") &&
-        (!urgency || r.urgency === urgency),
-    )
+  const scoped = c.cases.filter(
+    (r) =>
+      (!r.restricted || c.auth?.role === "reviewer") &&
+      (!scope?.department || r.department === scope.department) &&
+      (!scope?.zone || r.zone === scope.zone),
+  );
+  const matches = scoped
+    .filter((r) => !urgency || r.urgency === urgency)
     .filter(
       (r) =>
         !query ||
-        [r.ref, r.category, r.zone, labels.get(r.category), r.description]
+        [
+          r.ref,
+          r.category,
+          r.zone,
+          r.location?.locality,
+          labels.get(r.category),
+          r.description,
+        ]
           .join(" ")
           .toLowerCase()
           .includes(query),
     );
   const includes = (r: Ticket, key: string) =>
-    key === "delayed"
-      ? !["RESOLVED", "CLOSED"].includes(r.state) &&
-        ((!!r.sla && r.sla.step !== "pre_breach") ||
-          Date.parse(r.deadline) < Date.now())
-      : key === "all" || state(r) === key;
+    key === "active"
+      ? !["RESOLVED", "CLOSED"].includes(r.state)
+      : key === "delayed"
+        ? !["RESOLVED", "CLOSED"].includes(r.state) &&
+          ((!!r.sla && r.sla.step !== "pre_breach") ||
+            Date.parse(r.deadline) < Date.now())
+        : key === "all" || state(r) === key;
   const rows = matches.filter((r) => includes(r, filter));
   // Show the most urgent escalation first, preserving priority within each level.
   rows.sort(
@@ -1861,7 +2044,14 @@ export function useQueue(c: Client) {
       (b.sla ? slaSteps.indexOf(b.sla.step) : -1) -
       (a.sla ? slaSteps.indexOf(a.sla.step) : -1),
   );
-  const order = { open: 0, working: 0, waiting: 1, closed: 2 };
+  const order = {
+    open: 0,
+    assigned: 0,
+    inReview: 0,
+    working: 0,
+    waiting: 1,
+    closed: 2,
+  };
   if (filter === "all") rows.sort((a, b) => order[state(a)] - order[state(b)]);
   const tabs = groups.map((key) => ({
     key,
@@ -1871,6 +2061,7 @@ export function useQueue(c: Client) {
         : matches.filter((r) => includes(r, key)).length,
   }));
   return {
+    scoped,
     urgency,
     setUrgency,
     search,
@@ -1882,6 +2073,97 @@ export function useQueue(c: Client) {
   };
 }
 
+export function useAdminOverview(c: Client, enabled = true) {
+  const [snapshot, set] = useState<{ account: string; data: AdminOverview }>();
+  const [failed, fail] = useState(false);
+  const [attempt, retry] = useState(0);
+  const account = enabled && c.auth?.role === "admin" ? c.auth.account : "";
+  useEffect(() => {
+    if (!account) {
+      set(undefined);
+      fail(false);
+      return;
+    }
+    let live = true;
+    c.request<AdminOverview>("admin/overview")
+      .then((data) => {
+        if (!data.departments.every((route) => Array.isArray(route.categories)))
+          throw Error("Update the admin API");
+        if (live) {
+          set({ account, data });
+          fail(false);
+        }
+      })
+      .catch(() => {
+        if (live) fail(true);
+      });
+    return () => {
+      live = false;
+    };
+  }, [account, c.stamp, attempt, c.online]);
+  const data =
+    snapshot?.account === account && snapshot.data.pack === c.catalog?.pack
+      ? snapshot.data
+      : undefined;
+  return { data, failed, retry: () => retry((n) => n + 1) };
+}
+
+export function useCaseTransfer(
+  c: Client,
+  r: Ticket,
+  data: AdminOverview,
+  onSent: (department: string) => void,
+) {
+  const [department, select] = useState("");
+  const [category, choose] = useState("");
+  const routes = data.departments.filter(
+    (route) =>
+      route.zone === r.zone &&
+      route.categories.some((code) => code !== r.category),
+  );
+  const categories =
+    routes
+      .find((route) => route.code === department)
+      ?.categories.filter((code) => code !== r.category) ?? [];
+  const team = data.staff.filter(
+    (p) =>
+      p.dept === department &&
+      p.zone === r.zone &&
+      ["officer", "supervisor", "reviewer"].includes(p.role),
+  );
+  const valid =
+    categories.includes(category) &&
+    !c.busy &&
+    c.online &&
+    c.auth?.role === "admin";
+  return {
+    department,
+    category,
+    routes,
+    categories,
+    team,
+    valid,
+    setDepartment: (code: string) => {
+      select(code);
+      choose("");
+    },
+    setCategory: choose,
+    useHint: () => {
+      if (r.route_hint) {
+        select(r.route_hint.department);
+        choose(r.route_hint.category);
+      }
+    },
+    submit: () => {
+      if (valid)
+        void c.run(async () => {
+          await c.transfer(r, department, category);
+          onSent(department);
+          await c.refresh();
+        });
+    },
+  };
+}
 // Keep private photos in component memory only. Ignore stale results on case changes.
 export function useProof(c: Client, r?: Ticket) {
   const [attempt, retry] = useState(0);
@@ -2083,3 +2365,52 @@ export function useNews(
     next: () => page(offset + 20),
   };
 }
+
+export function useAdminWorkspace(c: Client) {
+  const admin = c.auth?.role === "admin";
+  const overview = useAdminOverview(c, admin);
+  const [dept, department] = useState(""),
+    [zone, area] = useState(""),
+    [role, group] = useState("");
+  const [notice, notify] = useState<{ ref: string; dept: string }>();
+  const [teamOpen, open] = useState(false);
+  const [expanded, expand] = useState(false);
+  function enter(code: string, place = zone) {
+    expand(false);
+    department(code);
+    area(place);
+    group("");
+    open(false);
+    notify(undefined);
+  }
+  useEffect(() => {
+    enter("", "");
+  }, [c.auth?.account, c.catalog?.pack]);
+  return {
+    ...overview,
+    dept,
+    zone,
+    role,
+    teamOpen,
+    expanded,
+    toggleCards: () => expand(!expanded),
+    notice,
+    enter,
+    scope: admin
+      ? { department: dept || undefined, zone: zone || undefined }
+      : undefined,
+    selectRole: (key: string) => {
+      group(key);
+      open(true);
+    },
+    toggleTeam: () => {
+      group("");
+      open(!teamOpen);
+    },
+    sent: (ref: string, code: string) => {
+      enter(code);
+      notify({ ref, dept: code });
+    },
+  };
+}
+export type AdminWorkspace = ReturnType<typeof useAdminWorkspace>;

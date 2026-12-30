@@ -117,6 +117,32 @@ try {
     });
     assert.equal(res.status, status);
   }
+  // No-JS form fallback from the localhost alias redirects back to the page.
+  const formReply = await fetch(base + "/contact", {
+    method: "POST",
+    redirect: "manual",
+    headers: {
+      origin: "http://localhost:" + new URL(base).port,
+      "content-type": "application/x-www-form-urlencoded",
+      accept: "text/html",
+      "sec-fetch-site": "same-origin",
+    },
+    body: new URLSearchParams({
+      email: "form@example.invalid",
+      topic: "feedback",
+      message: "Fallback form message should reach the inbox.",
+    }),
+  });
+  assert.equal(formReply.status, 303);
+  assert.match(formReply.headers.get("location"), /^\/\?sent=/);
+  const inbox = new DatabaseSync(dbPath, { readOnly: true });
+  assert.equal(
+    inbox
+      .prepare("select count(*) as n from messages where email = ?")
+      .get("form@example.invalid").n,
+    1,
+  );
+  inbox.close();
   await page.click("#menu");
   await page.click(".mobile-web");
   await page.locator("input[type=password]").first().waitFor();
@@ -164,13 +190,20 @@ try {
     await page.fill("#composer", "No water supply in Nanded");
     await page.click(".send");
     await page.locator(".quickChips button").first().waitFor();
-    const draft = page.locator(".draftToggle");
+    const draft = page.locator(".narrowDraft .draftCard");
     await draft.waitFor();
-    assert.equal(await page.locator(".draftFields").isVisible(), false);
-    await draft.click();
-    await page.locator(".draftFields textarea").waitFor();
-    await draft.click();
-    assert.equal(await page.locator(".draftFields").isVisible(), false);
+    assert.equal(await page.locator("dialog .draftFields").count(), 0);
+    await draft.locator("button").first().click();
+    await page.locator("dialog .draftFields textarea").waitFor();
+    assert.ok(
+      await page
+        .locator("dialog")
+        .evaluate((el) => el.scrollWidth <= el.clientWidth),
+    );
+    await page.keyboard.press("Escape");
+    await page.locator("dialog .draftFields textarea").waitFor({
+      state: "detached",
+    });
   }
   assert.deepEqual(errors, []);
   console.log(

@@ -2,6 +2,7 @@ import asyncio
 import base64
 import hashlib
 import io
+import logging
 import os
 from datetime import datetime
 from typing import Literal
@@ -13,9 +14,12 @@ from pydantic import Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from . import vision
+from . import i18n, vision
+from . import matches as matches_module
+from . import urgency as triage
 from .actions import resolution, status
-from .api import AUTH, DB, authorized
+from .api import AUTH, DB, authorized, catalog
+from .chat import affected_count
 from .db import Audit, Case, Chat, Support, Upload, User, sessions
 from .domain import (
     Confirm,
@@ -26,6 +30,7 @@ from .domain import (
     edit,
     emit,
     fingerprint,
+    intake_context,
     owned,
     pack_zones,
     previous,
@@ -34,10 +39,12 @@ from .domain import (
     snapshot,
     submit,
 )
-from .geo import protect_terms
+from .geo import nearest_zone, protect_terms, valid_pin, zones_in_text
+from .intake_text import needs_issue
 from .privacy import mask, seal, unseal
 
 router = APIRouter(prefix="/api/v1")
+log = logging.getLogger("civic.sync")
 
 
 class Push(Confirm):
@@ -79,13 +86,95 @@ async def push(body: Push, db=DB, u=AUTH):
         raise HTTPException(409, "conflict, retry") from None
 
 
+class PhotoCoordinates(Input):
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+
+
 class Chunk(Input):
+    photo_gps: PhotoCoordinates | None = None
+    lang: Literal["en", "mr", "hi"] | None = None
     digest: str = Field(pattern="^[a-f0-9]{64}$")
     size: int = Field(gt=0, le=5000000)
     offset: int = Field(ge=0)
     data: str = Field(max_length=360000)
     mime: Literal["image/jpeg", "image/png"]
     consent: Literal[True]
+
+
+def photo_coordinates(im):
+    """Read GPS before JPEG re-encoding. Ignore absent, corrupt or non-local GPS."""
+    try:
+        gps = im.getexif().get_ifd(34853)
+
+        def coordinate(key, hemispheres):
+            ref = gps[key]
+            if isinstance(ref, bytes):
+                ref = ref.decode("ascii").rstrip("\x00")
+            degrees, minutes, seconds = map(float, gps[key + 1])
+            if ref not in hemispheres or not (
+                0 <= degrees <= 180 and 0 <= minutes < 60 and 0 <= seconds < 60
+            ):
+                raise ValueError
+            return (degrees + minutes / 60 + seconds / 3600) * (
+                1 if ref == hemispheres[0] else -1
+            )
+
+        lat, lon = coordinate(1, ("N", "S")), coordinate(3, ("E", "W"))
+        if valid_pin(lat, lon):
+            return round(lat, 6), round(lon, 6)
+    except Exception:
+        # Corrupt optional metadata must not prevent a valid private attachment.
+        return None
+
+
+async def attach_to_draft(db, chat, coords, language):
+    data = dict(chat.draft)
+    lang = language or data.get("lang") or "en"
+    zones = await pack_zones(db, chat.pack)
+    prompt = []
+    if coords and data.get("lat") is None and not data.get("risk"):
+        zone = nearest_zone(*coords, zones)
+        if zone and (not data.get("zone") or data["zone"] == zone):
+            data.update(
+                lat=coords[0], lon=coords[1], zone=zone, location_precision="gps"
+            )
+            prompt.append(i18n.t("photo_pin", lang, zone=zone))
+    if needs_issue(data.get("description"), zones):
+        data["description"] = ""
+        prompt.append(i18n.t("photo_issue", lang))
+    if prompt:
+        data["lang"] = lang
+        data["missing"] = [
+            key
+            for key in ("description", "category", "zone", "affected")
+            if not data.get(key)
+        ]
+        if data != chat.draft:
+            # Only a changed location or previously saved draft needs a new version.
+            if chat.version or data.get("lat") is not None:
+                chat.version += 1
+            chat.draft = data
+            await emit(db, chat, "draft", snapshot(chat))
+        await emit(
+            db,
+            chat,
+            "message.delta",
+            dict(text=" ".join(prompt), mode="photo", lang=lang),
+        )
+
+
+def upload_receipt(row, chat):
+    result = dict(id=row.id, offset=row.offset, complete=row.complete)
+    if row.complete:
+        data = chat.draft
+        result["draft"] = snapshot(chat)
+        result["geotag"] = (
+            {key: data[key] for key in ("lat", "lon", "zone")}
+            if data.get("lat") is not None and not data.get("risk")
+            else None
+        )
+    return result
 
 
 @router.put("/intake/sessions/{id}/evidence")
@@ -140,6 +229,7 @@ async def upload(id: str, body: Chunk, db=DB, u=AUTH):
                     ):
                         raise ValueError
                     im.load()
+                    coords = photo_coordinates(im)
                     out = io.BytesIO()
                     im.convert("RGB").save(out, "JPEG", quality=85)
                     raw = out.getvalue()
@@ -160,8 +250,13 @@ async def upload(id: str, body: Chunk, db=DB, u=AUTH):
                 )
             )
             await emit(db, chat, "evidence", dict(id=row.id, verified=False))
+            # Expo can return GPS separately when re-encoding a picked photo.
+            gps = body.photo_gps
+            if not coords and gps and valid_pin(gps.lat, gps.lon):
+                coords = (round(gps.lat, 6), round(gps.lon, 6))
+            await attach_to_draft(db, chat, coords, body.lang)
         row.encrypted = seal(raw, scope)
-    return dict(id=row.id, offset=row.offset, complete=row.complete)
+    return upload_receipt(row, chat)
 
 
 @router.get("/officer/{ref}/evidence")
@@ -214,7 +309,10 @@ class Analyze(Input):
     consent: Literal[True]
 
 
-async def restrict_photo(db, chat):
+_URGENCY_RANK = {"low": 0, "normal": 1, "high": 2}
+
+
+async def restrict_photo(db, chat, *, emit_draft: bool = True):
     """Submission may have committed while cloud analysis was in flight."""
     case = await db.scalar(select(Case).where(Case.chat == chat.id).with_for_update())
     if case and not case.restricted:
@@ -224,8 +322,211 @@ async def restrict_photo(db, chat):
         await status(db, case, "HUMAN_REVIEW")
     if not chat.draft.get("risk"):
         chat.draft = dict(chat.draft, risk=True)
+        if emit_draft:
+            chat.version += 1
+            await emit(db, chat, "draft", snapshot(chat))
+
+
+def _photo_preface(lang: str, summary: str, filled: bool) -> str:
+    if summary:
+        short = summary[:140].rstrip()
+        if len(summary) > 140:
+            short = short.rsplit(" ", 1)[0] if " " in short else short
+            short = short.rstrip(".,;: ") + "..."
+        elif short[-1:] not in (".", "?", "!", "।"):
+            short += "."
+        return i18n.t("from_photo", lang, summary=short)
+    if filled:
+        return i18n.t("from_photo_filled", lang)
+    return ""
+
+
+async def _apply_vision_to_draft(db, u, chat, provider, clean, labels):
+    """Autofill only empty draft slots from masked photo analysis, then ask for what is missing."""
+    existing = dict(chat.draft or {})
+    cat_data = await catalog(db, u)
+    codes = {i["code"] for i in cat_data["items"]}
+    zones = {i["zone"] for i in cat_data["items"]}
+    summary = (clean.get("summary") or "").strip()
+    extracted = (clean.get("extracted_text") or "").strip()
+    lang = existing.get("lang") or i18n.detect_lang(extracted or summary, fallback="en")
+    risk = bool(existing.get("risk") or clean.get("risky"))
+
+    existing_desc = str(existing.get("description") or "").strip()
+    description = existing.get("description") or ""
+    filled_desc = False
+    if len(existing_desc) < 2 or needs_issue(existing_desc, zones):
+        description = ""
+        candidate_desc = (
+            summary[:2000]
+            if len(summary) >= 2
+            else extracted[:500]
+            if len(extracted) >= 2
+            else ""
+        )
+        if candidate_desc and not needs_issue(candidate_desc, zones):
+            description = candidate_desc
+            filled_desc = True
+
+    category = existing.get("category") or ""
+    filled_cat = False
+    suggested = clean.get("suggested_category") or ""
+    if not category and suggested in labels and suggested in codes:
+        category = suggested
+        filled_cat = True
+
+    zone = existing.get("zone") or ""
+    filled_zone = False
+    if not zone:
+        found = zones_in_text(f"{extracted} {summary}", zones)
+        if len(found) == 1:
+            zone = next(iter(found))
+            filled_zone = True
+
+    affected = existing.get("affected")
+    filled_affected = False
+    if not affected:
+        parsed_affected = affected_count(extracted) or affected_count(summary)
+        if parsed_affected:
+            affected = parsed_affected
+            filled_affected = True
+
+    missing = [
+        k
+        for k, v in [
+            ("description", description),
+            ("category", category),
+            ("zone", zone),
+            ("affected", affected),
+        ]
+        if not v
+    ]
+    if not missing and not any(
+        i["code"] == category and i["zone"] == zone for i in cat_data["items"]
+    ):
+        missing = ["zone"]
+
+    existing_urgency = existing.get("urgency")
+    explicit_urgency = (
+        existing_urgency in _URGENCY_RANK and "urgency_estimate" not in existing
+    )
+    urgency = existing_urgency or "unknown"
+    estimate = None
+    hint = (
+        clean.get("urgency_hint")
+        if clean.get("urgency_hint") in _URGENCY_RANK
+        else None
+    )
+    if not explicit_urgency:
+        triage_desc = " ".join(
+            part
+            for part in (description, " ".join(clean.get("hazard_flags") or []))
+            if part
+        ).strip()
+        if len(triage_desc) >= 2:
+            triage_draft = Draft(
+                description=triage_desc[:2000],
+                category=category if category in codes else "",
+                zone=zone,
+                urgency="unknown",
+                affected=affected,
+                version=chat.version,
+                lat=existing.get("lat"),
+                lon=existing.get("lon"),
+                locality=existing.get("locality"),
+                location_precision=existing.get("location_precision"),
+            )
+            est_level, est_meta = await triage.estimate(
+                db, cat_data["pack"], triage_draft, risk
+            )
+            factors = list(est_meta["factors"])
+            if hint:
+                if _URGENCY_RANK[hint] > _URGENCY_RANK[est_level]:
+                    urgency = hint
+                else:
+                    urgency = est_level
+                if "photo" not in factors:
+                    factors.append("photo")
+            else:
+                urgency = est_level
+            estimate = dict(source=est_meta["source"], factors=factors)
+        elif hint:
+            urgency = hint
+            estimate = dict(source="vision", factors=["photo"])
+
+    filled_any = filled_desc or filled_cat or filled_zone or filled_affected
+    has_desc = len(str(description).strip()) >= 2
+    if not missing and has_desc:
+        chat.draft = dict(chat.draft, risk=risk, lang=lang)
+        d = Draft(
+            description=str(description)[:2000],
+            category=category,
+            zone=zone,
+            urgency=urgency,
+            affected=affected,
+            version=chat.version,
+            lat=existing.get("lat"),
+            lon=existing.get("lon"),
+            locality=existing.get("locality"),
+            location_precision=existing.get("location_precision"),
+        )
+        await edit(db, u, chat, d, estimate=estimate)
+    else:
         chat.version += 1
+        chat.pack = cat_data["pack"]
+        draft = dict(
+            description=str(description)[:2000],
+            category=category if category in codes else "",
+            zone=zone,
+            urgency=urgency,
+            affected=affected,
+            lat=existing.get("lat"),
+            lon=existing.get("lon"),
+            locality=existing.get("locality"),
+            location_precision=existing.get("location_precision"),
+            **intake_context(existing, private=True),
+            risk=risk,
+            entities=list(existing.get("entities") or []),
+            missing=missing,
+            lang=lang,
+            confidence=0,
+        )
+        if estimate:
+            draft["urgency_estimate"] = estimate
+        chat.draft = draft
         await emit(db, chat, "draft", snapshot(chat))
+
+    candidates = []
+    if not risk and category and zone:
+        try:
+            candidates = await matches_module.candidates(db, u, chat)
+        except Exception:
+            candidates = []
+        if candidates:
+            payload = dict(chat=chat.id, version=chat.version, matches=candidates)
+            await emit(db, chat, "join_matches", payload)
+            await emit(db, chat, "match_candidates", payload)
+
+    if not has_desc and not any((category, zone, affected)):
+        follow_up = i18n.t("fallback", lang)
+    else:
+        question = i18n.t(
+            i18n.PROMPT_KEYS[missing[0]] if missing else "check_draft", lang
+        )
+        preface = _photo_preface(lang, summary, filled_any)
+        follow_up = f"{preface} {question}".strip()
+    await emit(
+        db,
+        chat,
+        "message.delta",
+        dict(text=follow_up, mode="vision", lang=lang, provider=provider),
+    )
+    return dict(
+        draft=snapshot(chat),
+        missing=missing,
+        prompt=follow_up,
+        matches=candidates,
+    )
 
 
 @router.post("/intake/sessions/{id}/evidence/{upload}/ocr")
@@ -316,7 +617,7 @@ async def analyze_evidence(id: str, upload: str, body: Analyze, u=AUTH, auth_db=
         require(row.complete, 409, "upload incomplete")
         if row.analysis is not None:
             saved = dict(row.analysis)
-            return dict(id=row.id, cached=True, **saved)
+            return dict(id=row.id, cached=True, **saved, draft=snapshot(chat))
         if provider == "off":
             return dict(id=row.id, provider="off", cached=False, suggestion=None)
         scope = id + row.digest
@@ -327,6 +628,15 @@ async def analyze_evidence(id: str, upload: str, body: Analyze, u=AUTH, auth_db=
             if provider == "gemini"
             else "ocr.space-engine-2"
         )
+        # Reserve the attempt durably before releasing the transaction. The
+        # lock serializes the budget across users, workers and simultaneous retries.
+        if provider == "gemini":
+            await vision.lock_budget(db)
+            require(
+                await vision.remaining(db) > 0,
+                429,
+                "Photo analysis limit reached. Your attachment is saved.",
+            )
         # Audit the intent before anything leaves the process.
         db.add(
             Audit(
@@ -350,8 +660,10 @@ async def analyze_evidence(id: str, upload: str, body: Analyze, u=AUTH, auth_db=
             result = await vision.analyze(provider, blob, labels)
             clean = vision.sanitize_analysis(result, labels)
     except vision.VisionError as exc:
+        log.warning("photo analysis failed provider=%s code=%s", provider, exc.code)
         raise HTTPException(502, "Photo analysis failed: " + exc.code) from None
     except Exception:
+        log.exception("photo analysis failed provider=%s unexpected", provider)
         raise HTTPException(502, "Photo analysis failed") from None
     stored = dict(
         provider=result["provider"],
@@ -369,10 +681,15 @@ async def analyze_evidence(id: str, upload: str, body: Analyze, u=AUTH, auth_db=
         require(row and chat and chat.owner == u.id, 409)
         if row.analysis is not None:
             saved = dict(row.analysis)
-            return dict(id=row.id, cached=True, **saved)
+            return dict(id=row.id, cached=True, **saved, draft=snapshot(chat))
         row.analysis = stored
+        has_case = bool(await db.scalar(select(Case.id).where(Case.chat == id)))
+        has_support = bool(
+            await db.scalar(select(Support.id).where(Support.chat == id))
+        )
+        finalized = has_case or has_support
         if clean["risky"]:
-            await restrict_photo(db, chat)
+            await restrict_photo(db, chat, emit_draft=finalized)
         db.add(
             Audit(
                 actor="AI_SYSTEM",
@@ -395,4 +712,9 @@ async def analyze_evidence(id: str, upload: str, body: Analyze, u=AUTH, auth_db=
             "vision.suggestion",
             dict(id=row.id, provider=provider, model=result["model"], **clean),
         )
-    return dict(id=upload, cached=False, **stored)
+        applied = {}
+        if not finalized:
+            applied = await _apply_vision_to_draft(
+                db, u, chat, result["provider"], clean, labels
+            )
+    return dict(id=upload, cached=False, **stored, **applied)

@@ -3,7 +3,6 @@ import type { Client, Ticket, RegionDetail } from "@civic/contracts";
 import {
   chartText,
   distribution,
-  exampleGroups,
   queueView,
   talukaName,
   type Group,
@@ -86,22 +85,13 @@ export function AreaChart({
   lang: Locale;
 }) {
   const t = chartText(lang);
-  const sample =
-    !detail.clusters.length && detail.data_origin === "SYNTHETIC_DEMO";
-  const groups = sample ? exampleGroups(detail.zone) : detail.clusters;
+  const groups = detail.clusters;
   if (!groups.length) return null;
   return (
     <section className="reportChart">
       <h4>{t("title")}</h4>
-      <small className={sample ? "sampleChartLabel" : "muted"}>
-        {t(sample ? "sample" : "live")}
-      </small>
-      <Ring
-        key={detail.zone + sample}
-        groups={groups}
-        lang={lang}
-        sample={sample}
-      />
+      <small className="muted">{t("live")}</small>
+      <Ring key={detail.zone} groups={groups} lang={lang} />
     </section>
   );
 }

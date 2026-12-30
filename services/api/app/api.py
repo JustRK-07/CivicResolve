@@ -44,8 +44,9 @@ from .domain import (
     submit,
     view,
 )
+from .geo import snap_pin
 from .importer import DEMO_ACCOUNTS
-from .lexicon import aliases
+from .lexicon import aliases, suggest
 from .privacy import unseal
 
 router = APIRouter(prefix="/api/v1")
@@ -236,8 +237,9 @@ async def track(ref: str, db=DB, u=AUTH):
 
 
 @router.get("/officer/queue")
-async def queue(db=DB, u=AUTH):
+async def queue(db=DB, u=AUTH, live: bool = False):
     if u.role in sla.OVERSIGHT:
+        district_map = live and u.role == "district"
         query = (
             select(Case, Department)
             .join(Category, Case.category == Category.id)
@@ -248,45 +250,77 @@ async def queue(db=DB, u=AUTH):
                 ~Category.hidden,
                 ~Category.sensitive,
                 Case.state.notin_(["RESOLVED", "CLOSED"]),
+            )
+        )
+        if not district_map:
+            query = query.where(
                 select(Action.id)
                 .where(Action.ref == Case.id, Action.kind == "department_escalation")
                 .exists(),
             )
-        )
         if u.role == "department_head":
             query = query.where(Department.code == u.dept)
         items = (await db.execute(query)).all()
         alerts = await sla.summaries(db, [c for c, _ in items])
+
+        def district_location(c):
+            if not district_map or c.lat is None or c.lon is None:
+                return None
+            lat, lon = snap_pin(c.lat, c.lon)
+            return dict(lat=lat, lon=lon, precision="snapped", locality=None)
+
         return [
             dict(
                 ref=c.id,
                 state=c.state,
+                urgency=c.details.get("urgency", "unknown"),
+                location=district_location(c),
                 zone=d.zone,
-                category=c.details["category"],
+                department=d.code,
+                category=c.details.get("category"),
                 version=c.version,
                 deadline=utc(c.deadline),
                 episode=c.episode,
-                sla=alerts[c.id],
+                sla=alerts.get(c.id)
+                if sla.oversight_allowed(u, c, d, alerts.get(c.id))
+                else None,
                 oversight=True,
             )
             for c, d in items
-            if sla.oversight_allowed(u, c, d, alerts.get(c.id))
+            if district_map or sla.oversight_allowed(u, c, d, alerts.get(c.id))
         ]
-    require(u.role in ("officer", "reviewer", "supervisor"))
-    rows = await db.execute(
+    admin = u.role == "admin"
+    require(admin or u.role in ("officer", "reviewer", "supervisor"))
+    query = (
         select(Case, Department, Category)
         .join(Category, Case.category == Category.id)
         .join(Department, Category.department == Department.id)
         .where(
-            Department.zone == u.zone,
-            Department.code == u.dept,
             Department.pack == await current(db),
+            Case.pack == await current(db),
         )
     )
-    rows = rows.all()
-    permitted = [c.id for c, d, _ in rows if can_review(u, c, d)]
-    alerts = await sla.summaries(db, [c for c, _, _ in rows if c.id in permitted])
-    permitted_chats = [c.chat for c, d, _ in rows if c.id in set(permitted)]
+    if admin:
+        query = query.where(
+            ~Case.restricted,
+            ~Category.hidden,
+            ~Category.sensitive,
+        )
+    else:
+        query = query.where(
+            Department.zone == u.zone,
+            Department.code == u.dept,
+        )
+    rows = (await db.execute(query)).all()
+    rows = [
+        (c, d, cat)
+        for c, d, cat in rows
+        if can_review(u, c, d)
+        and (u.role == "reviewer" or not (cat.hidden or cat.sensitive))
+    ]
+    permitted = {c.id for c, _, _ in rows}
+    alerts = await sla.summaries(db, [c for c, _, _ in rows])
+    permitted_chats = [c.chat for c, _, _ in rows]
     vaults = (
         set(
             await db.scalars(
@@ -303,6 +337,12 @@ async def queue(db=DB, u=AUTH):
     for a in await db.scalars(
         select(Action).where(Action.ref.in_(permitted)).order_by(Action.created)
     ):
+        if a.kind in (
+            "possible_duplicate",
+            "closure_alert",
+            "community_review",
+        ) and not a.key.startswith(f"{a.ref}:{episodes[a.ref]}:"):
+            continue
         data = info.setdefault(a.ref, {})
         if a.kind == "analysis":
             syn = a.payload.get("synthesis") or {}
@@ -326,6 +366,10 @@ async def queue(db=DB, u=AUTH):
         if a.kind == "possible_duplicate":
             data["duplicate"] = a.payload
         data["last_action"] = a.kind
+        if a.kind == "department_transfer":
+            # Preserve the previous decision in the passport, not as live guidance.
+            data.clear()
+            data["last_action"] = a.kind
     for ref, episode, total, active in await db.execute(
         select(
             CircleVote.ref,
@@ -358,21 +402,43 @@ async def queue(db=DB, u=AUTH):
         item["priority"] = round(
             min(1, (item.get("priority") or 0) + min(0.3, 0.05 * count)), 2
         )
+    if admin:
+        # Only suggest a public route from the same active pack and area.
+        # Never second-guess an explicit administrator transfer.
+        routes = {}
+        for zone, code, service in await db.execute(
+            select(Department.zone, Department.code, Category.code)
+            .join(Category, Category.department == Department.id)
+            .where(
+                Department.pack == await current(db),
+                ~Category.hidden,
+                ~Category.sensitive,
+            )
+        ):
+            routes.setdefault(zone, {})[service] = code
+        for c, d, _ in rows:
+            if c.state in ("RESOLVED", "CLOSED") or c.details.get("routing_episode"):
+                continue
+            choices = routes.get(d.zone, {})
+            hint = suggest(c.details.get("description", ""), choices)
+            if hint and choices[hint] != d.code:
+                info.setdefault(c.id, {})["route_hint"] = dict(
+                    category=hint, department=choices[hint]
+                )
     return [
         dict(
             **view(c),
             **info.get(c.id, {}),
             sla=alerts.get(c.id),
             completion_max_distance_m=completion_distance_limit(),
-            urgency=c.details.get("urgency", "unknown"),
             hidden=cat.hidden,
-            description=c.details["description"],
-            confidence=c.details["confidence"],
+            department=d.code,
+            description=c.details.get("description", ""),
+            confidence=c.details.get("confidence", 0),
             incident=c.incident,
-            unmask=c.chat in vaults,
+            unmask=u.role == "reviewer" and c.chat in vaults,
         )
         for c, d, cat in rows
-        if can_review(u, c, d)
     ]
 
 
@@ -380,7 +446,8 @@ async def authorized(db, u, ref):
     c = await db.get(Case, ref, with_for_update=True)
     require(c and c.pack == await current(db), 409)
     cat, dept = await mapping(db, c.pack, c.details)
-    require(can_review(u, c, dept))
+    require(c.category == cat.id and can_review(u, c, dept))
+    require(u.role == "reviewer" or not (cat.hidden or cat.sensitive))
     return c, cat
 
 
@@ -410,6 +477,7 @@ async def review(ref: str, body: Confirm, db=DB, u=AUTH):
     audit(db, c, u.id, "review accepted")
     await notify_followers(db, c, "IN_PROGRESS")
     if not await find(db, c, "work_order"):
-        await record(db, c, "work_order", dict(dept=u.dept, trace=c.trace), u.id)
+        _, dept = await mapping(db, c.pack, c.details)
+        await record(db, c, "work_order", dict(dept=dept.code, trace=c.trace), u.id)
     await emit(db, await db.get(Chat, c.chat), "status", view(c), c.trace)
     return view(c)

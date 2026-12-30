@@ -1,12 +1,14 @@
 import { OfficerMap, CompletionCard, StaffProof } from "../OfficerMap";
+import { AdminPanel, RoutingPanel } from "../AdminPanel";
 import { Chip, CivicMap } from "../CivicMap";
-import { tagLabel } from "@civic/design/useMap";
+import { tagLabel, areaMarkers, coordinates } from "@civic/design/useMap";
 import { StreetLayer } from "../StreetLayer";
 import { AreaChart } from "../Charts";
 import * as Linking from "expo-linking";
 import {
   useProof,
   useCommunity,
+  useAdminWorkspace,
   usePassport,
   useDelay,
   delayReasons,
@@ -42,6 +44,7 @@ import {
   referenceError,
   milestone,
   localDate,
+  validPin,
   mapCopy,
   mapFrame,
   pinControls,
@@ -59,6 +62,7 @@ import {
   draftCompletion,
   zoneText,
   intakeLabelSet,
+  modeLabel,
 } from "@civic/design";
 import {
   Image,
@@ -118,6 +122,7 @@ import * as Photos from "expo-image-picker";
 
 import { speakText, stopSpeaking, startCapture, finishCapture } from "../voice";
 import { HelplineCall } from "../HelplineCall";
+import { helplineBadge } from "../helpline";
 import {
   AppendCard,
   LiveProgressPill,
@@ -135,8 +140,9 @@ import Animated, {
   useSharedValue,
 } from "react-native-reanimated";
 import { vault } from "../app-storage";
-const buildEndpoint =
-  process.env.EXPO_PUBLIC_API_URL ?? (__DEV__ ? "http://10.0.2.2:8741" : "");
+const buildEndpoint = (
+  process.env.EXPO_PUBLIC_API_URL ?? (__DEV__ ? "http://10.0.2.2:8741" : "")
+).replace(/\/+$/, "");
 const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: "#f8faf7" },
   row: { flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" },
@@ -305,6 +311,9 @@ const paths = {
   history: "M3 6h18M3 12h13M3 18h18",
   map: "M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15M15 6v15",
   news: "M4 4h16v15a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM8 9h8M8 13h8M8 17h4",
+  issues:
+    "M16 11a3 3 0 1 0-6 0 3 3 0 0 0 6 0M6 20v-1a4 4 0 0 1 4-4h6a4 4 0 0 1 4 4v1",
+  report: "M12 5v14M5 12h14",
   case: "M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-6 4V6a2 2 0 0 1 2-2zM8 11l3 3 5-6",
   policy: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M12 7v5l3 2",
   plus: "M12 5v14M5 12h14",
@@ -319,7 +328,9 @@ const paths = {
 const accents = {
   case: ["#e4efff", "#285c93"],
   map: ["#fff0d8", "#945515"],
-  news: ["#ddf6ee", teal],
+  news: ["#e0f2fe", "#075985"],
+  issues: ["#fff3d6", "#92400e"],
+  report: ["#ddf6ee", teal],
   policy: ["#ddf6ee", teal],
 };
 function Icon({
@@ -1220,21 +1231,26 @@ function Editor({
       close={close}
       footer={
         !pick && (
-          <Button
-            primary
-            disabled={!valid || c.busy}
-            title={dirty ? t[2] : t[3]}
-            press={() => {
-              if (dirty) {
-                void c.save(d).then((ok) => {
-                  if (ok) close();
-                });
-              } else {
-                close();
-                void c.confirm();
-              }
-            }}
-          />
+          <View>
+            {valid && d.lat == null && (
+              <Text style={s.sub}>{k.zoneOnlyNotice}</Text>
+            )}
+            <Button
+              primary
+              disabled={!valid || c.busy}
+              title={dirty ? t[2] : t[3]}
+              press={() => {
+                if (dirty) {
+                  void c.save(d).then((ok) => {
+                    if (ok) close();
+                  });
+                } else {
+                  close();
+                  void c.confirm();
+                }
+              }}
+            />
+          </View>
         )
       }
     >
@@ -1920,6 +1936,10 @@ function MapSheet({
 }) {
   const [zone, setZone] = useState(initialZone);
   const [explore, setExplore] = useState(false);
+  const [report, setReport] = useState("");
+  const scoped = c.cases.filter((r) => !r.restricted && !r.hidden);
+  const selectedReport = scoped.find((r) => r.ref === report);
+  const pins = areaMarkers(scoped, lang);
   const [heat, showHeat] = useState(false);
   const [satellite, switchLayer] = useState(false);
   const [zoom, setZoom] = useState(1);
@@ -1997,26 +2017,33 @@ function MapSheet({
           title={
             intakeLabelSet(lang).openMap + " · " + intakeLabelSet(lang).useGps
           }
-          press={() => setExplore(true)}
+          press={() => {
+            setReport("");
+            setExplore(true);
+          }}
         />
         {explore && (
           <Sheet close={() => setExplore(false)}>
             <CivicMap
               lang={lang}
               online={c.online}
-              selected={zone}
-              markers={nandedTalukas.map((t) => ({
-                ...t,
-                id: t.zone,
-                label: t.names[lang],
-                color: "#006258",
-                symbol: "•",
-              }))}
+              area={town}
+              selected={report}
+              markers={pins}
               onOpen={(id) => {
+                if (scoped.some((r) => r.ref === id)) {
+                  setReport(id);
+                  return;
+                }
                 setZone(id);
                 setExplore(false);
               }}
             />
+            {selectedReport && (
+              <Text style={s.sub}>
+                {pins.find((p) => p.id === report)?.label}
+              </Text>
+            )}
           </Sheet>
         )}
         <Button
@@ -2298,6 +2325,32 @@ function MapSheet({
               </View>
             )}
             <NewsPanel c={c} lang={lang} zone={detail.zone} />
+            <Text style={s.sub}>
+              {j(lang, "scopedReports")} ·{" "}
+              {scoped.filter((r) => r.zone === zone).length}
+            </Text>
+            {scoped
+              .filter((r) => r.zone === zone)
+              .slice(0, 5)
+              .map((r) => (
+                <Chip
+                  key={r.ref}
+                  label={[
+                    r.ref,
+                    categoryText(r.category, lang),
+                    statusLabel(r.state, lang),
+                    !coordinates(r) ? intakeLabelSet(lang).unpinned : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                  onPress={() => {
+                    if (coordinates(r)) {
+                      setReport(r.ref);
+                      setExplore(true);
+                    }
+                  }}
+                />
+              ))}
             <AreaChart detail={detail} lang={lang} />
           </>
         ) : (
@@ -2359,19 +2412,14 @@ function Connected({ endpoint }: { endpoint: string }) {
       CryptoDigestAlgorithm.SHA256,
       JSON.stringify([endpoint, account]),
     );
-  const c = useChat(
-    endpoint,
-    randomUUID,
-    buildEndpoint
-      ? vault
-      : {
-          load: async (account) => vault.load(await scope(account)),
-          write: async (account, value) =>
-            vault.write(await scope(account), value),
-        },
-  );
+  const c = useChat(endpoint, randomUUID, {
+    load: async (account) => vault.load(await scope(account)),
+    write: async (account, value) => vault.write(await scope(account), value),
+  });
 
   const tg = useTelegram(c);
+  const admin = c.auth?.role === "admin";
+  const board = useAdminWorkspace(c);
   const [signup, register] = useState(false),
     [repeat, again] = useState("");
   useEffect(() => {
@@ -2507,8 +2555,8 @@ function Connected({ endpoint }: { endpoint: string }) {
       cancel
         ? undefined
         : async (file) => {
-            if (c.online) await c.voice(file);
-            else if (c.secure)
+            if (c.online && (await c.voice(file))) return;
+            if (c.secure)
               c.storeAudio({ base64: await file.base64(), mime: "audio/mp4" });
             else throw Error(t[27]);
           },
@@ -2544,6 +2592,7 @@ function Connected({ endpoint }: { endpoint: string }) {
     try {
       const result = await c.analyzePhoto(done.chat, done.id);
       await c.refresh();
+      await c.sync();
       retryPhoto(undefined);
       if (result.provider === "off") {
         c.fail(ik.photoPrivateOff);
@@ -2558,7 +2607,7 @@ function Connected({ endpoint }: { endpoint: string }) {
           model: result.model,
           suggestion: result.suggestion,
         });
-        show("edit");
+        if (!result.missing?.length) show("edit");
       }
     } catch (error) {
       retryPhoto(done);
@@ -2571,7 +2620,7 @@ function Connected({ endpoint }: { endpoint: string }) {
       throw Error(t[27]);
     const result = await (
       camera ? Photos.launchCameraAsync : Photos.launchImageLibraryAsync
-    )({ mediaTypes: ["images"], quality: 0.72 });
+    )({ mediaTypes: ["images"], quality: 1, exif: true });
     if (result.canceled) return;
     const file = new File(result.assets[0].uri);
     if (
@@ -2586,43 +2635,59 @@ function Connected({ endpoint }: { endpoint: string }) {
       ),
       (b) => b.toString(16).padStart(2, "0"),
     ).join("");
+    const exif: Record<string, unknown> | null | undefined =
+      result.assets[0].exif;
+    const lat =
+      Number(exif?.GPSLatitude) * (exif?.GPSLatitudeRef === "S" ? -1 : 1);
+    const lon =
+      Number(exif?.GPSLongitude) * (exif?.GPSLongitudeRef === "W" ? -1 : 1);
+    const gps = validPin(lat, lon) ? { lat, lon } : undefined;
+    const attachPhoto = async () =>
+      c.upload(await file.base64(), hash, file.type, file.size, lang, gps);
     const ik = intakeLabelSet(lang);
     const visionOn = c.online && !!c.models && c.models.vision_active !== "off";
     if (!visionOn) {
-      Alert.alert(t[20], ik.photoPrivateOff, [
-        { text: t[15] },
-        {
-          text: ik.photoPrivate,
-          onPress: () =>
-            c.run(async () => {
-              await c.upload(await file.base64(), hash, file.type, file.size);
-            }),
-        },
-      ]);
+      Alert.alert(
+        t[20],
+        (c.models?.photo_attempts_remaining === 0
+          ? j(lang, "photoLimit")
+          : ik.photoPrivateOff) +
+          "\n" +
+          ik.photoGpsNote,
+        [
+          { text: t[15] },
+          {
+            text: ik.photoPrivate,
+            onPress: () =>
+              c.run(async () => {
+                await attachPhoto();
+              }),
+          },
+        ],
+      );
       return;
     }
     Alert.alert(
       ik.photoConsentTitle,
-      ik.photoConsentBody + "\n\n" + ik.photoConsentCheck,
+      ik.photoConsentBody +
+        "\n" +
+        ik.photoGpsNote +
+        "\n\n" +
+        ik.photoConsentCheck,
       [
         { text: t[15] },
         {
           text: ik.photoPrivate,
           onPress: () =>
             c.run(async () => {
-              await c.upload(await file.base64(), hash, file.type, file.size);
+              await attachPhoto();
             }),
         },
         {
           text: ik.photoAnalyze,
           onPress: () =>
             c.run(async () => {
-              const done = await c.upload(
-                await file.base64(),
-                hash,
-                file.type,
-                file.size,
-              );
+              const done = await attachPhoto();
               await analyze({ chat: done.chat, id: done.id, uri: file.uri });
             }),
         },
@@ -2887,6 +2952,10 @@ function Connected({ endpoint }: { endpoint: string }) {
             key={c.auth.account}
             c={c}
             lang={lang}
+            scope={board.scope}
+            header={
+              admin ? <AdminPanel board={board} lang={lang} /> : undefined
+            }
             tools={
               <>
                 <Text style={s.heading}>{j(lang, "queue")}</Text>
@@ -2898,6 +2967,9 @@ function Connected({ endpoint }: { endpoint: string }) {
                   <Text style={s.sub}>
                     {j(lang, "departmentHead")} · {c.auth.dept}
                   </Text>
+                )}
+                {admin && (
+                  <Text style={s.sub}>{j(lang, "adminOperations")}</Text>
                 )}
               </>
             }
@@ -2926,6 +2998,9 @@ function Connected({ endpoint }: { endpoint: string }) {
                   ) : (
                     <>
                       <Text style={s.body}>{r.description}</Text>
+                      {admin && (
+                        <RoutingPanel board={board} lang={lang} c={c} r={r} />
+                      )}
                       <Text style={s.sub}>
                         {r.supporters ?? 1}{" "}
                         {j(
@@ -3193,6 +3268,23 @@ function Connected({ endpoint }: { endpoint: string }) {
                         <Text style={s.meta}>{localDate(lang, e.at)}</Text>
                       </View>
                     )}
+                    {!ticket &&
+                      e.kind === "message.delta" &&
+                      !!modeLabel(e.payload.mode, lang) && (
+                        <Text
+                          style={[
+                            s.meta,
+                            {
+                              alignSelf: "flex-start",
+                              color: teal,
+                              fontWeight: "700",
+                              marginBottom: 2,
+                            },
+                          ]}
+                        >
+                          {modeLabel(e.payload.mode, lang)}
+                        </Text>
+                      )}
                     <View
                       style={{
                         flexDirection: "row",
@@ -3320,7 +3412,6 @@ function Connected({ endpoint }: { endpoint: string }) {
                   {!ticket &&
                     !pending &&
                     !!c.current?.draft?.missing?.length &&
-                    !needsAreaPin(c.current?.draft, c.catalog?.items) &&
                     chips.length > 0 && (
                       <ScrollView
                         horizontal
@@ -3391,6 +3482,11 @@ function Connected({ endpoint }: { endpoint: string }) {
               locale(language);
               expand(false);
               show("edit");
+            }}
+            openCase={(chatId, language) => {
+              locale(language);
+              show(null);
+              select(chatId);
             }}
           />
         )}
@@ -3477,17 +3573,36 @@ function Connected({ endpoint }: { endpoint: string }) {
             />
             <Community c={c} lang={lang} />
             <Tracking lang={lang} c={c} />
-            {c.history.map((h) => (
-              <Button
-                key={h.chat}
-                title={
-                  (c.pending.some((x) => x.op.local === h.chat)
-                    ? t[14] + " · "
-                    : "") + (h.draft.description || t[0])
-                }
-                press={() => select(h.chat)}
-              />
-            ))}
+            {c.history.map((h) => {
+              const linked = c.cases.find((x) => x.chat === h.chat);
+              return (
+                <Button
+                  key={h.chat}
+                  title={
+                    (c.pending.some((x) => x.op.local === h.chat)
+                      ? t[14] + " · "
+                      : "") +
+                    (h.draft.channel === "helpline_sim"
+                      ? helplineBadge(lang) + " · "
+                      : "") +
+                    (h.draft.description ||
+                      (c.events.some(
+                        (e) => e.chat === h.chat && e.kind === "evidence",
+                      )
+                        ? j(lang, "photoDraft")
+                        : h.draft.zone || t[0])) +
+                    (linked
+                      ? " (" +
+                        linked.ref.slice(-6) +
+                        " · " +
+                        statusLabel(linked.state, lang) +
+                        ")"
+                      : "")
+                  }
+                  press={() => select(h.chat)}
+                />
+              );
+            })}
             <Button
               title={t[13]}
               press={() => {

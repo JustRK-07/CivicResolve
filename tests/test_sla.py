@@ -69,7 +69,7 @@ async def test_escalation_ladder(client):
 
     async def finish(version):
         return await client.post(
-            path + "/complete", json=dict(**intent(version), photo=photo("red"))
+            path + "/complete", json=dict(**intent(version), photo=photo("yellow"))
         )
 
     assert (await finish(v)).status_code == 409

@@ -42,7 +42,7 @@ def encoder():
 def embeddings(texts, prefix="query", masked=False, zones=()):
     # Protect civic terms/zones so already-protected text is not re-masked
     # differently from raw text (double-masking skew).
-    protect = protect_terms(zones)
+    protect = protect_terms(zones) if zones else None
     return encoder().encode(
         [
             prefix + ": " + (x if masked else mask(x, protect=protect).text)
@@ -368,7 +368,7 @@ def predict(text, pack, active, version=None):
     else:
         v = vectorizer(m["vocab"])
         v.idf_ = np.array(m["idf"])
-        x = v.transform([mask(text, protect=protect_terms(())).text])
+        x = v.transform([mask(text).text])
         if not x.nnz:
             return None
         z = (x @ np.array(m["coef"]).T + m["bias"])[0]

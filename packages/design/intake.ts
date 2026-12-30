@@ -38,6 +38,33 @@ const words: Record<string, [string, string, string]> = {
   map: ["Map", "नकाशा", "नक्शा"],
   split: ["Split", "दोन्ही", "दोनों"],
   list: ["List", "यादी", "सूची"],
+  queueTab: ["Queue", "रांग", "कतार"],
+  historyTab: ["History", "इतिहास", "इतिहास"],
+  kpiActive: ["Active", "सक्रिय", "सक्रिय"],
+  kpiOverdue: ["Overdue", "मुदत संपली", "विलंबित"],
+  kpiWorking: ["In progress", "काम सुरू", "कार्य जारी"],
+  kpiWaiting: ["Awaiting confirm", "पुष्टी प्रतीक्षा", "पुष्टि प्रतीक्षा"],
+  kpiHistory: ["Completed", "पूर्ण", "पूर्ण"],
+  kpiPinned: ["Pinned", "पिन केलेले", "पिन किए गए"],
+  slaHealth: ["SLA health", "मुदत स्थिती", "समयसीमा स्वास्थ्य"],
+  onTrack: ["On track", "वेळेवर", "समय पर"],
+  pinCoverage: ["Map pin coverage", "नकाशा पिन प्रमाण", "नक्शा पिन कवरेज"],
+  historyEmpty: [
+    "No resolved or closed cases yet.",
+    "अद्याप सोडवलेल्या किंवा बंद तक्रारी नाहीत.",
+    "अभी कोई हल या बंद शिकायत नहीं है।",
+  ],
+  historySub: [
+    "Resolved, closed, and reopened cases with full decision passport and thread.",
+    "निराकरण झालेल्या, बंद व पुन्हा उघडलेल्या तक्रारींचा संपूर्ण इतिहास व नोंदी.",
+    "हल, बंद और फिर खोली गई शिकायतों का पूरा निर्णय पासपोर्ट व संवाद।",
+  ],
+  dueIn: ["Due in", "उर्वरित", "शेष"],
+  lateBy: ["Overdue", "उशीर", "विलंब"],
+  openCase: ["Open", "उघडा", "खोलें"],
+  reopened: ["Reopened", "पुन्हा उघडले", "फिर खोली गई"],
+  deptTools: ["Department tools", "विभागीय साधने", "विभागीय उपकरण"],
+  pinned: ["Pinned", "पिन आहे", "पिन है"],
   unpinned: [
     "Unpinned (zone only)",
     "पिन नाही (फक्त परिसर)",
@@ -222,6 +249,16 @@ const words: Record<string, [string, string, string]> = {
     "फोटोचे AI विश्लेषण करा",
     "AI से फोटो का विश्लेषण करें",
   ],
+  zoneOnlyNotice: [
+    "Only the area is saved. Add an exact pin to help the officer find the spot.",
+    "फक्त परिसर जतन केला आहे. अधिकाऱ्याला जागा सापडण्यासाठी नकाशावर पिन ठेवा.",
+    "सिर्फ़ क्षेत्र सहेजा है। अधिकारी को जगह ढूँढने में मदद के लिए पिन लगाएँ।",
+  ],
+  photoGpsNote: [
+    "If this photo has a local GPS location, it will fill the empty map pin. Check it before submitting.",
+    "फोटोमध्ये जिल्ह्यातील GPS ठिकाण असल्यास रिकामी पिन आपोआप भरली जाईल. पाठवण्यापूर्वी तपासा.",
+    "फ़ोटो में ज़िले की GPS लोकेशन है तो खाली पिन अपने आप भर जाएगी। भेजने से पहले जाँच लें।",
+  ],
   photoPrivate: ["Attach privately", "खाजगीरित्या जोडा", "निजी रूप से संलग्न करें"],
   photoPrivateOff: [
     "Attach privately (AI analysis disabled)",
@@ -378,4 +415,30 @@ export function advisoryState(lang: Locale, status: string) {
       } as Record<string, string>
     )[status] ?? k.officerVerified
   );
+}
+
+const MODE_LABELS: Record<string, [string, string, string]> = {
+  news: ["News & updates", "बातम्या व अद्यतने", "समाचार व अपडेट"],
+  region: ["Area status", "परिसर स्थिती", "क्षेत्र स्थिति"],
+  issues: ["People's issues", "लोकांच्या समस्या", "लोगों की समस्याएँ"],
+  join: ["Similar issues", "सारख्या तक्रारी", "समान शिकायतें"],
+  report: ["Report a problem", "तक्रार नोंदवा", "शिकायत दर्ज करें"],
+  help: ["How to ask", "काय विचारू शकता", "क्या पूछ सकते हैं"],
+  vision: ["From photo", "फोटोवरून", "फ़ोटो से"],
+  case: ["Case status", "तक्रार स्थिती", "शिकायत स्थिति"],
+  policy: ["Service timelines", "सेवा कालमर्यादा", "सेवा समयसीमा"],
+  radar: ["SLA risk", "मुदत जोखीम", "समयसीमा जोखिम"],
+  proof: ["Proof check", "पुरावा तपासणी", "प्रमाण जाँच"],
+  timeline: ["Timeline", "घटनाक्रम", "समयरेखा"],
+  draft: ["Report draft", "तक्रार मसुदा", "शिकायत मसौदा"],
+};
+
+export function modeLabel(
+  mode: string | undefined,
+  lang: Locale,
+): string | null {
+  if (!mode || mode === "saved" || mode === "confirmation") return null;
+  const idx = lang === "en" ? 0 : lang === "mr" ? 1 : 2;
+  const row = MODE_LABELS[mode] ?? MODE_LABELS.draft;
+  return row[idx];
 }

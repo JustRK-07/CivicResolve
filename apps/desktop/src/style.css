@@ -265,12 +265,40 @@ aside .brand {
   margin: 10px;
 }
 .history {
-  display: block;
-  text-overflow: ellipsis;
-  overflow: hidden;
-  white-space: nowrap;
+  display: grid;
+  gap: 3px;
+  text-align: left;
   width: 100%;
   font-size: 14px;
+}
+.historyTitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.historyText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.historyMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--mute);
+}
+.historyTag {
+  font-style: normal;
+  font-weight: 700;
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--soft);
+  color: var(--t);
+  border: 1px solid var(--edge);
 }
 .panel {
   width: 280px;
@@ -1013,9 +1041,45 @@ summary {
 }
 .suggestions {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   width: 100%;
   gap: 14px;
+}
+.modePill {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  margin-bottom: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  background: var(--soft);
+  color: var(--t);
+  border: 1px solid var(--edge);
+}
+.modePill.mode-news {
+  background: #e0f2fe;
+  color: #075985;
+}
+.modePill.mode-issues,
+.modePill.mode-join {
+  background: #fff3d6;
+  color: #92400e;
+}
+.modePill.mode-region {
+  background: #ede9fe;
+  color: #5b21b6;
+}
+.modePill.mode-report,
+.modePill.mode-draft {
+  background: #ddf6ee;
+  color: #065f46;
+}
+.modePill.mode-help {
+  background: var(--paper);
+  color: var(--mute);
 }
 .suggestions button {
   display: grid;
@@ -2729,14 +2793,14 @@ textarea::placeholder {
   padding: 4px;
 }
 .segment button,
-.caseList button,
+.caseList > button,
 .mapDock button {
   border-radius: 8px;
   font-size: 14px;
   min-height: 40px;
 }
 .segment button[aria-pressed="true"],
-.caseList button[aria-pressed="true"],
+.caseList > button[aria-pressed="true"],
 .mapDock button[aria-pressed="true"] {
   color: white;
   background: #005c54;
@@ -2761,7 +2825,7 @@ textarea::placeholder {
 .caseList {
   overflow: auto;
 }
-.caseList button {
+.caseList > button {
   width: 100%;
   display: grid;
   gap: 4px;
@@ -2769,7 +2833,7 @@ textarea::placeholder {
   overflow-wrap: anywhere;
   border-bottom: 1px solid var(--edge);
 }
-.caseList span {
+.caseList .queueRow span {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -2778,7 +2842,7 @@ textarea::placeholder {
   color: inherit;
   font-size: 13px;
 }
-.caseList button[aria-pressed="true"] small {
+.caseList > button[aria-pressed="true"] small {
   color: white;
 }
 .caseDrawer {
@@ -3250,6 +3314,7 @@ textarea::placeholder {
   border-color: var(--ink);
 }
 .barActions {
+  max-width: 100%;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -3260,6 +3325,7 @@ textarea::placeholder {
   box-shadow: 0 4px 16px #0f172a14;
 }
 .barActions input[type="search"] {
+  min-width: 0;
   min-height: 34px;
   height: 34px;
   width: clamp(130px, 16vw, 220px);
@@ -3640,6 +3706,8 @@ textarea::placeholder {
   padding: 12px;
   border-radius: 18px;
   display: grid;
+  grid-auto-rows: max-content;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   align-content: start;
 }
@@ -3668,6 +3736,408 @@ textarea::placeholder {
   padding: 16px;
   color: var(--mute);
 }
+.helplineShade {
+  z-index: 60;
+}
+.helplineModal {
+  width: min(440px, calc(100vw - 24px));
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  display: grid;
+  gap: 12px;
+  padding: 18px;
+  border-radius: 22px;
+  background: var(--paper);
+  border: 1px solid var(--edge);
+  box-shadow: 0 24px 64px #0b2c2a33;
+}
+.helplineHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.helplineHead h3 {
+  margin: 0;
+}
+.helplineBanner {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 2px 8px;
+  border-radius: 8px;
+  background: #fff0d8;
+  color: #78420e;
+  font-weight: 600;
+}
+.helplineMeta {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 8px;
+  border-radius: 14px;
+  background: var(--bg);
+}
+.helplineNumber {
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.helplineStatus {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--t);
+  font-variant-numeric: tabular-nums;
+}
+.helplineIdle,
+.helplineBody {
+  display: grid;
+  gap: 12px;
+}
+.helplinePrompt {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--bg);
+  border: 1px solid var(--edge);
+}
+.helplinePrompt p {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+.helplineWarn {
+  color: #92400e;
+  font-weight: 600;
+}
+.dialPadWrap {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 18px;
+  background: var(--bg);
+  border: 1px solid var(--edge);
+}
+.dialPadHint {
+  text-align: center;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--t);
+}
+.dialPad {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.dialKey {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 2px;
+  min-height: 60px;
+  padding: 8px 6px;
+  border-radius: 14px;
+  background: var(--paper);
+  border: 1px solid var(--edge);
+  color: var(--ink);
+  transition:
+    transform 80ms ease,
+    background 120ms ease,
+    border-color 120ms ease;
+}
+.dialKey strong {
+  font-size: 20px;
+  line-height: 1.1;
+}
+.dialKey small {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--mute);
+}
+.dialKey.active {
+  background: var(--soft);
+  border-color: var(--t);
+  border-width: 1.5px;
+  color: var(--t);
+}
+.dialKey.active small {
+  color: var(--t);
+}
+.dialKey.pressed {
+  transform: scale(0.96);
+  background: #bfeadf;
+}
+.dialKey:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+.helplineFoot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
+}
+.helplineFoot button.danger {
+  background: #b12a35;
+  color: #fff;
+  border-color: #b12a35;
+}
+.helplineReceipt {
+  display: grid;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--soft);
+  border: 1px solid var(--t);
+}
+.helplineRef {
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+.helplineTrack {
+  display: grid;
+  gap: 8px;
+}
+.helplineList {
+  display: grid;
+  gap: 6px;
+}
+.helplineCaseRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--bg);
+  border: 1px solid var(--edge);
+}
+.helplineCaseRow.selected {
+  background: var(--soft);
+  border-color: var(--t);
+}
+.helplineCaseRow small {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--mute);
+}
+.dialIndex {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--t);
+  color: #fff;
+  font-weight: 700;
+  font-size: 12px;
+}
+
+/* Officer Dashboard KPI Strip, Mobile Tabs, History & Insights */
+.officerKpis {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.kpiCard {
+  display: grid;
+  gap: 2px;
+  text-align: left;
+  padding: 9px 12px;
+  border-radius: 14px;
+  background: var(--paper);
+  border: 1px solid var(--edge);
+  color: var(--ink);
+  transition:
+    border-color 120ms ease,
+    background 120ms ease,
+    box-shadow 120ms ease;
+}
+.kpiCard span {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--mute);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kpiCard strong {
+  font-size: 20px;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+.kpiCard.danger strong {
+  color: #b91c1c;
+}
+.kpiCard.warn strong {
+  color: #b45309;
+}
+.kpiCard.ok strong {
+  color: #047857;
+}
+.kpiCard.active {
+  background: var(--soft);
+  border-color: var(--t);
+  box-shadow: 0 2px 10px #00675d18;
+}
+.officerMobileTabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.officerMobileTabs button {
+  justify-content: center;
+  gap: 4px;
+  min-height: 40px;
+  padding: 6px 8px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--paper);
+  border: 1px solid var(--edge);
+  color: var(--mute);
+}
+.officerMobileTabs button svg {
+  width: 15px;
+  height: 15px;
+}
+.officerMobileTabs button[aria-selected="true"] {
+  background: var(--soft);
+  color: var(--t);
+  border-color: var(--t);
+}
+.queueRow {
+  display: grid;
+  gap: 5px;
+  text-align: left;
+}
+.queueRef {
+  font-variant-numeric: tabular-nums;
+  color: var(--mute);
+}
+.caseList .queueRow .routeHint,
+.caseList .queueRow .queueDesc {
+  white-space: normal;
+}
+.queueDesc {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.38;
+}
+.queueFoot {
+  gap: 6px;
+  align-items: center;
+}
+.duePill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--bg);
+  color: var(--mute);
+  font-variant-numeric: tabular-nums;
+}
+.duePill svg {
+  width: 12px;
+  height: 12px;
+}
+.duePill.late {
+  background: #fee2e2;
+  color: #991b1b;
+}
+.historySummary {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--paper);
+  border: 1px solid var(--edge);
+}
+.historySummary strong {
+  display: block;
+  font-size: 15px;
+}
+.insightsStage {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  gap: 12px;
+  align-content: start;
+  padding-bottom: 16px;
+}
+.insightsGrid {
+  display: grid;
+  grid-template-columns: minmax(280px, 1fr) minmax(320px, 1.4fr);
+  gap: 12px;
+}
+.insightCard {
+  display: grid;
+  gap: 12px;
+  padding: 16px 18px;
+  border-radius: 18px;
+  background: var(--paper);
+  border: 1px solid var(--edge);
+  align-content: start;
+}
+.insightCard h3 {
+  margin: 0;
+  font-size: 16px;
+}
+.slaBars {
+  display: grid;
+  gap: 10px;
+}
+.slaBarRow > div:first-child {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+  margin-bottom: 4px;
+}
+.pinCov {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+  margin-top: 6px;
+}
+.deptToolsCard {
+  gap: 14px;
+}
+@media (max-width: 1023px) {
+  .officerKpis {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .kpiCard {
+    padding: 7px 9px;
+  }
+  .kpiCard strong {
+    font-size: 16px;
+  }
+  .insightsGrid {
+    grid-template-columns: 1fr;
+  }
+}
 @media (max-width: 1023px) {
   .officerRail {
     display: none;
@@ -3690,4 +4160,530 @@ textarea::placeholder {
     height: 38px;
     min-height: 38px;
   }
+}
+
+/* Admin operations overview — sits above the shared officer map/queue. */
+.adminOverview {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px;
+  margin: 8px 10px 4px;
+  border: 1px solid var(--edge);
+  border-radius: 18px;
+  background: var(--paper);
+  color: var(--ink);
+}
+.adminHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px 18px;
+}
+.adminHead h2 {
+  margin: 0 0 2px;
+  font-size: 20px;
+  letter-spacing: -0.02em;
+}
+.adminFilters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.adminFilters label {
+  display: grid;
+  gap: 3px;
+  min-width: 150px;
+  font-size: 12px;
+  color: var(--mute);
+}
+.adminFilters select {
+  min-height: 36px;
+  padding: 6px 26px 6px 10px;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  background: var(--paper);
+  color: var(--ink);
+}
+.adminKpiGrid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+.adminKpi {
+  display: grid;
+  gap: 3px;
+  padding: 10px 12px;
+  border: 1px solid var(--edge);
+  border-radius: 14px;
+  background: var(--soft);
+}
+.adminKpi span {
+  font-size: 12px;
+  color: var(--mute);
+}
+.adminKpi strong {
+  font-size: 22px;
+  line-height: 1.1;
+}
+.adminKpi.overdue {
+  border-color: #f0b8b8;
+  background: color-mix(in srgb, #dc2626 8%, var(--paper));
+}
+.adminKpi.overdue strong {
+  color: #b91c1c;
+}
+.dark .adminKpi.overdue strong {
+  color: #fca5a5;
+}
+.adminKpi.working {
+  border-color: #f2d39b;
+  background: color-mix(in srgb, #d97706 8%, var(--paper));
+}
+.adminKpi.waiting {
+  border-color: #b9d9f5;
+  background: color-mix(in srgb, #0284c7 8%, var(--paper));
+}
+.adminKpi.waiting strong {
+  color: #0369a1;
+}
+.dark .adminKpi.waiting strong {
+  color: #7dd3fc;
+}
+.adminKpi.closed {
+  border-color: #acd9c9;
+  background: color-mix(in srgb, #0f766e 8%, var(--paper));
+}
+.adminKpi.private strong {
+  color: var(--mute);
+}
+.adminTeam {
+  border-top: 1px solid var(--edge);
+  padding-top: 10px;
+}
+.adminTeam summary {
+  cursor: pointer;
+  font-weight: 700;
+  padding: 3px 0 8px;
+}
+.adminStaffGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 8px;
+}
+.adminStaffRow {
+  display: grid;
+  gap: 2px;
+  padding: 9px 11px;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--soft);
+  min-width: 0;
+}
+.adminStaffRow strong {
+  overflow-wrap: anywhere;
+}
+.adminStaffRow span,
+.adminStaffRow small,
+.adminStaffRow b {
+  font-size: 12px;
+}
+.adminStaffRow b {
+  color: var(--t);
+  font-weight: 600;
+}
+@media (max-width: 1023px) {
+  /* Admin overview adds vertical content in the compact workspace; scroll it
+     instead of collapsing the map/list below zero height. */
+  .officerShell.hasHeader .officerStage {
+    overflow-y: auto;
+  }
+  .officerShell.hasHeader .officerStage .caseViews {
+    flex: 1 0 420px;
+    min-height: 420px;
+  }
+  .officerShell.hasHeader .officerStage .insightsStage {
+    min-height: 420px;
+  }
+}
+@media (max-width: 760px) {
+  .adminOverview {
+    margin: 0 0 6px;
+    padding: 10px;
+    gap: 8px;
+  }
+  .adminHead h2 {
+    font-size: 17px;
+  }
+  .adminKpiGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .adminKpi {
+    padding: 7px 9px;
+  }
+  .adminKpi strong {
+    font-size: 18px;
+  }
+  .adminFilters label {
+    min-width: 0;
+    flex: 1 1 130px;
+  }
+}
+
+.officerShell.hasHeader .officerStage {
+  overflow-y: auto;
+  scroll-padding: 12px;
+}
+.officerShell.hasHeader .caseViews,
+.officerShell.hasHeader .insightsStage {
+  flex: 1 0 460px;
+  min-height: 460px;
+}
+.adminOverview {
+  flex: none;
+  min-width: 0;
+  margin: 0 0 8px;
+  gap: 8px;
+}
+.adminOverview > *,
+.adminFilters,
+.adminFilters label,
+.adminFilters select,
+.transfer select {
+  min-width: 0;
+  max-width: 100%;
+}
+.adminFilters label {
+  flex: 1 1 150px;
+}
+.adminFilters {
+  flex: 0 1 400px;
+}
+.deptStrip,
+.adminGroups {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 4px;
+  scroll-snap-type: x proximity;
+}
+.deptStrip .deptTile {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 12px;
+  text-align: left;
+  scroll-snap-align: start;
+  background: var(--soft);
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  padding: 12px;
+  min-width: 195px;
+  color: var(--ink);
+}
+.deptTile span {
+  display: grid;
+  gap: 4px;
+}
+.deptTile small {
+  color: var(--mute);
+}
+.deptTile svg {
+  width: 20px;
+  color: var(--t);
+}
+.deptTile svg:last-child {
+  margin-left: auto;
+  width: 16px;
+}
+.adminGroups button {
+  flex: none;
+  min-height: 40px;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  gap: 10px;
+  display: flex;
+  align-items: center;
+}
+.adminGroups b {
+  font-variant-numeric: tabular-nums;
+  color: var(--t);
+}
+.adminGroups button[aria-pressed="true"],
+.adminOverview button:not(:disabled):hover {
+  border-color: var(--t);
+  background: color-mix(in srgb, var(--t) 10%, var(--paper));
+  color: var(--ink);
+}
+.adminTeam {
+  padding: 0;
+  border: 0;
+}
+.adminTeam summary {
+  padding: 6px 0;
+}
+.adminTeam summary svg {
+  vertical-align: middle;
+}
+.adminStaffGrid {
+  margin-top: 8px;
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 4px;
+}
+.adminStaffRow {
+  text-align: left;
+  justify-content: start;
+  color: var(--ink);
+}
+.adminStaffRow:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.transfer {
+  padding: 12px;
+  background: var(--soft);
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.transfer summary {
+  font-weight: 650;
+  color: var(--t);
+  cursor: pointer;
+}
+.transfer label {
+  display: grid;
+  gap: 4px;
+  margin: 12px 0;
+}
+.transfer select {
+  width: 100%;
+  min-height: 44px;
+  background: var(--paper);
+  color: var(--ink);
+}
+.transfer p {
+  line-height: 1.5;
+  font-size: 14px;
+}
+.smartScroll,
+.smartBody,
+.staffCase {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  .adminFilters {
+    flex: 1 1 100%;
+  }
+  .adminFilters label {
+    flex: 1 1 120px;
+  }
+  .adminKpiGrid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .adminKpi {
+    overflow-wrap: anywhere;
+  }
+}
+@media (min-width: 1024px) {
+  .officerStage .caseViews.list.hasTicket,
+  .officerStage .caseViews.map.hasTicket {
+    grid-template-columns: minmax(340px, 390px) minmax(0, 1fr);
+  }
+}
+.adminTeam summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.adminTeam summary::before {
+  content: "▸";
+  font-size: 14px;
+}
+.adminTeam[open] summary::before {
+  content: "▾";
+}
+.adminOverview .adminKpi {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.adminKpi strong {
+  font-size: 17px;
+}
+.adminHead {
+  align-items: center;
+}
+.adminHead .adminFilters label {
+  margin: 0;
+}
+.adminGroups {
+  padding: 0;
+}
+.adminOverview .adminHead h2 {
+  font-size: 21px;
+}
+.adminStaffRow:disabled {
+  border-style: dashed;
+  color: var(--mute);
+}
+.adminOverview .adminTeam {
+  margin: 0;
+}
+.staffIdentity {
+  font-size: 14px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  max-width: 22vw;
+}
+.dark .kpiCard.danger strong {
+  color: #fca5a5;
+}
+.dark .kpiCard.warn strong {
+  color: #fcd34d;
+}
+.dark .kpiCard.ok strong {
+  color: #6ee7b7;
+}
+@media (max-width: 760px) {
+  .adminOverview .adminKpiGrid {
+    display: flex;
+    overflow-x: auto;
+    padding-bottom: 2px;
+  }
+  .adminOverview .adminKpi {
+    flex: none;
+    padding: 4px 8px;
+  }
+  .adminOverview .adminHead {
+    gap: 4px;
+  }
+  .adminOverview .adminFilters select {
+    min-height: 44px;
+  }
+  .caseList .barActions {
+    width: 100%;
+  }
+  .caseList .barActions input[type="search"] {
+    flex: 1;
+  }
+  .caseList .barActions > *,
+  .caseList .catPills button {
+    min-height: 44px;
+  }
+  .adminGroups {
+    flex-wrap: wrap;
+  }
+  .adminGroups button {
+    min-height: 44px;
+  }
+  .staffIdentity {
+    display: none;
+  }
+}
+.routeHint {
+  background: #fff2cc;
+  color: #704500;
+  border-radius: 8px;
+  padding: 6px 8px;
+  font-size: 13px;
+  font-weight: 650;
+}
+.transfer .routeHint {
+  margin-top: 10px;
+  text-align: left;
+  white-space: normal;
+}
+.adminOverview .expandDepartments {
+  background: var(--t);
+  border-color: var(--t);
+  color: var(--paper);
+  text-align: left;
+}
+.adminOverview .expandDepartments span {
+  color: inherit;
+  font-weight: 650;
+}
+.adminOverview .expandDepartments:hover span {
+  color: var(--ink);
+}
+.deptStrip.expanded {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 215px), 1fr));
+  overflow: visible;
+  scroll-snap-type: none;
+}
+.deptStrip.expanded .deptTile {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.deptStrip.expanded svg {
+  flex: none;
+}
+.adminOverview .adminTeam [disabled] {
+  white-space: normal;
+}
+@media (max-width: 480px) {
+  .deptStrip.expanded {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .deptStrip.expanded .deptTile {
+    padding: 8px;
+    gap: 6px;
+  }
+  .deptStrip.expanded .deptTile svg:last-child {
+    display: none;
+  }
+}
+
+.mapTools {
+  flex-wrap: wrap;
+}
+.mapTools .layers,
+.mapTools .layers button {
+  flex: none;
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.pinSection .pinMapWrap {
+  max-width: 480px;
+}
+.pinSection .pinMap:not(.satellite) .boundary.chosen {
+  fill: #fff7de;
+  stroke: #006258;
+}
+.personalCases {
+  max-height: 248px;
+  overflow-y: auto;
+}
+.personalCases summary {
+  font-weight: 650;
+  cursor: pointer;
+}
+.personalCases > div {
+  display: grid;
+  gap: 4px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--edge);
+}
+
+.caseDrawer:has(> .scopeKey) {
+  width: min(960px, 100vw);
+}
+.caseDrawer:has(> .scopeKey) > .civicMap {
+  height: clamp(340px, 72dvh, 920px);
+}
+.scopeKey {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding-block: 12px;
+  font-size: 14px;
 }

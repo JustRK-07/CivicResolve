@@ -439,11 +439,7 @@ async def complete(ref: str, body: Finish, db=DB, u=AUTH):
         "Use a new after photo",
     )
     require(
-        not await db.scalar(
-            select(Completion.id).where(
-                Completion.ref == ref, Completion.digest == digest
-            )
-        ),
+        not await db.scalar(select(Completion.id).where(Completion.digest == digest)),
         422,
         "Photo already used",
     )
@@ -527,6 +523,7 @@ async def proof(ref: str, db=DB, u=AUTH):
 
 
 STAGES = {
+    "department transfer": "Department transfer",
     "evidence submitted": "Evidence received for review",
     "confirmed": "Submitted",
     "after_photo": "Photo submitted for review",
@@ -568,11 +565,25 @@ async def timeline(ref: str, db=DB):
         .where((Audit.ref == ref) | ((Audit.trace == c.chat) & Audit.ref.is_(None)))
         .order_by(Audit.created, Audit.seq)
     )
+    # Each transfer starts a new episode. Attribute older milestones to the
+    # department responsible at that time, including after multiple transfers.
+    rows = list(rows)
+    transfers = [
+        (a.decision["episode"], a.decision["from_department"])
+        for a, _ in rows
+        if a.decision.get("reason") == "department transfer"
+    ]
+
+    def responsible(episode):
+        return next(
+            (previous for number, previous in transfers if episode < number), dept.code
+        )
+
     return [
         dict(
             stage=STAGES[a.decision["reason"]],
             role=role or "system",
-            department=dept.code,
+            department=responsible(a.decision.get("episode", 0)),
             at=utc(a.created),
             audit=a.id,
             target=a.decision.get("target"),

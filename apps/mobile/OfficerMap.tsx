@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { View, Text, TextInput, ScrollView, Image } from "react-native";
 import {
   type Client,
@@ -14,6 +14,7 @@ import {
   urgencyText,
   statusLabel,
   categoryText,
+  departmentText,
 } from "@civic/design";
 import { caseMarkers, coordinates, tagLabel } from "@civic/design/useMap";
 import type { GeoTag } from "@civic/design/mapTiles";
@@ -26,34 +27,55 @@ export function OfficerMap({
   c,
   lang,
   tools,
+  header,
+  scope,
   children,
 }: Props & {
   tools: ReactNode;
+  header?: ReactNode;
+  scope?: { department?: string; zone?: string };
   children: (ticket: Ticket, close: () => void) => ReactNode;
 }) {
-  const q = useQueue(c),
+  const q = useQueue(c, scope),
     k = intakeLabelSet(lang);
   const [list, toggle] = useState(false),
     [only, setOnly] = useState(false),
     [id, select] = useState(""),
     [expanded, open] = useState(false),
     [charts, show] = useState(false);
+  useEffect(() => {
+    select("");
+    open(false);
+    setOnly(false);
+    if (scope) toggle(!!scope.department);
+  }, [scope?.department, scope?.zone]);
   const r = q.rows.find((r) => r.ref === id),
-    pins = caseMarkers(q.rows, lang, { includeZoneFallback: true }),
+    pins = caseMarkers(q.rows, lang),
     unpinnedCount = q.rows.filter((row) => !coordinates(row)).length;
   const label = (r: Ticket) =>
     [
       r.ref,
+      ...(r.route_hint
+        ? [
+            j(lang, "checkRoute") +
+              " · " +
+              departmentText(r.route_hint.department, lang),
+          ]
+        : []),
       categoryText(r.category, lang),
       urgencyText(r.urgency ?? "unknown", lang),
       statusLabel(r.state, lang),
       r.location?.locality || r.zone,
+      ...(c.auth?.role === "admin" && r.department
+        ? [departmentText(r.department, lang)]
+        : []),
     ].join(" · ");
   return (
     <ScrollView
       keyboardShouldPersistTaps="handled"
       contentContainerStyle={{ padding: 12, gap: 8 }}
     >
+      {header}
       <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
         <Chip label={k.map} active={!list} onPress={() => toggle(false)} />
         <Chip
@@ -121,7 +143,10 @@ export function OfficerMap({
             lang={lang}
             markers={pins}
             selected={id}
-            onOpen={select}
+            onOpen={(ref) => {
+              open(false);
+              select(ref);
+            }}
           />
           {r && (
             <Chip active label={label(r) + " ›"} onPress={() => open(true)} />

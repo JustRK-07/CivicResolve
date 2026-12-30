@@ -6,6 +6,8 @@ services:
     image: civic-local
     env_file: [.env, .cache/telegram.env]
     environment:
+      GEMINI_API_KEY: ""
+      VISION_PROVIDER: "off"
       SARVAM_API_KEY: ""
       CMD_API_KEY: ""
       ORCH_LLM_URL: ""

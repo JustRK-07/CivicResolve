@@ -54,9 +54,12 @@ K_ANONYMITY = 3
 
 REGION_INTENT = re.compile(
     r"(?:what(?:'s| is| are)? (?:going on|happening|happened)|\bnews\b|"
-    r"\bupdates?\b|\bstatus\b|\bsituation\b|\beta\b|\bwhen will\b|"
-    r"काय चालू|काय चालले|काय सुरू|माहिती|अपडेट|कधी|कब|स्थिति|समाचार|खबर|क्या चल|"
-    r"क्या हो रहा|होगा|येणार|chal raha|chalu|kab tak|kya chal|mahiti)",
+    r"\bupdates?\b|\bstatus\b|\bsituation\b|\boverview\b|\bconditions?\b|"
+    r"\b(?:area|region|taluka)\s+info\b|\bhow\s+is\b|\btell me about\b|"
+    r"\babout\s+[a-z]+\b|\beta\b|\bwhen will\b|"
+    r"काय चालू|काय चालले|काय सुरू|माहिती|अपडेट|परिस्थिती|आढावा|तपशील|कधी|कब|"
+    r"स्थिति|हालत|बारे में|समाचार|खबर|क्या चल|क्या हो रहा|होगा|येणार|"
+    r"chal raha|chalu|kab tak|kya chal|mahiti|kasa ahe|kaisa hai|halat|paristhiti)",
     re.I,
 )
 
@@ -748,7 +751,7 @@ def detect_region_question(text, zones):
     zone = None
     folded = text.casefold()
     for z in sorted(zones):
-        if z.casefold() in folded:
+        if re.search(r"(?<!\w)" + re.escape(z.casefold()) + r"(?!\w)", folded):
             zone = z
             break
     if zone is None:

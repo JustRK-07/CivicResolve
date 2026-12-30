@@ -1,4 +1,4 @@
-const { app, BrowserWindow, session } = require("electron");
+const { app, BrowserWindow, session, shell } = require("electron");
 const path = require("node:path");
 const index = path.join(__dirname, "dist/index.html");
 const origin = require("node:url").pathToFileURL(index).href;
@@ -42,8 +42,25 @@ app.whenReady().then(() => {
   );
   session.defaultSession.setDevicePermissionHandler(() => false);
   session.defaultSession.on("will-download", (e) => e.preventDefault());
-  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-  win.webContents.on("will-navigate", (e) => e.preventDefault());
+  const openExternal = (raw) => {
+    try {
+      const target = new URL(raw);
+      if (target.protocol !== "https:" || target.username || target.password)
+        return false;
+      void shell.openExternal(target.href).catch(() => {});
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    openExternal(url);
+    return { action: "deny" };
+  });
+  win.webContents.on("will-navigate", (e, url) => {
+    e.preventDefault();
+    if (url !== origin) openExternal(url);
+  });
   win.webContents.on("will-frame-navigate", (e) => e.preventDefault());
   win.webContents.on("will-redirect", (e) => e.preventDefault());
   win.webContents.on("will-attach-webview", (e) => e.preventDefault());

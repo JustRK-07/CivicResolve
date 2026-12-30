@@ -156,7 +156,9 @@ try {
   const enLabels = (await enChips.allTextContents()).map((x) => x.trim());
   assert.ok(
     enLabels.some((l) =>
-      /Nanded|Ardhapur|Potholes|Roads|Choose|Low|Normal|Urgent/i.test(l),
+      /Nanded|Ardhapur|Potholes|Roads|Choose|Low|Normal|Urgent|people?|^\d+$/i.test(
+        l,
+      ),
     ),
     `expected English chips, got ${enLabels.join(" | ")}`,
   );

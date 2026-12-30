@@ -94,6 +94,14 @@ function PinPicker({
       ? focusMap(...projectLatLon(value.lat, value.lon))
       : initialPinFrame,
   );
+  const town = nandedTalukas.find((t) => t.zone === value.zone);
+  // Frame a zone without fabricating a pin. Do not recenter during manual dragging.
+  useEffect(() => {
+    if (value.lat != null && value.lon != null) {
+      if (value.precision === "gps")
+        setFrame(focusMap(...projectLatLon(value.lat, value.lon), 7.8125));
+    } else setFrame(town ? focusMap(town.x, town.y, 31.25) : initialPinFrame);
+  }, [town, value.lat, value.lon, value.precision]);
   const [expanded, expand] = useState(false);
   const point =
     value.lat != null && value.lon != null
@@ -104,6 +112,7 @@ function PinPicker({
       lang={lang}
       online={c.online}
       spot={point}
+      area={town}
       markers={
         point
           ? [
@@ -1260,6 +1269,9 @@ export function DraftContents({ c, t, lang, onCollapse }: Props) {
               touchDescription(text);
             }}
           />
+        )}
+        {valid && d.lat == null && (
+          <small className="notice">{k.zoneOnlyNotice}</small>
         )}
         <div className="row intakeActions">
           {dirty || h.pack !== c.catalog?.pack ? (

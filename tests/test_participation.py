@@ -55,6 +55,66 @@ async def test_smart(client):
     assert (await client.get("grievances")).json() == []
 
 
+async def test_smart_followup_merges_draft(client):
+    await signup(client)
+    h = (await client.post("intake/sessions")).json()["chat"]
+    path = "intake/sessions/" + h + "/messages"
+    first = await client.post(
+        path, json=dict(text="Water leak in Central near market", version=0)
+    )
+    assert first.status_code == 200, first.text
+    v = first.json()["version"]
+    assert first.json()["draft"]["category"] == "water"
+    assert first.json()["draft"]["zone"] == "Central"
+    second = await client.post(
+        path,
+        json=dict(
+            text="50 people affected urgent near school",
+            smart="voice",
+            version=v,
+        ),
+    )
+    assert second.status_code == 200, second.text
+    d = second.json()["draft"]
+    assert d["category"] == "water" and d["zone"] == "Central"
+    assert "Water leak in Central near market" in d["description"]
+    assert "50 people affected urgent near school" in d["description"]
+    assert d["affected"] == 50 and d["urgency"] == "high"
+
+
+async def test_completion_photo_reuse_is_global(client):
+    refs = []
+    for desc in ["Burst valve near north gate", "Leaking main by east school"]:
+        refs.append((await create(client, "water", "Central", desc))["ref"])
+    await drain()
+    await login(client, "officer")
+    versions = []
+    for ref in refs:
+        row = next(
+            r for r in (await client.get("officer/queue")).json() if r["ref"] == ref
+        )
+        reviewed = await client.post(
+            "officer/" + ref + "/review", json=intent(row["version"])
+        )
+        assert reviewed.status_code == 200, reviewed.text
+        versions.append((ref, reviewed.json()["version"]))
+    shared = photo("orange")
+    first_ref, first_v = versions[0]
+    second_ref, second_v = versions[1]
+    assert (
+        await client.post(
+            "officer/" + first_ref + "/complete",
+            json=dict(**intent(first_v), photo=shared),
+        )
+    ).status_code == 200
+    reused = await client.post(
+        "officer/" + second_ref + "/complete",
+        json=dict(**intent(second_v), photo=shared),
+    )
+    assert reused.status_code == 422
+    assert "already used" in reused.text
+
+
 async def test_join_and_follow(client):
     desc = "cracked aqueduct opposite greenfield cinema"
     a = await create(client, "water", "Central", desc)

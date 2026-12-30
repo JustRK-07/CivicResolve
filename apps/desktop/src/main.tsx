@@ -7,7 +7,7 @@ import {
   useMedia,
   Drawer,
 } from "./OfficerMap";
-import { tagLabel } from "@civic/design/useMap";
+import { tagLabel, areaMarkers, coordinates } from "@civic/design/useMap";
 import { CivicMap } from "./CivicMap";
 import { StreetLayer } from "./StreetLayer";
 import {
@@ -26,15 +26,19 @@ import {
   type Proof,
   risk,
   radarColor,
+  useAdminWorkspace,
 } from "@civic/contracts";
 import { AreaChart } from "./Charts";
 import { Community } from "./Community";
+import { AdminSummary, TransferPanel } from "./Admin";
 import {
   ChatLocation,
   IntakeSidebar,
   NewsStrip,
   DraftContents,
 } from "./Intake";
+import { HelplineDialog } from "./HelplineCall";
+import { helplineBadge } from "@civic/design/helpline";
 import { createRoot } from "react-dom/client";
 import { useEffect, useRef, useState } from "react";
 import { MotionConfig, motion } from "motion/react";
@@ -71,9 +75,11 @@ import {
   zoneText,
   intakeLabelSet,
   draftCompletion,
+  modeLabel,
 } from "@civic/design";
 import {
   Client,
+  type AnalyzedPhoto,
   fields,
   useChat,
   Vault,
@@ -99,6 +105,7 @@ import {
   LogOut,
   Mic,
   Moon,
+  Phone,
   Snowflake,
   Minus,
   Maximize,
@@ -163,7 +170,6 @@ function QuickChips({ c, lang }: { c: Client; lang: Locale }) {
   const chips = quickChips(c.current?.draft, c.catalog?.items ?? [], chipLang);
   if (
     !c.current?.draft?.missing?.length ||
-    needsAreaPin(c.current?.draft, c.catalog?.items) ||
     !chips.length ||
     c.ticket ||
     c.pending.some((p) => p.op.local === c.chat)
@@ -612,7 +618,7 @@ function ConversationMessage({
       data-lang={payload.lang}
     >
       <div className="messageBody">
-        {submitted && (
+        {submitted ? (
           <div className="messageMeta">
             <strong>
               {mine
@@ -623,6 +629,21 @@ function ConversationMessage({
             </strong>
             {time}
           </div>
+        ) : (
+          bot &&
+          (() => {
+            const label = modeLabel(payload.mode, lang);
+            return label ? (
+              <span
+                className={
+                  "modePill mode-" +
+                  (payload.mode ?? "draft").replace(/[^a-z0-9_-]/gi, "")
+                }
+              >
+                {label}
+              </span>
+            ) : null;
+          })()
         )}
         <span>{payload.text}</span>
       </div>
@@ -1227,6 +1248,8 @@ function Correction({ c, r, lang }: { c: Client; r: Ticket; lang: Locale }) {
 }
 function Staff({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
   const k = intakeLabelSet(lang);
+  const admin = c.auth?.role === "admin";
+  const board = useAdminWorkspace(c);
   const [reveal, setReveal] = useState<{ ref: string; body: string }>();
   const [groups, group] = useState<
     { category: string; zone: string; incidents: number }[]
@@ -1262,6 +1285,8 @@ function Staff({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
       key={c.auth?.account}
       c={c}
       lang={lang}
+      scope={board.scope}
+      header={admin ? <AdminSummary board={board} lang={lang} /> : undefined}
       tools={
         <>
           <Community c={c} lang={lang} />
@@ -1284,6 +1309,7 @@ function Staff({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
             <small>
               {zoneText(r.zone, lang)} · {categoryText(r.category, lang)} ·{" "}
               {urgencyText(r.urgency ?? "unknown", lang)}
+              {r.department ? " · " + r.department : ""}
             </small>
           </div>
           {r.sla && (
@@ -1301,6 +1327,7 @@ function Staff({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
           ) : (
             <>
               <h2>{r.description}</h2>
+              {admin && <TransferPanel board={board} lang={lang} c={c} r={r} />}
               <CaseLocation c={c} r={r} lang={lang} />
               <div className="row wrap facts">
                 <b>
@@ -1361,7 +1388,7 @@ function Staff({ c, t, lang }: { c: Client; t: string[]; lang: Locale }) {
                 <p>{r.evidence?.join(" · ")}</p>
                 <Evidence c={c} r={r} lang={lang} />
               </details>
-              <Correction c={c} r={r} lang={lang} />
+              {!admin && <Correction c={c} r={r} lang={lang} />}
               {r.unmask && (
                 <button
                   onClick={() =>
@@ -1442,11 +1469,13 @@ function Composer({
   t,
   snow,
   lang,
+  onAnalyzed,
 }: {
   c: Client;
   t: string[];
   snow: boolean;
   lang: Locale;
+  onAnalyzed?: (result: AnalyzedPhoto) => void;
 }) {
   const [rec, set] = useState<MediaRecorder>(),
     [level, meter] = useState(0),
@@ -1551,7 +1580,7 @@ function Composer({
       reader.onerror = () => reject(Error("Could not read this photo"));
       reader.readAsDataURL(photo);
     });
-    const done = await c.upload(raw, hash, photo.type, photo.size);
+    const done = await c.upload(raw, hash, photo.type, photo.size, lang);
     c.setThumbnail({
       id: done.id,
       uri: "data:" + photo.type + ";base64," + raw,
@@ -1580,6 +1609,9 @@ function Composer({
           suggestion: result.suggestion,
         });
       }
+      await c.refresh();
+      await c.sync();
+      onAnalyzed?.(result);
       setAnalysis({ status: "done", upload });
       setUploadId(undefined);
     } catch (e) {
@@ -1605,7 +1637,7 @@ function Composer({
                 disabled={!c.online || c.busy}
                 onClick={() => c.run(() => attach("private"))}
               >
-                {visionOn ? k.photoPrivate : k.photoPrivateOff}
+                {k.photoPrivate}
               </button>
               {visionOn && (
                 <button
@@ -1631,8 +1663,13 @@ function Composer({
                 {t[15]}
               </button>
             </div>
+            <small className="muted">{k.photoGpsNote}</small>
             {!visionOn && c.models && (
-              <small className="muted">{k.photoPrivateOff}</small>
+              <small className="muted">
+                {c.models.photo_attempts_remaining === 0
+                  ? j(lang, "photoLimit")
+                  : k.photoPrivateOff}
+              </small>
             )}
           </div>
         )}
@@ -1681,19 +1718,21 @@ function Composer({
         {analysis.status === "analyzing" && (
           <small role="status">{k.photoAnalyzing}</small>
         )}
-        {analysis.status === "failed" && analysis.upload && (
-          <div className="analysisError" role="alert">
-            <TriangleAlert />
-            <span>{k.photoFailed}</span>
-            <button
-              type="button"
-              disabled={c.busy}
-              onClick={() => c.run(() => analyzeUploaded(analysis.upload!))}
-            >
-              {k.retry}
-            </button>
-          </div>
-        )}
+        {analysis.status === "failed" &&
+          analysis.upload &&
+          c.models?.photo_attempts_remaining !== 0 && (
+            <div className="analysisError" role="alert">
+              <TriangleAlert />
+              <span>{k.photoFailed}</span>
+              <button
+                type="button"
+                disabled={c.busy}
+                onClick={() => c.run(() => analyzeUploaded(analysis.upload!))}
+              >
+                {k.retry}
+              </button>
+            </div>
+          )}
         {c.audio && (
           <button
             onClick={() =>
@@ -1957,6 +1996,9 @@ function RegionPanel({
 }) {
   const detail = c.region && c.region.zone === zone ? c.region : null;
   const name = talukaName(zone, lang);
+  const visibleCases = c.cases.filter(
+    (r) => !r.hidden && !r.restricted && r.zone === zone,
+  );
   const synced =
     c.regionsAt ||
     (detail?.last_sync ? new Date(detail.last_sync).getTime() : 0);
@@ -1970,6 +2012,26 @@ function RegionPanel({
         {t[57]}: {synced ? new Date(synced).toLocaleString() : "—"}
         {detail?.offline ? " · " + t[44] : ""}
       </small>
+      {visibleCases.length > 0 && (
+        <details className="personalCases" open>
+          <summary>
+            {j(lang, "scopedReports")} · {visibleCases.length}
+          </summary>
+          {visibleCases.map((r) => (
+            <div key={r.ref}>
+              <strong>{categoryText(r.category, lang)}</strong>
+              <small>
+                {r.ref} · {statusLabel(r.state, lang)} ·{" "}
+                {coordinates(r)
+                  ? r.location?.precision === "snapped"
+                    ? j(lang, "approximate")
+                    : intakeLabelSet(lang).pinned
+                  : intakeLabelSet(lang).unpinned}
+              </small>
+            </div>
+          ))}
+        </details>
+      )}
       {detail ? (
         <>
           <section>
@@ -2059,6 +2121,10 @@ function MapView({
   canReport: boolean;
 }) {
   const [explore, setExplore] = useState(false);
+  const [report, setReport] = useState("");
+  const scoped = c.cases.filter((r) => !r.restricted && !r.hidden);
+  const selectedReport = scoped.find((r) => r.ref === report);
+  const pins = areaMarkers(scoped, lang);
   const [heat, showHeat] = useState(false);
   const [satellite, setSatellite] = useState(false);
   const [zoom, setZoom] = useState(1);
@@ -2170,7 +2236,12 @@ function MapView({
             ))}
           </select>
         </div>
-        <button onClick={() => setExplore(true)}>
+        <button
+          onClick={() => {
+            setReport("");
+            setExplore(true);
+          }}
+        >
           <MapPinned />
           {intakeLabelSet(lang).openMap} · {intakeLabelSet(lang).useGps}
         </button>
@@ -2179,19 +2250,32 @@ function MapView({
             <CivicMap
               lang={lang}
               online={c.online}
-              selected={zone}
-              markers={nandedTalukas.map((t) => ({
-                ...t,
-                id: t.zone,
-                label: t.names[lang],
-                color: "#006258",
-                symbol: "•",
-              }))}
+              area={town}
+              selected={report}
+              markers={pins}
               onOpen={(id) => {
+                if (scoped.some((r) => r.ref === id)) {
+                  setReport(id);
+                  return;
+                }
                 setZone(id);
                 setExplore(false);
               }}
             />
+            <div className="scopeKey">
+              <strong>
+                {j(lang, "scopedReports")} · {scoped.length}
+              </strong>
+              <span>
+                {intakeLabelSet(lang).unpinned} ·{" "}
+                {scoped.filter((r) => !coordinates(r)).length}
+              </span>
+            </div>
+            {selectedReport && (
+              <p className="notice" role="status">
+                {pins.find((p) => p.id === report)?.label}
+              </p>
+            )}
           </Drawer>
         )}
         <div className="mapGrid">
@@ -2838,11 +2922,15 @@ function App() {
     [reduce, reduceMotion] = useState(false),
     [view, setView] = useState<"chat" | "map">("chat"),
     [zone, setZone] = useState(""),
-    [intakeOpen, setIntakeOpen] = useState(true);
+    [intakeOpen, setIntakeOpen] = useState(true),
+    [helplineOpen, setHelplineOpen] = useState(false);
   const t = labels[lang],
     tl = threadLabels[lang],
     events = c.events.filter((e) => e.chat === c.chat),
     staff = c.auth?.role !== "citizen";
+  useEffect(() => {
+    if (c.auth) toggle(c.auth.role === "citizen" && innerWidth > 850);
+  }, [c.auth?.account]);
   const end = useRef<HTMLDivElement>(null);
   const spoken = useRef(0);
   useEffect(() => {
@@ -2974,20 +3062,51 @@ function App() {
   }
   const list = c.history
     .filter(
-      (h) => h.draft.description?.toLowerCase().includes(q.toLowerCase()) || !q,
+      (h) =>
+        h.draft.description?.toLowerCase().includes(q.toLowerCase()) ||
+        c.cases
+          .find((x) => x.chat === h.chat)
+          ?.ref.toLowerCase()
+          .includes(q.toLowerCase()) ||
+        !q,
     )
-    .map((h) => (
-      <button
-        className={"history " + (h.chat === c.chat ? "selected" : "")}
-        key={h.chat}
-        onClick={() => choose(h.chat)}
-      >
-        {c.unread.some((e) => e.chat === h.chat) && (
-          <span className="unreadDot" aria-label={j(lang, "unread")} />
-        )}
-        {h.draft.description || t[0]}
-      </button>
-    ));
+    .map((h) => {
+      const ticket = c.cases.find((x) => x.chat === h.chat);
+      const isHelpline = h.draft.channel === "helpline_sim";
+      return (
+        <button
+          className={"history " + (h.chat === c.chat ? "selected" : "")}
+          key={h.chat}
+          onClick={() => choose(h.chat)}
+        >
+          <span className="historyTitle">
+            {c.unread.some((e) => e.chat === h.chat) && (
+              <span className="unreadDot" aria-label={j(lang, "unread")} />
+            )}
+            <span className="historyText">
+              {h.draft.description ||
+                (c.events.some(
+                  (e) => e.chat === h.chat && e.kind === "evidence",
+                )
+                  ? j(lang, "photoDraft")
+                  : h.draft.zone || t[0])}
+            </span>
+          </span>
+          {(isHelpline || ticket) && (
+            <span className="historyMeta">
+              {isHelpline && (
+                <em className="historyTag">{helplineBadge(lang)}</em>
+              )}
+              {ticket && (
+                <small>
+                  {ticket.ref.slice(-6)} · {statusLabel(ticket.state, lang)}
+                </small>
+              )}
+            </span>
+          )}
+        </button>
+      );
+    });
   return (
     <MotionConfig reducedMotion={reduce ? "always" : "user"}>
       <div
@@ -3154,11 +3273,10 @@ function App() {
                     checked={reduce}
                     onChange={(e) => reduceMotion(e.target.checked)}
                   />
-                  Reduce motion
+                  {j(lang, "reduceMotion")}
                 </label>
                 <button
                   onClick={() => {
-                    stopSpeaking();
                     stopSpeaking();
                     c.logout();
                     setView("chat");
@@ -3176,7 +3294,8 @@ function App() {
             <main>
               <header className="row">
                 <button
-                  aria-label={t[12]}
+                  aria-label={staff ? t[22] : t[12]}
+                  aria-expanded={rail}
                   onClick={() => {
                     if (innerWidth <= 850) inspect(false);
                     toggle(!rail);
@@ -3184,6 +3303,30 @@ function App() {
                 >
                   <PanelLeft />
                 </button>
+                {!staff && (
+                  <button
+                    type="button"
+                    className="secondary helplineBtn"
+                    aria-label={
+                      lang === "mr"
+                        ? "हेल्पलाइन कीपॅड"
+                        : lang === "hi"
+                          ? "हेल्पलाइन कीपैड"
+                          : "Helpline keypad"
+                    }
+                    title="Helpline Call (Demo)"
+                    onClick={() => setHelplineOpen(true)}
+                  >
+                    <Phone />
+                    <span>
+                      {lang === "mr"
+                        ? "हेल्पलाइन"
+                        : lang === "hi"
+                          ? "हेल्पलाइन"
+                          : "Helpline"}
+                    </span>
+                  </button>
+                )}
                 {!staff && (
                   <button
                     className="notificationBell"
@@ -3220,6 +3363,9 @@ function App() {
                 <small className="connection">
                   {c.online ? "● " + j(lang, "online") : t[28]}
                 </small>
+                {staff && (
+                  <strong className="staffIdentity">{c.auth.account}</strong>
+                )}
                 <div className="grow" />
                 <div className="row viewToggle">
                   <button
@@ -3308,7 +3454,9 @@ function App() {
                               {homeActions(c, lang, openMap, choose).map(
                                 (action) => {
                                   const Icon = {
+                                    report: Plus,
                                     map: MapPinned,
+                                    issues: MessagesSquare,
                                     case: MessagesSquare,
                                     news: Waypoints,
                                     policy: FileCheck2,
@@ -3319,7 +3467,8 @@ function App() {
                                       data-action={action.kind}
                                       disabled={
                                         c.busy ||
-                                        (action.kind === "policy" &&
+                                        ((action.kind === "policy" ||
+                                          action.kind === "report") &&
                                           !!c.text.trim())
                                       }
                                       onClick={action.run}
@@ -3401,7 +3550,7 @@ function App() {
                                   </small>
                                 ) : e.kind === "evidence" ? (
                                   <small key={e.seq}>
-                                    Photo · {e.payload.id} · unverified
+                                    {j(lang, "photoDraft")}
                                   </small>
                                 ) : null,
                               )}
@@ -3444,7 +3593,13 @@ function App() {
                     ) : (
                       <>
                         <QuickChips c={c} lang={lang} />
-                        <Composer c={c} t={t} snow={winter} lang={lang} />
+                        <Composer
+                          c={c}
+                          t={t}
+                          snow={winter}
+                          lang={lang}
+                          onAnalyzed={() => setIntakeOpen(true)}
+                        />
                       </>
                     )}
                   </div>
@@ -3479,6 +3634,23 @@ function App() {
                   ))}
                 <small>{c.ticket?.trace}</small>
               </aside>
+            )}
+            {helplineOpen && !staff && (
+              <HelplineDialog
+                c={c}
+                lang={lang}
+                onClose={() => setHelplineOpen(false)}
+                onDraftReady={(language) => {
+                  setHelplineOpen(false);
+                  locale(language);
+                  setIntakeOpen(true);
+                }}
+                onOpenHistory={(chatId, language) => {
+                  setHelplineOpen(false);
+                  locale(language);
+                  choose(chatId);
+                }}
+              />
             )}
             {palette && (
               <div className="shade" onClick={() => open(false)}>

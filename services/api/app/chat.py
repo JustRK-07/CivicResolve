@@ -47,6 +47,7 @@ from .geo import (
     valid_pin,
     zones_in_text,
 )
+from .intake_text import needs_issue
 from .lexicon import suggest
 from .privacy import mask, seal
 from .regions import (
@@ -61,6 +62,31 @@ router = APIRouter(prefix="/api/v1")
 
 JOIN_RE = re.compile(
     r"\b(?:join|similar|duplicate|same issue|follow)\b|सहभागी|सारख|समान|जुड़|जोड़|शामिल",
+    re.I,
+)
+PUBLIC_ISSUES_RE = re.compile(
+    r"\b(?:issues?\s+(?:by|from|reported\s+by)\s+(?:people|citizens?|public|others)|"
+    r"people(?:'s)?\s+(?:issues?|problems?|complaints?|reports?)|"
+    r"(?:public|other|open|nearby|citizen|area|local)\s+(?:issues?|problems?|complaints?|reports?)|"
+    r"(?:what|which|any|show|list)\s+(?:issues?|problems?|complaints?|reports?)|"
+    r"(?:complaints?|reports?|issues?)\s+in\s+[a-z]|"
+    r"lokanchya\s+takrari|logon\s+ki\s+shikayat(?:ein)?|kya\s+shikayat)\b|"
+    r"लोकांच्या\s*तक्रारी|लोकांनी\s*नोंदवलेल्या|इतर\s*तक्रारी|सार्वजनिक\s*तक्रारी|खुल्या\s*तक्रारी|"
+    r"लोगों\s*की\s*शिकायत|अन्य\s*शिकायत|सार्वजनिक\s*शिकायत|खुली\s*शिकायत|जनता\s*की\s*समस्या",
+    re.I,
+)
+HELP_RE = re.compile(
+    r"^\s*(?:hi|hello|hey|namaste|namaskar|help|menu|start|options|"
+    r"what\s+can\s+you\s+do|how\s+does\s+this\s+work|"
+    r"नमस्कार|नमस्ते|हॅलो|हेलो|मदत|मदद|मेनू|सुरू|काय\s*करू\s*शकतो|क्या\s*कर\s*सकते\s*हो)\s*[?.!।]*\s*$",
+    re.I,
+)
+EXPLICIT_STATUS_RE = re.compile(
+    r"\b(?:news|status|updates?|overview|advisories?|articles?|bulletin|headlines?|"
+    r"situation|conditions?|happening|going on|eta|when will|how is|tell me about|"
+    r"mahiti|halat|paristhiti|kasa ahe|kaisa hai|kab tak|kya chal|chal raha|chalu)\b|"
+    r"बातमी|बातम्या|समाचार|खबर|स्थिती|स्थिति|आढावा|परिस्थिती|अपडेट|माहिती|तपशील|"
+    r"कधी|कब|येणार|होगा|हालत|बारे में|काय चालू|काय चालले|काय सुरू|क्या चल|क्या हो रहा",
     re.I,
 )
 RADAR_RE = re.compile(
@@ -359,9 +385,9 @@ def safe_llm_url(url: str, *, allow_loopback_http: bool = True) -> bool:
                 "127.0.0.1",
                 "::1",
             }
-        return parsed.scheme == "https" and (
-            allow_loopback_http or not _blocked_host(parsed.hostname)
-        )
+        if parsed.scheme != "https" or _blocked_host(parsed.hostname):
+            return False
+        return True
     except (ValueError, TypeError, AttributeError):
         return False
 
@@ -375,9 +401,13 @@ async def provider_window(db, u, chat, pack, enabled):
     version, original = chat.version, chat.draft.copy()
     await db.commit()
     yield
-    fresh = await scoped_chat(db, u, chat.id)
+    # Re-read the row with a lock; populate_existing avoids trusting the
+    # identity-map copy that existed before the commit/provider call.
+    fresh = await db.get(Chat, chat.id, with_for_update=True, populate_existing=True)
     require(
-        fresh.version == version
+        fresh
+        and fresh.owner == u.id
+        and fresh.version == version
         and fresh.draft == original
         and await current(db) == pack,
         409,
@@ -488,7 +518,12 @@ async def intake_message(id, body, db, u, call: HelplineDraft | None = None):
         os.getenv("SARVAM_API_KEY")
         or (os.getenv("CMD_API_KEY") and os.getenv("ORCH_LLM_URL"))
     )
-    safe = not body.smart and not p.risky and not chat.draft.get("risk")
+    safe = (
+        not call
+        and body.smart != "photo"
+        and not p.risky
+        and not chat.draft.get("risk")
+    )
     if call:
         require(call.zone in zones, 422, "Select the Nanded policy pack")
         chat.draft = dict(
@@ -619,8 +654,24 @@ async def intake_message(id, body, db, u, call: HelplineDraft | None = None):
             {"text": reply, "mode": "policy", "lang": lang},
         )
         return cat
+    if safe and HELP_RE.match(p.text):
+        await emit(
+            db,
+            chat,
+            "message.delta",
+            dict(text=i18n.t("help_menu", lang), mode="help", lang=lang),
+        )
+        return dict(snapshot(chat), help=True)
     news_query = p.text if safe and news_module.NEWS_RE.search(p.text) else None
-    if safe and not news_query and (area := detect_zone(p.text, zones)):
+    issues_query = (
+        p.text if safe and not news_query and PUBLIC_ISSUES_RE.search(p.text) else None
+    )
+    if (
+        safe
+        and not news_query
+        and not issues_query
+        and (area := detect_zone(p.text, zones))
+    ):
         aliases = {area.casefold(), *ZONE_ALIASES.get(area, ())}
         if p.text.strip(" .?।").casefold() in aliases:
             previous = await db.scalar(
@@ -632,6 +683,7 @@ async def intake_message(id, body, db, u, call: HelplineDraft | None = None):
                 .limit(1)
             )
             news_query = (previous or {}).get("pending_news")
+            issues_query = (previous or {}).get("pending_issues")
     if news_query:
         news_zone = detect_zone(p.text, zones) or chat.draft.get("zone") or ""
         if news_zone not in zones:
@@ -671,14 +723,150 @@ async def intake_message(id, body, db, u, call: HelplineDraft | None = None):
             ),
         )
         return dict(snapshot(chat), news=payload)
+    if issues_query:
+        issue_zone = detect_zone(p.text, zones) or chat.draft.get("zone") or ""
+        if issue_zone in zones:
+            detail = await region_detail(db, issue_zone, lang, viewer_id=u.id)
+            parts = []
+            for cluster in detail["clusters"][:4]:
+                label = i18n.category_label(cluster["category"], lang)
+                parts.append(f"{label} ({cluster['count']})")
+            active_adv = sum(
+                1
+                for a in detail["advisories"]
+                if a["status"] not in ("RESOLVED", "CANCELLED")
+            )
+            if active_adv:
+                parts.append(
+                    {
+                        "en": f"{active_adv} verified update(s)",
+                        "mr": f"{active_adv} पडताळलेली अद्यतने",
+                        "hi": f"{active_adv} सत्यापित अपडेट",
+                    }[lang]
+                )
+            zone_label = (
+                ZONE_ALIASES.get(issue_zone, (issue_zone,))[0]
+                if lang != "en"
+                else issue_zone
+            )
+            reply = (
+                i18n.t(
+                    "issues_zone_summary",
+                    lang,
+                    zone=zone_label,
+                    summary=" · ".join(parts),
+                )
+                if parts
+                else i18n.t("issues_none", lang, zone=zone_label)
+            )
+            payload = dict(
+                zone=issue_zone,
+                advisories=detail["advisories"],
+                clusters=detail["clusters"],
+                eta=detail["next_eta"],
+                verified_count=detail["verified_count"],
+                last_sync=detail["last_sync"],
+                data_origin="SYNTHETIC_DEMO",
+            )
+            await emit(db, chat, "region_status", payload)
+            candidates = []
+            if chat.draft.get("category") and chat.draft.get("zone"):
+                try:
+                    candidates = await matches_module.candidates(db, u, chat)
+                except Exception:
+                    candidates = []
+                if candidates:
+                    await emit(
+                        db,
+                        chat,
+                        "join_matches",
+                        dict(chat=chat.id, version=chat.version, matches=candidates),
+                    )
+            await emit(
+                db,
+                chat,
+                "message.delta",
+                dict(text=reply, mode="issues", lang=lang),
+            )
+            return dict(snapshot(chat), region=payload, matches=candidates)
+        rows = await region_list(db, u)
+        active_areas = []
+        for row in rows:
+            advisories = row.get("active_advisories") or 0
+            people_reports = row.get("suppressed_aggregate_count") or 0
+            if advisories > 0 or people_reports > 0:
+                active_areas.append(
+                    (
+                        people_reports + advisories,
+                        row["zone"],
+                        people_reports,
+                        advisories,
+                    )
+                )
+        if active_areas:
+            active_areas.sort(reverse=True)
+            summary_parts = []
+            for _, z, reports, advs in active_areas[:4]:
+                z_label = ZONE_ALIASES.get(z, (z,))[0] if lang != "en" else z
+                detail_bits = []
+                if reports:
+                    detail_bits.append(
+                        f"{reports} "
+                        + {
+                            "en": "reports",
+                            "mr": "तक्रारी",
+                            "hi": "शिकायतें",
+                        }[lang]
+                    )
+                if advs:
+                    detail_bits.append(
+                        f"{advs} "
+                        + {
+                            "en": "updates",
+                            "mr": "अद्यतने",
+                            "hi": "अपडेट",
+                        }[lang]
+                    )
+                summary_parts.append(f"{z_label} ({', '.join(detail_bits)})")
+            summary = " · ".join(summary_parts)
+            await emit(
+                db,
+                chat,
+                "message.delta",
+                dict(
+                    text=i18n.t("issues_overview", lang, summary=summary),
+                    mode="issues",
+                    lang=lang,
+                    pending_issues=issues_query[:500],
+                ),
+            )
+            return dict(snapshot(chat), issues=True)
+        await emit(
+            db,
+            chat,
+            "message.delta",
+            dict(
+                text=i18n.t("ask_zone_issues", lang),
+                mode="issues",
+                lang=lang,
+                pending_issues=issues_query[:500],
+            ),
+        )
+        return dict(snapshot(chat), issues=None)
+    starter = not call and needs_issue(p.text, zones)
     question_zone = None if not safe else detect_region_question(p.text, zones)
-    if (
-        question_zone
-        and "zone" in (chat.draft.get("missing") or [])
-        and not REGION_INTENT.search(p.text)
+    if question_zone and (
+        (
+            (
+                "zone" in (chat.draft.get("missing") or [])
+                or (starter and not needs_issue(p.text))
+            )
+            and not REGION_INTENT.search(p.text)
+        )
+        or (suggest(p.text, codes) and not EXPLICIT_STATUS_RE.search(p.text))
     ):
-        # A bare zone answer to "Which area?" fills the draft; regional news
-        # still answers explicit questions or a zone named outside the prompt.
+        # A bare zone answer to "Which area?" or a concrete complaint report
+        # ("water leak in Nanded") fills the draft instead of returning status.
         question_zone = None
     if question_zone:
         # Grounded regional status: exact same helper as GET /regions/{zone};
@@ -813,14 +1001,70 @@ async def intake_message(id, body, db, u, call: HelplineDraft | None = None):
         "Already joined",
     )
     data = chat.draft.copy()
+    if needs_issue(data.get("description"), zones):
+        data.pop("description", None)
+    if starter and not p.risky:
+        # A bare area is an answer, never a complaint. Preserve an existing pin.
+        area = detect_zone(p.text, zones) or body.area
+        if area in zones and data.get("lat") is None:
+            data["zone"] = area
+        if body.lat is not None or body.lon is not None:
+            require(valid_pin(body.lat, body.lon), 422, "Location outside district")
+            area = nearest_zone(body.lat, body.lon, zones)
+            require(area, 409, "unmapped location")
+            data.update(
+                zone=area,
+                lat=body.lat,
+                lon=body.lon,
+                location_precision=body.location_precision or "pin",
+            )
+        if not data.get("description"):
+            data.update(
+                description="",
+                missing=[
+                    key
+                    for key in ("description", "category", "zone", "affected")
+                    if not data.get(key)
+                ],
+            )
+            if data != chat.draft:
+                chat.version += 1
+                chat.pack = cat["pack"]
+                chat.draft = data
+                await emit(db, chat, "draft", snapshot(chat))
+            prompt = "ask_description" if data.get("zone") else "report_start"
+            await emit(
+                db,
+                chat,
+                "message.delta",
+                dict(text=i18n.t(prompt, lang), mode="report", lang=lang),
+            )
+            return dict(snapshot(chat), report=True)
     if body.smart:
+        # Smart photo/voice follow-ups enrich an existing draft; they must not
+        # erase an already selected category, description, pin or provenance.
         data = {
+            **data,
             "risk": data.get("risk", False),
             "zone": body.area if body.area in zones else data.get("zone", ""),
-            "affected": 1,
-            "urgency": "normal",
+            "affected": data.get("affected") or 1,
+            "urgency": data.get("urgency")
+            if data.get("urgency") in ("low", "normal", "high")
+            else "normal",
         }
     text = p.text
+    if body.smart:
+        prior = (data.get("description") or "").strip()
+        addition = text.strip()
+        if (
+            not starter
+            and prior
+            and addition
+            and addition.casefold() not in prior.casefold()
+        ):
+            data["description"] = (prior + " " + addition)[:2000]
+        elif not prior:
+            data.pop("description", None)
     exact_codes = {
         item["code"]
         for item in cat["items"]
@@ -867,7 +1111,12 @@ async def intake_message(id, body, db, u, call: HelplineDraft | None = None):
                 ml_top3=result.get("top3", []),
             )
             code = result["category"]
-        if not body.smart and not code and (external or os.getenv("LOCAL_LLM")):
+        if (
+            not call
+            and body.smart != "photo"
+            and not code
+            and (external or os.getenv("LOCAL_LLM"))
+        ):
             label_map = await external_labels(db, cat["pack"], cat["items"])
             async with provider_window(db, u, chat, cat["pack"], True):
                 if not code and os.getenv("LOCAL_LLM"):
@@ -1040,7 +1289,7 @@ async def intake_message(id, body, db, u, call: HelplineDraft | None = None):
     prompt_key = i18n.PROMPT_KEYS[missing[0]] if missing else "check_draft"
     reply = i18n.t(prompt_key, lang)
     phraser = None
-    if not risk and not body.smart:
+    if not risk and not call and body.smart != "photo":
         # Optional LLM phrasing of an already-grounded template; facts are
         # masked structured fields only and failure falls back to the template.
         facts = dict(

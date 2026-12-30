@@ -13,6 +13,7 @@ import {
   project,
   unproject,
   focusMap,
+  reportFrame,
   clusters,
   tileGrid,
   distanceM,
@@ -83,10 +84,20 @@ export type MapProps = {
   selected?: string;
   onOpen?: (id: string) => void;
   spot?: Point;
+  area?: Point;
   onPick?: (p: GeoTag) => void;
 };
 export function useMap(
-  { lang, online, markers = [], selected, onOpen, spot, onPick }: MapProps,
+  {
+    lang,
+    online,
+    markers = [],
+    selected,
+    onOpen,
+    spot,
+    area,
+    onPick,
+  }: MapProps,
   locate: Locate,
   config: { url: string; attribution: string; maxZoom: number },
 ) {
@@ -96,7 +107,9 @@ export function useMap(
   const [frame, updateFrame] = useState<MapWindow>(() =>
     spot
       ? focusMap(...project(spot, false), 7.8125)
-      : { left: 0, top: 0, size: 1000 },
+      : area
+        ? focusMap(...project(area, false), 62.5)
+        : reportFrame(markers),
   );
   const [pinError, warn] = useState("");
   const [mine, setMine] = useState<GeoTag>(),
@@ -268,20 +281,11 @@ export function clusterTone(items: Marker[]) {
     (cur.priority ?? 0) > (best.priority ?? 0) ? cur : best,
   );
 }
-export function caseMarkers(
-  rows: Ticket[],
-  lang: Locale,
-  { includeZoneFallback = false } = {},
-): Marker[] {
-  const k = intakeLabelSet(lang);
+export function caseMarkers(rows: Ticket[], lang: Locale): Marker[] {
   return rows.flatMap((r) => {
-    const exact = coordinates(r);
-    const town =
-      !exact && includeZoneFallback
-        ? nandedTalukas.find((t) => t.zone === r.zone)
-        : undefined;
-    const p = exact ?? (town ? { lat: town.lat, lon: town.lon } : undefined);
-    if (!p) return [];
+    const p = coordinates(r);
+    if (!p || r.hidden) return [];
+    const approximate = r.location?.precision === "snapped";
     const late =
       !["RESOLVED", "CLOSED"].includes(r.state) &&
       Date.parse(r.deadline) < Date.now();
@@ -290,14 +294,14 @@ export function caseMarkers(
       {
         ...p,
         id: r.ref,
-        approximate: !exact,
+        approximate,
         label: [
           r.ref,
           categoryText(r.category, lang),
           urgencyText(r.urgency ?? "unknown", lang),
           statusLabel(r.state, lang),
           late ? journey(lang, "overdue") : null,
-          !exact ? k.unpinned : null,
+          approximate ? journey(lang, "approximate") : null,
           r.location?.locality ?? zoneText(r.zone, lang),
         ]
           .filter(Boolean)
@@ -306,6 +310,23 @@ export function caseMarkers(
       },
     ];
   });
+}
+export function areaMarkers(rows: Ticket[], lang: Locale) {
+  const pins = caseMarkers(
+    rows.filter((r) => !r.restricted),
+    lang,
+  );
+  // Never count a town as a report in a cluster.
+  return pins.length
+    ? pins
+    : nandedTalukas.map((t) => ({
+        id: t.zone,
+        lat: t.lat,
+        lon: t.lon,
+        label: t.names[lang],
+        color: "#006258",
+        symbol: "•",
+      }));
 }
 export function tagLabel(
   tag: NonNullable<Proof["geotag"]> | GeoTag,

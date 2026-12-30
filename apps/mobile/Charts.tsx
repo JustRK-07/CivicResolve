@@ -4,7 +4,6 @@ import Svg, { Path } from "react-native-svg";
 import {
   chartText,
   distribution,
-  exampleGroups,
   queueView,
   talukaName,
   type Group,
@@ -83,20 +82,13 @@ export function AreaChart({
   lang: Locale;
 }) {
   const t = chartText(lang);
-  const sample =
-    !detail.clusters.length && detail.data_origin === "SYNTHETIC_DEMO";
-  const groups = sample ? exampleGroups(detail.zone) : detail.clusters;
+  const groups = detail.clusters;
   if (!groups.length) return null;
   return (
     <View style={s.card}>
       <Text style={s.title}>{t("title")}</Text>
-      <Text style={s.note}>{t(sample ? "sample" : "live")}</Text>
-      <Ring
-        key={detail.zone + sample}
-        groups={groups}
-        lang={lang}
-        sample={sample}
-      />
+      <Text style={s.note}>{t("live")}</Text>
+      <Ring key={detail.zone} groups={groups} lang={lang} />
     </View>
   );
 }

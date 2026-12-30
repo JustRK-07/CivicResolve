@@ -32,7 +32,7 @@ async def metrics(db=Depends(database)):
 
 
 @router.get("/health/models")
-async def models():
+async def models(db=Depends(database)):
     from ml.pipeline import load
 
     version = os.getenv("MODEL_VERSION")
@@ -48,6 +48,8 @@ async def models():
         voice_providers.append(os.getenv("SARVAM_STT_MODEL", "saaras:v4"))
     if os.getenv("WHISPER_PATH"):
         voice_providers.append("faster-whisper-small")
+    active = vision.resolve_provider()
+    remaining = await vision.remaining(db) if active == "gemini" else None
     common = dict(
         speech=bool(voice_providers),
         speech_providers=voice_providers,
@@ -57,7 +59,8 @@ async def models():
         ocr=bool(os.getenv("OCR_SPACE_KEY")),
         gemini_configured=bool(os.getenv("GEMINI_API_KEY")),
         vision_provider=vision.provider_mode(),
-        vision_active=vision.resolve_provider(),
+        vision_active="off" if remaining == 0 else active,
+        photo_attempts_remaining=remaining,
         news_feed_enabled=news.feed_enabled(),
         urgency_model_configured=bool(os.getenv("URGENCY_MODEL_PATH")),
         orchestrator_configured=bool(

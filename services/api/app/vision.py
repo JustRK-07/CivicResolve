@@ -9,23 +9,50 @@ masked and validated before it reaches a draft.
 import asyncio
 import base64
 import json
+import logging
 import os
 import re
 from typing import Literal
 from urllib.parse import urlsplit
 
 from pydantic import Field, ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, select, text, update
 
-from .db import Category, Department
+from .db import Audit, Category, Current, Department
 from .domain import Input
 from .privacy import mask
 
 PROVIDERS = ("off", "ocr_space", "gemini", "auto")
-DEFAULT_MODEL = "gemini-2.5-flash"
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
 MODEL_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 MAX_RESPONSE_BYTES = 1_000_000
 OFFICIAL_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/"
+
+log = logging.getLogger("civic.vision")
+
+RESPONSE_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "suggested_category": {"type": "string"},
+        "summary": {"type": "string"},
+        "extracted_text": {"type": "string"},
+        "urgency_hint": {
+            "type": "string",
+            "enum": ["low", "normal", "high", "unknown"],
+        },
+        "hazard_flags": {"type": "array", "items": {"type": "string"}},
+        "confidence": {"type": "number"},
+    },
+    "required": [
+        "suggested_category",
+        "summary",
+        "extracted_text",
+        "urgency_hint",
+        "hazard_flags",
+        "confidence",
+    ],
+}
 
 
 class VisionError(Exception):
@@ -68,6 +95,29 @@ def resolve_provider() -> str:
         if ocr:
             return "ocr_space"
     return "off"
+
+
+async def lock_budget(db):
+    if db.bind.dialect.name == "postgresql":
+        await db.execute(text("select pg_advisory_xact_lock(7412, 1)"))
+    else:
+        await db.execute(
+            update(Current).where(Current.id == 1).values(pack=Current.pack)
+        )
+
+
+async def remaining(db):
+    try:
+        limit = int(os.getenv("GEMINI_PHOTO_LIMIT", "2"))
+    except ValueError:
+        return 0
+    used = await db.scalar(
+        select(func.count(Audit.id)).where(
+            Audit.decision["reason"].as_string() == "vision requested",
+            Audit.decision["provider"].as_string() == "gemini",
+        )
+    )
+    return max(0, limit - used)
 
 
 def endpoint() -> str:
@@ -189,6 +239,7 @@ async def gemini_analyze(blob: bytes, labels: dict[str, str] | None = None) -> d
         "generationConfig": {
             "temperature": 0.0,
             "responseMimeType": "application/json",
+            "responseJsonSchema": RESPONSE_SCHEMA,
         },
     }
     try:
@@ -208,6 +259,8 @@ async def gemini_analyze(blob: bytes, labels: dict[str, str] | None = None) -> d
             ) as response:
                 if 300 <= response.status_code < 400:
                     raise VisionError("insecure_endpoint")
+                if response.status_code == 404:
+                    raise VisionError("model_unavailable")
                 if response.status_code == 429:
                     raise VisionError("rate_limited")
                 if response.status_code in (400, 401, 403):
@@ -224,14 +277,34 @@ async def gemini_analyze(blob: bytes, labels: dict[str, str] | None = None) -> d
     try:
         parts = body["candidates"][0]["content"]["parts"]
         content = "".join(
-            part.get("text", "") for part in parts if isinstance(part, dict)
+            part.get("text", "")
+            for part in parts
+            if isinstance(part, dict) and not part.get("thought")
         )
     except Exception as exc:
+        log.warning(
+            "gemini response missing content: %s",
+            body.get("promptFeedback", {}).get("blockReason")
+            if isinstance(body, dict)
+            else None,
+        )
         raise VisionError("invalid_response") from exc
+    if not content.strip():
+        log.warning(
+            "gemini response empty content: %s",
+            body.get("promptFeedback", {}).get("blockReason")
+            if isinstance(body, dict)
+            else None,
+        )
+        raise VisionError("invalid_response")
     data = _extract_json(content)
     try:
         parsed = ModelReply.model_validate(data)
     except ValidationError as exc:
+        log.warning(
+            "gemini response schema validation failed fields=%s",
+            sorted(data.keys()),
+        )
         raise VisionError("invalid_response") from exc
     return dict(
         provider="gemini",

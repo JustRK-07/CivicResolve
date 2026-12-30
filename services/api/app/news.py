@@ -39,7 +39,9 @@ from .regions import _vote_maps, active_zones
 router = APIRouter(prefix="/api/v1")
 
 NEWS_RE = re.compile(
-    r"\b(?:news|articles?|bulletin|headlines?)\b|बातमी|बातम्या|समाचार|खबर|लेख|वृत्त",
+    r"\b(?:news|articles?|bulletin|headlines?|advisories?|announcements?|notices?|"
+    r"(?:local|latest|recent|area)\s+updates?|batmya|batmi|samachar|khabar|taaja|taza)\b|"
+    r"बातमी|बातम्या|समाचार|खबर|लेख|वृत्त|सूचना|जाहिरात|ताज्या",
     re.I,
 )
 FIXTURE = Path(__file__).resolve().parents[3] / "data" / "fixtures" / "news.json"
@@ -269,7 +271,7 @@ async def ingest(
         or mask(summary).risky
     ):
         raise ValueError("risky article rejected")
-    clean_title = mask(raw_title, protect=frozenset()).text[:160]
+    clean_title = mask(raw_title).text[:160]
     clean_summary = mask(raw_summary).text[:MAX_SUMMARY]
     clean_source = mask(raw_source).text[:80] or "Local bulletin"
     digest = content_hash(pack, source_url, clean_title, clean_summary)

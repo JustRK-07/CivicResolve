@@ -19,6 +19,32 @@ export const focusMap = (x: number, y: number, size = 15.625) => ({
   top: y - size / 2,
   size,
 });
+// Fit scoped reports in the same district coordinates as the vector renderer.
+// Leave room for controls and avoid zooming past street level on a single pin.
+export function reportFrame(markers: Marker[]): MapWindow {
+  if (!markers.length) return { left: 0, top: 0, size: 1000 };
+  let minX = 1000,
+    minY = 1000,
+    maxX = 0,
+    maxY = 0;
+  for (const marker of markers) {
+    const [x, y] = project(marker, false);
+    minX = Math.min(minX, x);
+    maxX = Math.max(maxX, x);
+    minY = Math.min(minY, y);
+    maxY = Math.max(maxY, y);
+  }
+  const size = Math.min(
+    1000,
+    Math.max(15.625, 2 * (maxY - minY), 1.45 * (maxX - minX)),
+  );
+  const bound = (n: number) => Math.max(0, Math.min(1000 - size, n));
+  return {
+    size,
+    left: bound((minX + maxX - size) / 2),
+    top: bound((minY + maxY - size) / 2),
+  };
+}
 const rad = Math.PI / 180;
 export function distanceM(a: Point, b: Point) {
   return (

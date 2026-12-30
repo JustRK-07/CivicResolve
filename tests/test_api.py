@@ -117,6 +117,23 @@ def test_privacy(text, secret):
 
 
 @pytest.mark.parametrize(
+    "text",
+    [
+        "Water leak at house no 12, Nanded 431601 phone 9876543210",
+        "पाणी गळती नांदेड येथे ९८७६५४३२१०",
+        "[ADDRESS_1] leak near [PHONE_1]",
+        "मी नांदेड मध्ये राहतो",
+        "Address: Shop 5, Shivaji Nagar, Nanded",
+    ],
+)
+def test_privacy_masking_is_idempotent_and_keeps_civic_terms(text):
+    once = mask(text).text
+    assert mask(once).text == once
+    if "नांदेड" in text:
+        assert "नांदेड" in once
+
+
+@pytest.mark.parametrize(
     "msg", ["पाणी येत नाही", "पानी नहीं आ रहा", "No water", "pani nahi please help"]
 )
 async def test_conversation(client, msg):
@@ -174,6 +191,9 @@ async def drain(n=5):
 
 
 async def test_workers(client):
+    # Other tests share this temporary database. Clear earlier pending work before
+    # measuring the two distinct dispatch cycles for this receipt.
+    await drain()
     a = await create(client, "receipt", "Central", "digital receipt")
     path = "grievances/" + a["ref"]
     await drain(2)

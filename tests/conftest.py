@@ -26,8 +26,9 @@ os.environ.update(
     E5_VERSION="",
     VISION_PROVIDER="off",
     GEMINI_API_KEY="",
-    GEMINI_MODEL="gemini-2.5-flash",
+    GEMINI_MODEL="gemini-3.5-flash-lite",
     GEMINI_TIMEOUT_SECONDS="20",
+    GEMINI_PHOTO_LIMIT="1000",
     NEWS_FEED_ENABLED="0",
     NEWS_ALLOWLIST_DOMAINS="",
 )

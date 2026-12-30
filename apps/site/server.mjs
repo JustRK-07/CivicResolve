@@ -95,7 +95,30 @@ const siteOrigins = new Set([
   "http://localhost:" + port,
   ...(process.env.SITE_ORIGIN ? [process.env.SITE_ORIGIN] : []),
 ]);
+function originAllowed(req) {
+  const origin = req.headers.origin;
+  if (origin) return siteOrigins.has(origin);
+  // No-JS form posts from same-origin pages may omit Origin; only allow when
+  // the browser marks the request same-origin and the referrer is ours.
+  if (req.headers["sec-fetch-site"] !== "same-origin") return false;
+  try {
+    return siteOrigins.has(new URL(req.headers.referer || "").origin);
+  } catch {
+    return false;
+  }
+}
+function remoteAddress(req) {
+  const raw = req.socket.remoteAddress || "unknown";
+  return raw.startsWith("::ffff:") ? raw.slice(7) : raw;
+}
 async function contact(req, res) {
+  const form = (req.headers["content-type"] || "")
+    .split(";")[0]
+    .trim()
+    .toLowerCase();
+  const isJson = form === "application/json";
+  const isForm = form === "application/x-www-form-urlencoded";
+  const wantsHtml = isForm && (req.headers.accept || "").includes("text/html");
   const reply = (code, result = {}) => {
     res.writeHead(code, {
       "Content-Type": "application/json",
@@ -103,28 +126,62 @@ async function contact(req, res) {
     });
     res.end(JSON.stringify(result));
   };
+  const html = (code, text, headers = {}) => {
+    res.writeHead(code, {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      "Content-Security-Policy":
+        "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+      ...headers,
+    });
+    res.end(
+      '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CivicResolve</title><p>' +
+        text +
+        ' <a href="/#contact">Back</a></p>',
+    );
+  };
+  const reject = (code, result = {}) =>
+    wantsHtml ? html(code, "Message could not be sent.") : reply(code, result);
+  if (!originAllowed(req)) return reply(403);
+  if (!isJson && !isForm) return reply(403);
+  const declared = req.headers["content-length"];
   if (
-    !siteOrigins.has(req.headers.origin) ||
-    !req.headers["content-type"]?.startsWith("application/json")
+    declared !== undefined &&
+    (!/^\d+$/.test(declared) ||
+      Number(declared) <= 0 ||
+      Number(declared) > 12000)
   )
-    return reply(403);
-  const size = Number(req.headers["content-length"]);
-  if (!(size > 0 && size <= 12000)) return reply(413);
+    return reject(413);
+  let body = "";
+  try {
+    let total = 0;
+    req.setEncoding("utf8");
+    for await (const chunk of req) {
+      total += Buffer.byteLength(chunk);
+      if (total > 12000) return reject(413);
+      body += chunk;
+    }
+  } catch {
+    return reject(400);
+  }
+  if (!body) return reject(413);
   let data;
   try {
-    let body = "";
-    req.setEncoding("utf8");
-    for await (const chunk of req) body += chunk;
-    data = JSON.parse(body);
+    data = isJson
+      ? JSON.parse(body)
+      : Object.fromEntries(new URLSearchParams(body));
   } catch {
-    return reply(400);
+    return reject(400);
   }
   if (
-    typeof data?.email !== "string" ||
-    typeof data?.message !== "string" ||
+    !data ||
+    typeof data !== "object" ||
+    Array.isArray(data) ||
+    typeof data.email !== "string" ||
+    typeof data.message !== "string" ||
     !["support", "feedback", "partnership"].includes(data.topic)
   )
-    return reply(422);
+    return reject(422);
   const email = data.email.trim(),
     message = data.message.trim();
   if (
@@ -133,17 +190,31 @@ async function contact(req, res) {
     message.length < 10 ||
     message.length > 2000
   )
-    return reply(422);
-  const ip = req.socket.remoteAddress;
+    return reject(422);
+  const ip = remoteAddress(req);
   const now = Date.now();
   for (const [key, limit] of limits) if (limit.until < now) limits.delete(key);
   const bucket = limits.get(ip) ?? { n: 0, until: now + 60000 };
   limits.set(ip, bucket);
-  if (++bucket.n > 5) return reply(429);
+  if (++bucket.n > 5) {
+    const wait = Math.max(1, Math.ceil((bucket.until - now) / 1000));
+    if (wantsHtml) {
+      return html(429, "Too many messages. Try again later.", {
+        "Retry-After": String(wait),
+      });
+    }
+    res.setHeader("Retry-After", String(wait));
+    return reply(429);
+  }
   const id = randomUUID();
   db.prepare(
     "INSERT INTO messages(id,email,topic,message) VALUES(?,?,?,?)",
   ).run(id, email, data.topic, message);
+  if (wantsHtml) {
+    return html(303, "Message received.", {
+      Location: "/?sent=" + id.slice(0, 8) + "#contact",
+    });
+  }
   reply(201, { id });
 }
 function isSafeApiUrl(raw) {
@@ -261,8 +332,23 @@ const server = createServer(async (req, res) => {
           .join(""),
       );
     }
-    const file = assets.get(path);
-    if (!file) {
+    // A desktop rebuild changes hashed asset names while this preview stays up.
+    // Resolve only flat Vite assets, keeping the rest of the site allowlisted.
+    let file = assets.get(path);
+    if (
+      !file &&
+      /^\/app\/assets\/[a-zA-Z0-9_.-]+$/.test(path) &&
+      types[extname(path)]
+    ) {
+      const candidate = join(
+        root,
+        "apps/desktop/dist/assets",
+        path.slice("/app/assets/".length),
+      );
+      if (statSync(candidate, { throwIfNoEntry: false })?.isFile())
+        file = candidate;
+    }
+    if (!file || !existsSync(file)) {
       res.writeHead(404);
       return res.end("Not found");
     }
@@ -286,7 +372,9 @@ const server = createServer(async (req, res) => {
   }
 });
 server.listen(port, host, () => {
-  const address = "http://" + host + ":" + server.address().port;
+  const bound = server.address().port;
+  const address = "http://" + host + ":" + bound;
   siteOrigins.add(address);
+  siteOrigins.add("http://localhost:" + bound);
   console.log("CivicResolve • " + address);
 });

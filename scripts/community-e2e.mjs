@@ -66,19 +66,21 @@ try {
   await panel
     .locator("textarea")
     .fill("Valve still leaking after repair under the bridge");
-  await panel
-    .locator("input[type=file]")
-    .setInputFiles({
-      buffer: Buffer.from(photo, "base64"),
-      name: "proof.png",
-      mimeType: "image/png",
-    });
+  await panel.locator("input[type=file]").setInputFiles({
+    buffer: Buffer.from(photo, "base64"),
+    name: "proof.png",
+    mimeType: "image/png",
+  });
   assert(await button(panel, "Submit for verification").isDisabled());
   await panel.getByRole("checkbox").check();
   await button(panel, "Submit for verification").click();
   await panel.getByText("Submitted for review", { exact: false }).waitFor();
   await citizen.screenshot({ path: ".cache/community-report.png" });
   const reviewer = await login("supervisor");
+  await reviewer
+    .locator(".officerRail")
+    .getByRole("button", { name: "Insights" })
+    .click();
   await button(reviewer, "Verify repair reports").click();
   const review = reviewer.locator("dialog[open]");
   await button(review, "Verify repair reports").click();

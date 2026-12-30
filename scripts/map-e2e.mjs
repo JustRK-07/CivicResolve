@@ -7,7 +7,10 @@ import assert from "node:assert/strict";
 process.loadEnvFile();
 
 const app = await electron.launch({
-  args: [resolve("apps/desktop"), "--user-data-dir=" + resolve(".cache/map-e2e")],
+  args: [
+    resolve("apps/desktop"),
+    "--user-data-dir=" + resolve(".cache/map-e2e"),
+  ],
   chromiumSandbox: true,
   timeout: 30000,
 });
@@ -27,12 +30,19 @@ async function pin(zone, prefix) {
   assert.equal(await target.getAttribute("aria-pressed"), "true", zone);
 }
 async function openDrawerAdvisory(text) {
-  await page.locator(".regionPanel").getByText(text).waitFor();
+  await page
+    .locator(".regionPanel .advisory h4")
+    .filter({ hasText: text })
+    .first()
+    .waitFor();
   await pause(400);
 }
 async function ensureRail() {
   if ((await page.getByRole("button", { name: /· Sign out/ }).count()) === 0) {
-    await page.locator("header").getByRole("button", { name: "History" }).click();
+    await page
+      .locator("header")
+      .getByRole("button", { name: "History" })
+      .click();
     await pause(600);
   }
 }
@@ -40,7 +50,10 @@ try {
   await page.waitForSelector("form");
   // 1. Citizen: Area Map, Nanded pin, advisory, ETA and Verified-by popover.
   await login("citizen");
-  await page.locator("header").getByRole("button", { name: "Area Map" }).click();
+  await page
+    .locator("header")
+    .getByRole("button", { name: "Area Map" })
+    .click();
   await page.waitForSelector("svg.talukaMap");
   await page.waitForSelector("g.taluka");
   await pause(1500);
@@ -56,7 +69,11 @@ try {
   await page.getByRole("button", { name: "Streets", exact: true }).click();
   assert.equal(await page.locator(".talukaMap image").count(), 0);
   await page.getByRole("button", { name: "Zoom in" }).click();
-  assert.ok((await page.locator(".talukaMap").getAttribute("viewBox")).endsWith("500 500"));
+  assert.ok(
+    (await page.locator(".talukaMap").getAttribute("viewBox")).endsWith(
+      "500 500",
+    ),
+  );
   await page.getByRole("button", { name: "Reset map" }).click();
   await page.getByRole("button", { name: "Satellite", exact: true }).click();
   await openDrawerAdvisory("Water supply maintenance in Nanded");
@@ -87,7 +104,9 @@ try {
     );
     return b && b.textContent !== prev;
   }, before);
-  const after = await drawer.getByRole("button", { name: /Still active/ }).textContent();
+  const after = await drawer
+    .getByRole("button", { name: /Still active/ })
+    .textContent();
   assert.match(after, /\(1\)/);
   await pin("Loha", "Loha");
   await openDrawerAdvisory("Streetlight restoration verified in Loha");
@@ -104,10 +123,14 @@ try {
       .locator(`g.taluka[aria-label^="${zone}:"]`)
       .evaluate((el) => el.classList.contains("dim"));
   assert.equal(await dimmed("Ardhapur"), false);
-  await page.getByRole("button", { name: "Verified only", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Verified only", exact: true })
+    .click();
   assert.equal(await dimmed("Ardhapur"), true);
   assert.equal(await dimmed("Bhokar"), false);
-  await page.getByRole("combobox", { name: "Category", exact: true }).selectOption("C004");
+  await page
+    .getByRole("combobox", { name: "Category", exact: true })
+    .selectOption("C004");
   assert.equal(await dimmed("Nanded"), false);
   assert.equal(await dimmed("Bhokar"), true);
   await page.getByRole("button", { name: "All", exact: true }).click();
@@ -158,15 +181,27 @@ try {
   await page.getByRole("button", { name: /citizen · Sign out/ }).click();
   await page.waitForSelector("form");
   await login("water");
-  await page.locator("header").getByRole("button", { name: "Chat" }).click();
-  await page.locator("details.areaUpdates").waitFor();
-  assert.equal(await page.locator("details.areaUpdates").getAttribute("open"), null);
-  const queue = page.locator(".queueTools");
-  await queue.getByRole("searchbox").fill("unmatched-" + Date.now());
+  const stage = page.locator(".officerStage");
+  const search = stage.locator('input[type="search"]').first();
+  await search.waitFor();
+  await search.fill("unmatched-" + Date.now());
   await page.getByText("No matching cases").waitFor();
-  await queue.getByRole("searchbox").fill("");
-  await queue.getByRole("button", { name: /^Open/ }).click();
-  assert.match(await queue.locator('[aria-pressed="true"]').innerText(), /^Open/);
+  await search.fill("");
+  const openFilter = stage
+    .locator(".mapStatusBar button")
+    .filter({ hasText: /^Submitted/ })
+    .first();
+  await openFilter.click();
+  assert.equal(await openFilter.getAttribute("aria-pressed"), "true");
+  await page
+    .locator(".officerRail")
+    .getByRole("button", { name: "Insights" })
+    .click();
+  await page.locator("details.areaUpdates").waitFor();
+  assert.equal(
+    await page.locator("details.areaUpdates").getAttribute("open"),
+    null,
+  );
   await page.locator("details.areaUpdates > summary").click();
   await page.locator(".verifyBox").waitFor();
   await page.waitForFunction(() =>
@@ -179,9 +214,14 @@ try {
     .locator("option", { hasText: "Water supply maintenance in Nanded" })
     .getAttribute("value");
   await verifySelect.selectOption(optionValue);
-  await page.locator('.verifyBox input[type="datetime-local"]').fill("2027-03-15T10:30");
+  await page
+    .locator('.verifyBox input[type="datetime-local"]')
+    .fill("2027-03-15T10:30");
   await page.locator('.verifyBox input[type="checkbox"]').check();
-  await page.locator(".verifyBox").getByRole("button", { name: "Update ETA" }).click();
+  await page
+    .locator(".verifyBox")
+    .getByRole("button", { name: "Update ETA" })
+    .click();
   await page.waitForFunction(() =>
     (document.querySelector(".verifyBox")?.textContent || "").includes("v2"),
   );
@@ -191,13 +231,19 @@ try {
   await page.getByRole("button", { name: /water · Sign out/ }).click();
   await page.waitForSelector("form");
   await login("citizen");
-  await page.locator("header").getByRole("button", { name: "Area Map" }).click();
+  await page
+    .locator("header")
+    .getByRole("button", { name: "Area Map" })
+    .click();
   await pin("Nanded", "Nanded");
   await openDrawerAdvisory("Water supply maintenance in Nanded");
   const updated = await page.locator(".regionPanel").textContent();
   assert.match(updated, /2027/);
   await page.locator(".regionPanel .verified").first().click();
-  assert.match(await page.locator(".regionPanel .audit").first().textContent(), /v2/);
+  assert.match(
+    await page.locator(".regionPanel .audit").first().textContent(),
+    /v2/,
+  );
   await page.screenshot({ path: ".cache/map-officer-verified.png" });
   console.log("MAP E2E PASSED");
 } finally {

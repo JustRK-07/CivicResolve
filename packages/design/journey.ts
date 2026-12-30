@@ -3,8 +3,72 @@ import type { Client, Ticket, PassportEntry } from "../contracts";
 import { radarPalette, rankedRisk } from "../contracts";
 import { talukaName } from "./nandedMap";
 const phrases = {
+  reduceMotion: ["Reduce motion", "हालचाल कमी करा", "गति कम करें"],
+  noPublicQueue: [
+    "No public queue in this area",
+    "या परिसरात सार्वजनिक तक्रार रांग नाही",
+    "इस क्षेत्र में सार्वजनिक कतार नहीं है",
+  ],
+  noStaff: ["No matching staff", "जुळणारे कर्मचारी नाहीत", "कोई कर्मचारी नहीं मिला"],
+  expandDepts: ["Show all departments", "सर्व विभाग पहा", "सभी विभाग देखें"],
+  collapseDepts: ["Show fewer", "कमी दाखवा", "कम दिखाएँ"],
+  activeUpdates: ["Active advisories", "सक्रिय सूचना", "सक्रिय सूचनाएँ"],
   departmentHead: ["Department head", "विभागप्रमुख", "विभाग प्रमुख"],
   districtOffice: ["District administration", "जिल्हा प्रशासन", "जिला प्रशासन"],
+  checkRoute: ["Check department", "विभाग तपासा", "विभाग जाँचें"],
+  useSuggestion: ["Use suggestion", "सूचना वापरा", "सुझाव अपनाएँ"],
+  routing: ["Review routing", "विभाग तपासा", "विभाग की जाँच करें"],
+  transferCase: ["Confirm transfer", "बदल निश्चित करा", "बदलाव की पुष्टि करें"],
+  transferNote: [
+    "The receiving team must review this case. The deadline stays the same. Changing departments ends callback access.",
+    "नवीन पथक तक्रार तपासेल. मुदत बदलणार नाही. विभाग बदलल्यास संपर्काची परवानगी संपेल.",
+    "नई टीम शिकायत की समीक्षा करेगी। समय सीमा वही रहेगी। विभाग बदलने पर संपर्क की अनुमति समाप्त होगी।",
+  ],
+  noCoverage: [
+    "No local officer or supervisor listed. Admin review will be needed.",
+    "स्थानिक अधिकारी किंवा पर्यवेक्षक नाही. प्रशासकाने तपासणे आवश्यक आहे.",
+    "स्थानीय अधिकारी या पर्यवेक्षक नहीं है। प्रशासक की समीक्षा ज़रूरी होगी।",
+  ],
+  destination: ["Receiving department", "स्वीकारणारा विभाग", "प्राप्तकर्ता विभाग"],
+  transferred: ["Sent for review", "तपासणीसाठी पाठवले", "समीक्षा के लिए भेजा"],
+  loadAdmin: [
+    "Loading departments…",
+    "विभाग लोड होत आहेत…",
+    "विभाग लोड हो रहे हैं…",
+  ],
+  failedAdmin: [
+    "Could not refresh departments",
+    "विभाग अद्ययावत करता आले नाहीत",
+    "विभाग अपडेट नहीं हो सके",
+  ],
+  staffScope: [
+    "Shared queue totals by department and area",
+    "विभाग व परिसरानुसार सामायिक तक्रारी",
+    "विभाग और क्षेत्र की साझा शिकायतें",
+  ],
+  adminOperations: ["Admin operations", "प्रशासकीय व्यवस्था", "प्रशासनिक संचालन"],
+  adminOverview: ["District overview", "जिल्हा आढावा", "जिला अवलोकन"],
+  allDepartments: ["All departments", "सर्व विभाग", "सभी विभाग"],
+  allAreas: ["All areas", "सर्व परिसर", "सभी क्षेत्र"],
+  departmentFilter: ["Department", "विभाग", "विभाग"],
+  areaFilter: ["Area", "परिसर", "क्षेत्र"],
+  team: ["Staff and leads", "कर्मचारी व प्रमुख", "स्टाफ़ और प्रमुख"],
+  openCases: ["Open cases", "खुल्या तक्रारी", "खुली शिकायतें"],
+  resolvedCases: ["Awaiting confirmation", "पुष्टीची प्रतीक्षा", "पुष्टि बाकी"],
+  closedCases: ["Closed cases", "बंद तक्रारी", "बंद शिकायतें"],
+  protectedPrivate: [
+    "Protected review (private)",
+    "गोपनीय तपासणी (खाजगी)",
+    "गोपनीय समीक्षा (निजी)",
+  ],
+  caseLoad: ["Open workload", "खुला भार", "खुला कार्यभार"],
+  roleAdmin: ["Admin", "प्रशासक", "प्रशासक"],
+  roleOfficer: ["Officer", "अधिकारी", "अधिकारी"],
+  roleSupervisor: ["Supervisor", "पर्यवेक्षक", "पर्यवेक्षक"],
+  roleReviewer: ["Reviewer", "तपासक", "समीक्षक"],
+  roleDepartmentHead: ["Department head", "विभागप्रमुख", "विभाग प्रमुख"],
+  roleDistrict: ["District administration", "जिल्हा प्रशासन", "जिला प्रशासन"],
+  roleLocalLeader: ["Local leader", "स्थानिक प्रमुख", "स्थानीय प्रमुख"],
 
   delayed: ["Overdue", "मुदत संपली", "समय सीमा पार"],
   pre_breach: [
@@ -224,7 +288,21 @@ const phrases = {
   ],
   all: ["All", "सर्व", "सभी"],
   working: ["In progress", "काम सुरू", "कार्य जारी"],
-  open: ["Submitted", "प्रलंबित", "खुली"],
+  open: ["Submitted", "सादर केले", "दर्ज हुई"],
+  assigned: ["Assigned", "विभागाकडे पाठवले", "विभाग को भेजी"],
+  inReview: ["Review queue", "तपासणीसाठी", "समीक्षा के लिए"],
+  approximate: ["Approximate area", "अंदाजे ठिकाण", "अनुमानित स्थान"],
+  scopedReports: [
+    "Reports visible to you",
+    "तुम्हाला दिसणाऱ्या तक्रारी",
+    "आपको दिखने वाली शिकायतें",
+  ],
+  photoDraft: ["Photo report", "फोटोसह तक्रार", "फ़ोटो वाली शिकायत"],
+  photoLimit: [
+    "Photo analysis limit reached. Attach privately and describe the problem.",
+    "फोटो विश्लेषणाची मर्यादा संपली. फोटो खाजगीरित्या जोडा आणि समस्या सांगा.",
+    "फ़ोटो विश्लेषण की सीमा पूरी हुई। निजी रूप से फ़ोटो जोड़ें और समस्या बताएँ।",
+  ],
   waiting: ["Awaiting confirmation", "पुष्टीची प्रतीक्षा", "पुष्टि बाकी"],
   closed: ["Closed", "बंद", "बंद"],
   none: ["No matching cases", "जुळणारी तक्रार नाही", "कोई मिलती शिकायत नहीं"],
@@ -281,6 +359,7 @@ const progress: Record<string, [string, string]> = {
   Triaged: ["तपासले", "जाँच हुई"],
   Assigned: ["विभागाकडे पाठवले", "विभाग को भेजी"],
   "Manual review": ["अधिकाऱ्यांकडे तपासणीसाठी", "अधिकारी की समीक्षा"],
+  "Department transfer": ["विभाग बदल", "विभाग परिवर्तन"],
   "Work started": ["काम सुरू", "कार्य शुरू"],
   "Work order": ["अनुकरणातील कार्यादेश", "सिम्युलेटेड कार्य आदेश"],
   "Photo submitted for review": [
@@ -421,6 +500,7 @@ export function reviewNotes(r: Ticket, lang: Locale) {
   return lines.filter(Boolean).join("\n");
 }
 const decisionNames: Record<string, string> = {
+  "department transfer": "Department transfer",
   HUMAN_REVIEW: "Manual review",
   IN_PROGRESS: "Work started",
   RESOLVED: "Awaiting citizen confirmation",

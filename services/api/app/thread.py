@@ -21,7 +21,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
 from pydantic import Field
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 
 from .api import AUTH, DB, authorized
@@ -172,7 +172,11 @@ def _raise_limit(u, c, code: str, retry_after: int, window: int):
 
 
 async def _lock_account(db, u):
-    # Serialize per-account rolling caps across cases on PostgreSQL.
+    # Serialize per-account rolling caps across cases on PostgreSQL. SQLite has
+    # no row locks, so acquire its writer lock with a harmless no-op update.
+    if db.bind.dialect.name == "sqlite":
+        await db.execute(update(User).where(User.id == u.id).values(role=User.role))
+        return
     await db.execute(select(User.id).where(User.id == u.id).with_for_update())
 
 
@@ -267,6 +271,7 @@ async def _callback_state(db, c, cat):
             select(CaseMessage.kind)
             .where(
                 CaseMessage.ref == c.id,
+                CaseMessage.episode >= c.details.get("routing_episode", 1),
                 CaseMessage.kind.in_(("callback_request", "callback_revoked")),
                 CaseMessage.created > cb.expires,
             )
@@ -282,6 +287,7 @@ async def _callback_state(db, c, cat):
         select(CaseMessage.kind)
         .where(
             CaseMessage.ref == c.id,
+            CaseMessage.episode >= c.details.get("routing_episode", 1),
             CaseMessage.kind.in_(("callback_request", "callback_revoked")),
         )
         .order_by(CaseMessage.created.desc(), CaseMessage.id.desc())
@@ -630,12 +636,12 @@ async def staff_send(ref: str, body: ThreadMessage, db=DB, u=AUTH):
 
 @router.post("/grievances/{ref}/messages")
 async def citizen_send(ref: str, body: ThreadMessage, db=DB, u=AUTH):
+    await _lock_account(db, u)
     c = await owned(db, u, ref)
     fp = fingerprint(["citizen_msg", ref, body.text])
     if saved := await previous(db, u, body.operation, fp):
         return saved
     _, dept = await mapping(db, c.pack, c.details)
-    await _lock_account(db, u)
     limits = _limits()
     counts = await _message_counts(db, c, u)
     _check_message_limits(u, c, counts, limits)
@@ -670,12 +676,12 @@ async def citizen_send(ref: str, body: ThreadMessage, db=DB, u=AUTH):
 
 @router.post("/grievances/{ref}/escalate")
 async def escalate_case(ref: str, body: Escalate, db=DB, u=AUTH):
+    await _lock_account(db, u)
     c = await owned(db, u, ref)
     cat, dept = await mapping(db, c.pack, c.details)
     fp = fingerprint(["escalate", ref, body.note])
     if saved := await previous(db, u, body.operation, fp):
         return saved
-    await _lock_account(db, u)
     limits = _limits()
     state = await _escalation_state(db, c, u, limits)
     require(
