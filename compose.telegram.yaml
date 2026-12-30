@@ -6,6 +6,8 @@ services:
     image: civic-local
     env_file: [.env, .cache/telegram.env]
     environment:
+      N8N_API_KEY: ""
+      N8N_LICENSE_ACTIVATION_KEY: ""
       GEMINI_API_KEY: ""
       VISION_PROVIDER: "off"
       SARVAM_API_KEY: ""

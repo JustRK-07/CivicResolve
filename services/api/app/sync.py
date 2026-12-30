@@ -140,10 +140,12 @@ async def attach_to_draft(db, chat, coords, language):
                 lat=coords[0], lon=coords[1], zone=zone, location_precision="gps"
             )
             prompt.append(i18n.t("photo_pin", lang, zone=zone))
+    if not data.get("category"):
+        data["photo_unresolved"] = True
     if needs_issue(data.get("description"), zones):
         data["description"] = ""
         prompt.append(i18n.t("photo_issue", lang))
-    if prompt:
+    if prompt or data != chat.draft:
         data["lang"] = lang
         data["missing"] = [
             key
@@ -156,12 +158,13 @@ async def attach_to_draft(db, chat, coords, language):
                 chat.version += 1
             chat.draft = data
             await emit(db, chat, "draft", snapshot(chat))
-        await emit(
-            db,
-            chat,
-            "message.delta",
-            dict(text=" ".join(prompt), mode="photo", lang=lang),
-        )
+        if prompt:
+            await emit(
+                db,
+                chat,
+                "message.delta",
+                dict(text=" ".join(prompt), mode="photo", lang=lang),
+            )
 
 
 def upload_receipt(row, chat):
@@ -371,9 +374,15 @@ async def _apply_vision_to_draft(db, u, chat, provider, clean, labels):
     category = existing.get("category") or ""
     filled_cat = False
     suggested = clean.get("suggested_category") or ""
-    if not category and suggested in labels and suggested in codes:
-        category = suggested
-        filled_cat = True
+    unresolved = bool(existing.get("photo_unresolved"))
+    if not category or unresolved:
+        if suggested and suggested in labels and suggested in codes:
+            category = suggested
+            filled_cat = True
+            unresolved = False
+        elif provider == "gemini":
+            unresolved = True
+            category = vision.review_category(labels)
 
     zone = existing.get("zone") or ""
     filled_zone = False
@@ -457,7 +466,13 @@ async def _apply_vision_to_draft(db, u, chat, provider, clean, labels):
     filled_any = filled_desc or filled_cat or filled_zone or filled_affected
     has_desc = len(str(description).strip()) >= 2
     if not missing and has_desc:
-        chat.draft = dict(chat.draft, risk=risk, lang=lang)
+        chat.draft = dict(
+            chat.draft,
+            risk=risk,
+            lang=lang,
+            category=category,
+            photo_unresolved=unresolved,
+        )
         d = Draft(
             description=str(description)[:2000],
             category=category,
@@ -491,13 +506,15 @@ async def _apply_vision_to_draft(db, u, chat, provider, clean, labels):
             lang=lang,
             confidence=0,
         )
+        if unresolved:
+            draft["photo_unresolved"] = True
         if estimate:
             draft["urgency_estimate"] = estimate
         chat.draft = draft
         await emit(db, chat, "draft", snapshot(chat))
 
     candidates = []
-    if not risk and category and zone:
+    if not risk and not unresolved and category and zone:
         try:
             candidates = await matches_module.candidates(db, u, chat)
         except Exception:
@@ -515,6 +532,8 @@ async def _apply_vision_to_draft(db, u, chat, provider, clean, labels):
         )
         preface = _photo_preface(lang, summary, filled_any)
         follow_up = f"{preface} {question}".strip()
+    if unresolved and provider == "gemini":
+        follow_up = i18n.t("photo_unresolved", lang) + " " + follow_up
     await emit(
         db,
         chat,

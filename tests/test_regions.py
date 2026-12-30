@@ -398,6 +398,16 @@ def test_alembic_upgrade_downgrade(tmp_path):
         "notification_deliveries",
     }
     workflow_tables = {"case_workflow", "policy_revisions"}
+
+    def has_alert():
+        with sqlite3.connect(db) as conn:
+            return "alert" in {
+                r[1] for r in conn.execute("pragma table_info(notification_outbox)")
+            }
+
+    assert has_alert()
+    run("downgrade", "-1")
+    assert not has_alert()
     assert workflow_tables <= table_names()
     run("downgrade", "-1")
     assert not workflow_tables & table_names()
@@ -420,7 +430,7 @@ def test_alembic_upgrade_downgrade(tmp_path):
     assert {"repair_checks", "local_recognition"} <= tables
     assert notif_tables <= tables
     assert workflow_tables <= tables
-    assert ver == "fb439120abcd"
+    assert ver == "fc28ab72de01"
     con.execute("""insert into audit(id,created,actor,trace,decision,seq,previous,checksum)
         values('a',CURRENT_TIMESTAMP,'staff','t','{}',1,'start','end')""")
     for stmt in (

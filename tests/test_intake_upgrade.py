@@ -849,8 +849,11 @@ async def test_vision_autofill_followup_and_preserve_existing(client, monkeypatc
     )
     assert r3.status_code == 200, r3.text
     d3 = r3.json()
-    assert d3["missing"] == ["description", "category", "zone", "affected"]
-    assert d3["prompt"] == "Please describe the issue and the area."
+    assert d3["missing"] == ["description", "zone", "affected"]
+    assert d3["draft"]["draft"]["category"] == "other"
+    assert d3["draft"]["draft"]["photo_unresolved"] is True
+    assert "Unresolved civic issue" in d3["prompt"]
+    assert "Please describe the issue" in d3["prompt"]
 
 
 def test_vision_schema_validation_and_errors(monkeypatch):
@@ -1574,7 +1577,8 @@ async def test_gps_upload_independent_of_vision_and_budget(client, monkeypatch):
             provider=provider,
             model="mock",
             summary="Broken road near a junction",
-            suggested_category="C001",
+            confidence=0.93,
+            suggested_category="c001",
         )
 
     monkeypatch.setattr(vision_module, "analyze", fake)
@@ -1589,6 +1593,7 @@ async def test_gps_upload_independent_of_vision_and_budget(client, monkeypatch):
     assert snap["draft"]["lat"] == 19.16 and not snap["draft"]["description"]
     result = (await client.post(url, json={"consent": True})).json()
     assert result["missing"] == ["affected"]
+    assert result["draft"]["draft"]["category"] == "C001"
     assert result["draft"]["draft"]["description"] == "Broken road near a junction"
     assert result["draft"]["draft"]["zone"] == "Nanded"
     assert (await client.post(url, json={"consent": True})).json()["cached"]

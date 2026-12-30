@@ -841,6 +841,8 @@ export function DraftContents({ c, t, lang, onCollapse }: Props) {
   const evidenceCount = c.events.filter(
     (e) => e.chat === h.chat && e.kind === "evidence",
   ).length;
+  const unresolved =
+    h.draft.photo_unresolved && d.category === (h.draft.category || "");
   const progress = draftCompletion(d);
 
   useEffect(() => {
@@ -1116,7 +1118,7 @@ export function DraftContents({ c, t, lang, onCollapse }: Props) {
                 }}
                 onChange={(e) => update("category", e.target.value)}
               >
-                <option value="">—</option>
+                <option value="">{unresolved ? k.photoUnresolved : "—"}</option>
                 {Array.from(
                   new Map(
                     items
@@ -1135,7 +1137,9 @@ export function DraftContents({ c, t, lang, onCollapse }: Props) {
                   ),
                   ([key, value]) => (
                     <option key={key} value={key}>
-                      {value}
+                      {unresolved && key === d.category
+                        ? k.photoUnresolved
+                        : value}
                     </option>
                   ),
                 )}

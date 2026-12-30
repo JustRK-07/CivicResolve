@@ -1167,6 +1167,16 @@ async def intake_message(id, body, db, u, call: HelplineDraft | None = None):
                             ml_meta["fallback_provider"] = model
                     except Exception:
                         pass
+    if data.get("photo_unresolved"):
+        from .vision import remaining, resolve_provider, review_category, safe_codes
+
+        fallback = review_category(await safe_codes(db, cat["pack"]))
+        if not code and (resolve_provider() != "gemini" or not await remaining(db)):
+            code = fallback
+        if code and code != fallback:
+            data.pop("photo_unresolved", None)
+        else:
+            data["category"] = code
     zone = detect_zone(text, zones) or data.get("zone", "")
     # Coarse fixture zones (Central/North): match the single Devanagari alias
     # with script boundaries so "मध्ये" never implies the Central zone.
@@ -1320,6 +1330,7 @@ async def intake_message(id, body, db, u, call: HelplineDraft | None = None):
         chat.draft = dict(
             **d.model_dump(exclude={"version", "consent"}),
             **intake_context(chat.draft, private=True),
+            **({"photo_unresolved": True} if data.get("photo_unresolved") else {}),
             risk=risk,
             entities=list(p.entities) or data.get("entities", []),
             missing=missing,

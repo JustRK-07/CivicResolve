@@ -60,6 +60,12 @@ try {
           state: "ASSIGNED",
         },
         { ...ticket, ref: "CR-1047", location: null },
+        {
+          ...ticket,
+          ref: "CR-1048",
+          state: "CLOSED",
+          location: { lat: 19.32, lon: 77.48 },
+        },
         { ...ticket, ref: "SECRET", restricted: true },
       ],
       catalog: {
@@ -161,6 +167,36 @@ try {
       const drawer = page.getByRole("dialog");
       assert.equal(await drawer.count(), 1);
       await page.locator(".pinPopover").waitFor();
+      const waitForSpan = async (size) =>
+        page.waitForFunction(
+          (span) =>
+            document.querySelector(".caseViews > .civicMap > svg")?.viewBox
+              .baseVal.width === span,
+          size,
+        );
+      await waitForSpan(3.90625);
+      const active = page.locator(
+        '.caseViews > .civicMap > .mapPoint[aria-pressed="true"]',
+      );
+      assert.equal(await active.count(), 1);
+      assert.ok(
+        await active.evaluate((el) => {
+          const bounds = el.parentElement.getBoundingClientRect();
+          return (
+            Math.abs(el.offsetLeft - bounds.width / 2) < 2 &&
+            Math.abs(el.offsetTop - bounds.height / 2) < 2
+          );
+        }),
+      );
+      await page
+        .getByRole("button", { name: "Reset map", exact: true })
+        .click();
+      await waitForSpan(1000);
+      await page.getByRole("button", { name: "Theme" }).click();
+      await page.getByRole("button", { name: "Theme" }).click();
+      await waitForSpan(1000);
+      await active.click();
+      await waitForSpan(3.90625);
       await drawer.locator("input[type=file]").setInputFiles({
         name: "proof.png",
         mimeType: "image/png",
@@ -180,6 +216,26 @@ try {
       assert.equal(completion?.accuracy_m, 12);
       assert.ok(completion.photo);
       await page.keyboard.press("Escape");
+      await page.locator(".queueRow").filter({ hasText: "CR-1047" }).click();
+      await waitForSpan(125);
+      assert.equal(await active.count(), 0);
+      assert.equal(
+        await page.locator('.mapPoint[aria-label^="CR-1047"]').count(),
+        0,
+      );
+      await page.keyboard.press("Escape");
+      await page
+        .locator(".officerRail button")
+        .filter({ hasText: /History/i })
+        .click();
+      await page.locator(".queueRow").filter({ hasText: "CR-1048" }).click();
+      await waitForSpan(3.90625);
+      assert.match(await active.getAttribute("aria-label"), /^CR-1048/);
+      await page.keyboard.press("Escape");
+      await page
+        .locator(".officerRail button")
+        .filter({ hasText: /^Map$/ })
+        .click();
     } else {
       await page.getByText(draft.description, { exact: true }).first().click();
       await page.locator(".intakeSidebar").waitFor();
@@ -206,6 +262,19 @@ try {
       await page.evaluate(() => document.documentElement.scrollWidth <= 390),
     );
     await shot(role + "-narrow");
+    if (role === "officer") {
+      await page.locator(".officerMobileTabs button").nth(1).click();
+      await page.locator(".queueRow").filter({ hasText: "CR-1045" }).click();
+      await page.waitForFunction(
+        () =>
+          document.querySelector(".caseViews > .civicMap > svg")?.viewBox
+            .baseVal.width === 3.90625,
+      );
+      assert.ok(
+        await page.evaluate(() => document.documentElement.scrollWidth <= 390),
+      );
+      await page.keyboard.press("Escape");
+    }
     if (role === "citizen") {
       await page.locator(".narrowDraft button").first().click();
       await page.locator("dialog textarea").first().waitFor();

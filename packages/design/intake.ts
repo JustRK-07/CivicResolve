@@ -238,6 +238,11 @@ const words: Record<string, [string, string, string]> = {
     "अलग शिकायत रखें",
   ],
   appended: ["Observation appended", "नोंद जोडली", "टिप्पणी जोड़ी गई"],
+  photoUnresolved: [
+    "Unresolved civic issue",
+    "न सुटलेली नागरी समस्या",
+    "अनसुलझी नागरिक समस्या",
+  ],
   photoSuggest: ["Suggested from photo", "फोटोवरून सुचवले", "फोटो से सुझाया"],
   accept: ["Accept suggestions", "सूचना स्वीकारा", "सुझाव स्वीकारें"],
   dismiss: ["Dismiss", "वगळा", "खारिज करें"],

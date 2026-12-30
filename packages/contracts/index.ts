@@ -8,6 +8,7 @@ export async function health(base: string) {
 import { useEffect, useState, useRef } from "react";
 export * from "./lab";
 export type Draft = {
+  photo_unresolved?: boolean;
   answers?: import("./lab").Answers;
   assisted?: import("./lab").Assistant;
   filed_by?: { helper: boolean; role: string };
@@ -777,6 +778,20 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     window.addEventListener("focus", focused);
     return () => window.removeEventListener("focus", focused);
   }, [chat, events, auth]);
+  const [caseAlert, setCaseAlert] = useState<Activity>();
+  const newestAlert = events.filter((e) => e.kind === "case.alert").at(-1);
+  useEffect(() => {
+    setCaseAlert(undefined);
+    if (!auth || !newestAlert?.payload.text) return;
+    const remaining = Date.parse(newestAlert.at) + 10000 - Date.now();
+    if (!(remaining > 0)) return;
+    setCaseAlert(newestAlert);
+    const timer = setTimeout(
+      () => setCaseAlert(undefined),
+      Math.min(10000, remaining),
+    );
+    return () => clearTimeout(timer);
+  }, [newestAlert, auth]);
   const unread =
     auth?.role === "citizen"
       ? events.filter(
@@ -1587,6 +1602,7 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     select,
     markRead,
     unread,
+    caseAlert,
     events,
     cases,
     catalog,

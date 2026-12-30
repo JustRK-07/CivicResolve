@@ -3,7 +3,27 @@ name = "civicresolve"
 version = "0.1.0"
 requires-python = ">=3.12,<3.13"
 dependencies = [
- "fastapi", "uvicorn[standard]", "pydantic>=2", "sqlalchemy[asyncio]>=2", "alembic", "asyncpg", "aiosqlite", "redis", "celery[redis]", "python-dotenv", "pgvector", "prometheus-client", "pyjwt", "argon2-cffi", "cryptography", "python-multipart", "httpx", "scikit-learn", "langgraph", "pillow"
+ "fastapi",
+ "uvicorn[standard]",
+ "pydantic>=2",
+ "sqlalchemy[asyncio]>=2",
+ "alembic",
+ "asyncpg",
+ "aiosqlite",
+ "redis",
+ "celery[redis]",
+ "python-dotenv",
+ "pgvector",
+ "prometheus-client",
+ "pyjwt",
+ "argon2-cffi",
+ "cryptography",
+ "python-multipart",
+ "httpx",
+ "scikit-learn",
+ "langgraph",
+ "pillow",
+ "qrcode>=8,<9",
 ]
 [project.optional-dependencies]
 voice = ["faster-whisper"]

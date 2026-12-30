@@ -430,6 +430,7 @@ class NotificationOutbox(Record, Base):
     ref: M[str | None] = col(ForeignKey("grievances.id"), index=True)
     event: M[str]
     channels: M[list]
+    alert: M[dict | None]
     state: M[str] = col(default="pending")
     attempts: M[int] = col(default=0)
     due: M[datetime] = col(default=now)

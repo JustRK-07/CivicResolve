@@ -48,6 +48,7 @@ def configure(folder, monitor=True):
         TELEGRAM_BOT_TOKEN="",
         TWILIO_ACCOUNT_SID="",
         TWILIO_AUTH_TOKEN="",
+        SMS_ALERTS_ENABLED="0",
         SMTP_HOST="",
         LANGFUSE_HOST="",
         LANGFUSE_BASE_URL="",

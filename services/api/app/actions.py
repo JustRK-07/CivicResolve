@@ -43,7 +43,7 @@ from .domain import (
     view,
 )
 from .graph import run_graph
-from .notification import enqueue_notification
+from .notification import enqueue_alert, enqueue_notification
 
 Tool = Literal["triage", "dispatch", "perform", "verify"]
 
@@ -77,7 +77,14 @@ async def status(db, c, state, actor="AI_SYSTEM"):
     audit(db, c, actor, state)
     await notify_followers(db, c, state)
     await emit(db, await db.get(Chat, c.chat), "status", view(c), c.trace)
-    await enqueue_notification(db, c, "case_status")
+    if state not in {
+        "IN_PROGRESS",
+        "RESOLVED",
+        "REOPENED",
+        "CLOSED",
+        "HUMAN_REVIEW",
+    } or not await enqueue_alert(db, c, state):
+        await enqueue_notification(db, c, "case_status")
 
 
 async def record(db, c, kind, payload, actor="AI_SYSTEM", notify=True):
@@ -132,7 +139,10 @@ async def record(db, c, kind, payload, actor="AI_SYSTEM", notify=True):
             ),
             c.trace,
         )
-    if kind in {"breach", "pre_breach", "officer_eta", "closure_alert"}:
+    alerted = False
+    if kind in sla.STEPS or kind in {"delay_update", "officer_eta"}:
+        alerted = await enqueue_alert(db, c, kind, payload.get("target"))
+    if not alerted and kind in {"breach", "pre_breach", "officer_eta", "closure_alert"}:
         await enqueue_notification(db, c, kind)
     if (
         kind in ("work_order", "officer_eta", "delay_update", "admin_review", "breach")

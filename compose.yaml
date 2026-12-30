@@ -6,6 +6,8 @@ x-service: &app
   environment:
     DATABASE_URL: postgresql+asyncpg://civic:${POSTGRES_PASSWORD:?}@db/civic
     REDIS_URL: redis://redis:6379/0
+    N8N_API_KEY: ""
+    N8N_LICENSE_ACTIVATION_KEY: ""
     GEMINI_API_KEY: ""
     VISION_PROVIDER: "off"
 services:
@@ -33,6 +35,8 @@ services:
       MAP_TILE_URL: ${MAP_TILE_URL:-}
       MAP_TILE_ATTRIBUTION: ${MAP_TILE_ATTRIBUTION:-}
       MAP_TILE_MAX_ZOOM: ${MAP_TILE_MAX_ZOOM:-18}
+      N8N_API_KEY: ""
+      N8N_LICENSE_ACTIVATION_KEY: ""
       VISION_PROVIDER: ${VISION_PROVIDER:-off}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
@@ -113,12 +117,38 @@ services:
       resources:
         limits: {memory: 1G}
     ports: ["127.0.0.1:3090:3000"]
-  n8n:
+  notification-bridge:
     profiles: [n8n]
-    image: docker.n8nio/n8n:latest
+    image: civic-local
+    command: uvicorn services.notification_bridge:app --host 0.0.0.0 --port 8011 --no-access-log
     restart: unless-stopped
+    volumes:
+      - ./services/notification_bridge.py:/app/services/notification_bridge.py:ro
+    environment:
+      PYTHON_DOTENV_DISABLED: "1"
+      DATABASE_URL: postgresql+asyncpg://civic:${POSTGRES_PASSWORD:?}@db/civic
+      REDIS_URL: redis://redis:6379/0
+      NOTIFY_WEBHOOK_URL: http://n8n:5678/webhook/civic-notify
+      NOTIFY_WEBHOOK_SECRET: ${NOTIFY_WEBHOOK_SECRET:-${JWT_KEY}}
+      VAULT_KEY: ${VAULT_KEY:-}
+      VITE_PUBLIC_SITE_URL: ${VITE_PUBLIC_SITE_URL:-http://127.0.0.1:4173}
+      ALERT_FALLBACK_EMAIL: ${ALERT_FALLBACK_EMAIL:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-${SMTP_PASSWORD:-}}
+      SMTP_FROM: ${SMTP_FROM:-${EMAIL_FROM:-}}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_TLS: ${SMTP_TLS:-1}
+      SMTP_SSL: ${SMTP_SSL:-0}
     depends_on:
       api:
+        condition: service_healthy
+  n8n:
+    profiles: [n8n]
+    image: n8nio/n8n:latest
+    restart: unless-stopped
+    depends_on:
+      notification-bridge:
         condition: service_started
     environment:
       N8N_HOST: ${N8N_HOST:-localhost}

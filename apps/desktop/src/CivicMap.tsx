@@ -131,11 +131,13 @@ export function CivicMap(
       </svg>
       {props.topBar && <div className="mapTopBar">{props.topBar}</div>}
       {m.groups.map(({ items, x, y }) => {
-        const pin = clusterTone(items),
+        const pin =
+            items.find((i) => i.id === props.selected) ?? clusterTone(items),
           approx = Boolean(items[0].approximate),
           active = items.some((i) => i.id === props.selected);
         const overlapsExact =
           approx &&
+          !active &&
           m.groups.some(
             (g) =>
               !g.items[0].approximate &&
@@ -168,7 +170,7 @@ export function CivicMap(
               background: pin.color,
               color: pin.ink ?? "#ffffff",
               boxShadow: active
-                ? `0 0 0 7px color-mix(in srgb, ${pin.color} 28%, transparent), 0 8px 20px #0f172a45`
+                ? `0 0 0 3px white, 0 0 0 7px #075db7, 0 8px 20px #0f172a45`
                 : `0 0 0 5px color-mix(in srgb, ${pin.color} 22%, transparent), 0 2px 6px #0f172a2e`,
             }}
             onClick={() => m.open(items)}

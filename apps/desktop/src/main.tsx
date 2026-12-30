@@ -3412,14 +3412,24 @@ function App() {
                   <Activity />
                 </button>
               </header>
-              {latest && latest.seq > dismissed && (
+              {c.caseAlert && c.caseAlert.seq > dismissed ? (
                 <div className="noticeToast" role="status">
-                  <button onClick={jump}>
+                  <button onClick={() => dismiss(c.caseAlert!.seq)}>
                     <Bell />
-                    {j(lang, notificationKind(latest)!)}
-                    {latest.payload.ref && " · " + latest.payload.ref}
+                    {c.caseAlert.payload.text}
                   </button>
                 </div>
+              ) : (
+                latest &&
+                latest.seq > dismissed && (
+                  <div className="noticeToast" role="status">
+                    <button onClick={jump}>
+                      <Bell />
+                      {j(lang, notificationKind(latest)!)}
+                      {latest.payload.ref && " · " + latest.payload.ref}
+                    </button>
+                  </div>
+                )
               )}
               {c.error && (
                 <button role="alert" onClick={() => c.fail("")}>

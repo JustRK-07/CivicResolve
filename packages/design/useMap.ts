@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   intakeLabelSet,
   validPin,
@@ -82,6 +82,8 @@ export type MapProps = {
   online: boolean;
   markers?: Marker[];
   selected?: string;
+  selectionRevision?: number;
+  selectedZone?: string;
   onOpen?: (id: string) => void;
   spot?: Point;
   area?: Point;
@@ -93,6 +95,8 @@ export function useMap(
     online,
     markers = [],
     selected,
+    selectionRevision,
+    selectedZone,
     onOpen,
     spot,
     area,
@@ -117,7 +121,17 @@ export function useMap(
   const gps = useCurrentLocation(lang, locate);
   const enabled = online && !!config.attribution && !!tileOrigin(config.url);
   const satellite = enabled && layer > 0 && !failed;
+  const animation = useRef<number | undefined>(undefined);
+  function stop() {
+    if (animation.current !== undefined)
+      cancelAnimationFrame(animation.current);
+    animation.current = undefined;
+  }
   function move(f: MapWindow) {
+    stop();
+    draw(f);
+  }
+  function draw(f: MapWindow) {
     const bound = (n: number) => Math.max(0, Math.min(1000 - f.size, n));
     updateFrame({ ...f, left: bound(f.left), top: bound(f.top) });
   }
@@ -128,10 +142,45 @@ export function useMap(
   function zoom(factor: number, x = left + size / 2, y = top + size / 2) {
     move(focusMap(x, y, Math.max(1000 / 512, Math.min(1000, size * factor))));
   }
+  const pin = markers.find((p) => p.id === selected);
+  const target = pin ?? nandedTalukas.find((t) => t.zone === selectedZone);
+  const lat = target?.lat,
+    lon = target?.lon;
+  const span = pin ? (pin.approximate ? 15.625 : 3.90625) : 125;
+  // Only a selection or a changed location should override manual navigation.
   useEffect(() => {
-    const pin = markers.find((p) => p.id === selected);
-    if (pin) move(focusMap(...project(pin, false), Math.min(size, 15.625)));
-  }, [selected]);
+    if (!selected || lat == null || lon == null) return;
+    show([]);
+    const [x, y] = project({ lat, lon }, false);
+    if (selectedZone == null) {
+      move(focusMap(x, y, Math.min(size, 15.625)));
+      return;
+    }
+    const end = focusMap(x, y, span);
+    if (
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+    ) {
+      move(end);
+      return;
+    }
+    let start: number | undefined;
+    function tick(time: number) {
+      start ??= time;
+      const t = Math.min(1, (time - start) / 490);
+      const progress = t * t * (3 - 2 * t);
+      const mix = (a: number, b: number) => a + (b - a) * progress;
+      if (t === 1) return move(end);
+      draw({
+        left: mix(left, end.left),
+        top: mix(top, end.top),
+        size: mix(size, span),
+      });
+      animation.current = requestAnimationFrame(tick);
+    }
+    animation.current = requestAnimationFrame(tick);
+    return stop;
+  }, [selected, selectionRevision, selectedZone, lat, lon, span]);
   function tap(x: number, y: number) {
     const p = unproject(view.left + x * unit, view.top + y * unit, satellite);
     const group = groups.find(
@@ -177,7 +226,13 @@ export function useMap(
       onPick?.(p);
     });
   }
-  const groups = clusters(markers, view, px, satellite);
+  // Anchor overlapping clusters at the selected case, independent of queue order.
+  const groups = clusters(
+    pin ? [pin, ...markers.filter((p) => p !== pin)] : markers,
+    view,
+    px,
+    satellite,
+  );
   const meters = distanceM(
     center,
     unproject(view.left + size * 0.7, view.top + size / 2, satellite),

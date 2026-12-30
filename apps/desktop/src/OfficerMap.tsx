@@ -234,11 +234,20 @@ export function OfficerMap({
   const q = useQueue(c, scope),
     k = intakeLabelSet(lang),
     wide = useMedia("(min-width:1024px)");
-  const [mode, change] = useState(""),
-    [id, select] = useState(""),
+  const [mode, changeMode] = useState(""),
+    [id, setId] = useState(""),
+    [revision, refocus] = useState(0),
     [cat, setCat] = useState(""),
     [only, toggle] = useState(false),
     [filterOpen, setFilterOpen] = useState(false);
+  function select(ref: string) {
+    setId(ref);
+    refocus((n) => n + 1);
+  }
+  function change(nextMode: string) {
+    if (nextMode === "list" || nextMode === "history") select("");
+    changeMode(nextMode);
+  }
   const view =
     mode === "split" && !wide ? "map" : mode || (wide ? "split" : "map");
   const isMapView = view === "map" || view === "split";
@@ -296,11 +305,15 @@ export function OfficerMap({
     ]),
   );
   const visibleRows = cat ? q.rows.filter((r) => r.category === cat) : q.rows;
-  const markers = caseMarkers(visibleRows, lang),
+  const markers = caseMarkers(
+      view === "history" ? historyRows : visibleRows,
+      lang,
+    ),
     unpinned = visibleRows.filter((r) => !coordinates(r)),
     rows = only ? unpinned : visibleRows;
   const pool = view === "history" ? historyRows : rows;
   const ticket = pool.find((r) => r.ref === id);
+  const showMap = isMapView || !!ticket;
   useEffect(() => {
     if ((!wide || !ticket) && !filterOpen) return;
     const onKey = (e: KeyboardEvent) => {
@@ -857,51 +870,52 @@ export function OfficerMap({
                 </div>
               </aside>
             )}
-            {isMapView && (
+            {showMap && (
               <CivicMap
                 lang={lang}
                 online={c.online}
                 markers={markers}
-                selected={id}
+                selected={ticket?.ref}
+                selectedZone={ticket?.zone}
+                selectionRevision={revision}
                 onOpen={select}
                 topBar={topBar}
                 bottomBar={bottomBar}
-                popover={wide && isMapView ? popover : undefined}
+                popover={wide ? popover : undefined}
               />
             )}
-            {(view === "list" ||
-              view === "history" ||
-              (view === "split" && !ticket)) && (
-              <div className="caseList">
-                {(view === "list" || view === "history") && topBar}
-                {view === "history" && (
-                  <div className="historySummary">
-                    <div>
-                      <strong>{k.historyTab}</strong>
-                      <small className="muted">{k.historySub}</small>
+            {!ticket &&
+              (view === "list" || view === "history" || view === "split") && (
+                <div className="caseList">
+                  {(view === "list" || view === "history") && topBar}
+                  {view === "history" && (
+                    <div className="historySummary">
+                      <div>
+                        <strong>{k.historyTab}</strong>
+                        <small className="muted">{k.historySub}</small>
+                      </div>
+                      <div className="row wrap">
+                        <span className="kvChip outline">
+                          {j(lang, "closed")} · {closedCount}
+                        </span>
+                        <span className="kvChip outline">
+                          {j(lang, "waiting")} · {waitingCount}
+                        </span>
+                        <span className="kvChip outline">
+                          {k.reopened} · {reopenedCount}
+                        </span>
+                      </div>
                     </div>
-                    <div className="row wrap">
-                      <span className="kvChip outline">
-                        {j(lang, "closed")} · {closedCount}
-                      </span>
-                      <span className="kvChip outline">
-                        {j(lang, "waiting")} · {waitingCount}
-                      </span>
-                      <span className="kvChip outline">
-                        {k.reopened} · {reopenedCount}
-                      </span>
-                    </div>
-                  </div>
-                )}
-                {!pool.length && (
-                  <p className="emptyNote">
-                    {view === "history" ? k.historyEmpty : j(lang, "none")}
-                  </p>
-                )}
-                {pool.map(renderCaseRow)}
-                {view === "list" && bottomBar}
-              </div>
-            )}
+                  )}
+                  {!pool.length && (
+                    <p className="emptyNote">
+                      {view === "history" ? k.historyEmpty : j(lang, "none")}
+                    </p>
+                  )}
+                  {pool.map(renderCaseRow)}
+                  {view === "list" && bottomBar}
+                </div>
+              )}
           </div>
         )}
         {ticket && !wide && (

@@ -21,6 +21,7 @@ app.conf.update(
         f"services.worker.tasks.{name}": {"queue": queue}
         for name, queue in {
             "pump": "maintenance",
+            "notification_pump": "maintenance",
             "check": "sla",
             "send": "dispatch",
             "notify": "dispatch",

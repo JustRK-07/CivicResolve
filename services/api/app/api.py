@@ -476,7 +476,9 @@ async def review(ref: str, body: Confirm, db=DB, u=AUTH):
     c.state = "IN_PROGRESS"
     c.version += 1
     from .actions import find, notify_followers, record
+    from .notification import enqueue_alert
 
+    await enqueue_alert(db, c, c.state)
     audit(db, c, u.id, "review accepted")
     await notify_followers(db, c, "IN_PROGRESS")
     if not await find(db, c, "work_order"):

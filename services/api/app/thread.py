@@ -3,7 +3,7 @@
 All message bodies pass through local PII masking before persistence or event replay.
 Restricted and identity-hiding categories allow ONLY the anonymous masked thread with
 a scoped reviewer — callback requests and contact sharing are strictly denied (403).
-External notifications (SMS/WhatsApp/email) remain simulated as `mock_notify` actions.
+Mock receipts stay local. Opted-in external delivery runs through the outbox.
 
 Citizen flood controls are enforced in the database inside the transaction (rolling
 counts over `case_messages`), so restarts and multiple workers cannot bypass them.
@@ -11,8 +11,6 @@ Staff responses, callback revoke (`callback-revoke`) and officer contact views a
 never rate-limited.
 """
 
-import hashlib
-import hmac
 import json
 import math
 import os
@@ -246,77 +244,6 @@ def _mock_notify(db, c, target, message_id, kind):
                 message=message_id,
                 delivered=False,
                 simulated=True,
-            ),
-        )
-    )
-
-
-async def _external_notify(db, c, target, message_id, kind):
-    url = os.getenv("NOTIFY_WEBHOOK_URL")
-    if not url:
-        return
-    body = dict(
-        event=kind,
-        ref=c.id,
-        episode=c.episode,
-        state=c.state,
-        target=target,
-        message=message_id,
-    )
-    secret = os.getenv("NOTIFY_WEBHOOK_SECRET") or os.environ["JWT_KEY"]
-    signature = (
-        "sha256="
-        + hmac.new(
-            secret.encode(), json.dumps(body, sort_keys=True).encode(), hashlib.sha256
-        ).hexdigest()
-    )
-    ok, detail = True, ""
-    try:
-        import httpx
-
-        async with httpx.AsyncClient(timeout=5, trust_env=False) as client:
-            response = await client.post(
-                url,
-                headers={
-                    "Content-Type": "application/json",
-                    "X-Civic-Signature": signature,
-                },
-                json=body,
-            )
-        ok = response.status_code < 300
-        detail = f"HTTP {response.status_code}"
-    except Exception as exc:
-        ok, detail = False, type(exc).__name__
-    receipt = uid()
-    db.add(
-        Action(
-            id=receipt,
-            ref=c.id,
-            kind="notification",
-            key=f"{c.id}:notify:{message_id}:external",
-            payload=dict(
-                channel="signed_webhook",
-                target=target,
-                event=kind,
-                message=message_id,
-                delivered=ok,
-                detail=detail,
-            ),
-        )
-    )
-    db.add(
-        Audit(
-            actor="AI_SYSTEM",
-            ref=c.id,
-            trace=c.trace,
-            decision=dict(
-                rule=c.pack,
-                reason="notification",
-                simulated=False,
-                receipt=receipt,
-                evidence=[receipt],
-                outcome="delivered" if ok else "failed",
-                target=target,
             ),
         )
     )

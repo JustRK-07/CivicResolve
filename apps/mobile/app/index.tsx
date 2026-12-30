@@ -1384,7 +1384,14 @@ function Editor({
           />
           <Text>{d.description.length}/2000</Text>
           <Button
-            title={t[6] + " · " + (categories.get(d.category) || "—")}
+            title={
+              t[6] +
+              " · " +
+              (h.draft.photo_unresolved &&
+              d.category === (h.draft.category || "")
+                ? k.photoUnresolved
+                : categories.get(d.category) || "—")
+            }
             press={() => choose("category")}
           />
           <View style={s.row}>
@@ -2925,29 +2932,51 @@ function Connected({ endpoint }: { endpoint: string }) {
             <Tool name="plus" label={t[0]} primary press={() => select("")} />
           )}
         </View>
-        {latest && latest.seq > dismissed && (
+        {c.caseAlert && c.caseAlert.seq > dismissed ? (
           <View
             style={[
               s.row,
               { backgroundColor: "#ddf6ee", paddingHorizontal: 12 },
             ]}
           >
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => select(latest.chat)}
-              style={{ flex: 1 }}
+            <Text
+              accessibilityLiveRegion="polite"
+              style={[s.body, { flex: 1 }]}
             >
-              <Text accessibilityLiveRegion="polite" style={s.body}>
-                {j(lang, notificationKind(latest)!)}
-                {latest.payload.ref && " · " + latest.payload.ref}
-              </Text>
-            </Pressable>
+              {c.caseAlert.payload.text}
+            </Text>
             <Tool
               name="close"
               label={j(lang, "dismiss")}
-              press={() => dismiss(latest.seq)}
+              press={() => dismiss(c.caseAlert!.seq)}
             />
           </View>
+        ) : (
+          latest &&
+          latest.seq > dismissed && (
+            <View
+              style={[
+                s.row,
+                { backgroundColor: "#ddf6ee", paddingHorizontal: 12 },
+              ]}
+            >
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => select(latest.chat)}
+                style={{ flex: 1 }}
+              >
+                <Text accessibilityLiveRegion="polite" style={s.body}>
+                  {j(lang, notificationKind(latest)!)}
+                  {latest.payload.ref && " · " + latest.payload.ref}
+                </Text>
+              </Pressable>
+              <Tool
+                name="close"
+                label={j(lang, "dismiss")}
+                press={() => dismiss(latest.seq)}
+              />
+            </View>
+          )
         )}
         <Text style={s.status}>
           {c.online

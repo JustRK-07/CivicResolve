@@ -381,6 +381,11 @@ REPLIES: dict[str, dict[str, str]] = {
         "mr": "तिथे नेमकं काय झालं? तुम्हाला कोणती समस्या नोंदवायची आहे?",
         "hi": "वहाँ क्या हुआ? आप किस समस्या की शिकायत करना चाहते हैं?",
     },
+    "photo_unresolved": {
+        "en": "Unresolved civic issue. I couldn't identify the issue from this photo. Please check the category.",
+        "mr": "न सुटलेली नागरी समस्या. फोटोवरून समस्या ओळखता आली नाही. कृपया प्रकार तपासा.",
+        "hi": "अनसुलझी नागरिक समस्या। फ़ोटो से समस्या पहचान नहीं सका। कृपया श्रेणी जाँचें।",
+    },
     "photo_issue": {
         "en": "Photo attached. What problem does it show?",
         "mr": "फोटो जोडला आहे. त्यात कोणती समस्या दिसते?",

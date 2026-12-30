@@ -37,3 +37,8 @@ gemini:
 	VISION_PROVIDER=gemini docker compose up --build -d --wait
 
 up-gemini: gemini
+
+.PHONY: n8n
+n8n:
+	docker compose --profile n8n up -d --no-deps notification-bridge n8n
+	uv run python -m scripts.n8n_setup

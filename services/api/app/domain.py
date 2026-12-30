@@ -129,6 +129,7 @@ def policy(cat, d, verified=False):
         or d["urgency"] in ("high", "unknown")
         or not d.get("affected")
         or cat.code == "other"
+        or d.get("photo_unresolved")
         or (cat.policy_data and d.get("confidence", 0) < 0.9)
     ):
         return "MANUAL"
@@ -346,6 +347,8 @@ async def edit(db, u, chat, d, *, estimate=None):
     apply_location(data, zones)
     cat, _ = await mapping(db, pack, data)
     meta = cat.policy_data or {}
+    if chat.draft.get("photo_unresolved") and cat.code == chat.draft.get("category"):
+        data["photo_unresolved"] = True
     if meta.get("version"):
         saved = (
             chat.draft.get("answers", {})
@@ -544,6 +547,9 @@ async def submit(db, u, chat, d, sync_fp=None):
     )
     audit(db, c, "AI_SYSTEM", rule)
     await emit(db, chat, "confirmation", receipt, c.trace)
+    from .notification import enqueue_alert
+
+    await enqueue_alert(db, c, "submitted")
     lang = chat.draft.get("lang", "en")
     await emit(
         db,

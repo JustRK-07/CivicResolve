@@ -9,6 +9,7 @@ from sqlalchemy import select, update
 from .api import AUTH, DB
 from .db import Audit, Case, Category, Current, Department, Outbox, Pack, Revision, utc
 from .domain import Input, audit, current, mapping, require
+from .notification import enqueue_alert
 from .policy_pack import load, missing
 
 router = APIRouter(prefix="/api/v1")
@@ -205,7 +206,9 @@ async def change(db, u, body, apply):
             or c.state != "IN_PROGRESS"
             or previous_category != c.category
         ):
-            c.state = "HUMAN_REVIEW"
+            if c.state != "HUMAN_REVIEW":
+                c.state = "HUMAN_REVIEW"
+                await enqueue_alert(db, c, c.state)
         await db.execute(
             update(Outbox)
             .where(Outbox.ref == c.id, Outbox.state != "sent")

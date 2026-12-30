@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 from pydantic import Field, ValidationError
 from sqlalchemy import func, select, text, update
 
+from . import i18n
 from .db import Audit, Category, Current, Department
 from .domain import Input
 from .privacy import mask
@@ -191,7 +192,11 @@ SYSTEM = (
     "summary (short neutral description of the visible issue, max 500 chars), "
     "extracted_text (visible text only, max 1500 chars), "
     "urgency_hint (low|normal|high|unknown), hazard_flags (short list), "
-    "confidence (0..1). Do not identify people, guess addresses or invent facts."
+    "confidence (0..1). Choose the most specific category supported by visual "
+    "evidence, even when there is no readable text. If unclear, unrelated or "
+    "ambiguous, leave suggested_category empty. Never infer repeat complaints "
+    "or administrative actions from a photo. Do not identify people, guess "
+    "addresses or invent facts."
 )
 
 
@@ -385,8 +390,11 @@ def sanitize_analysis(raw: dict, codes) -> dict:
         data = VisionSuggestion.model_validate(allowed)
     except (ValidationError, TypeError) as exc:
         raise VisionError("invalid_response") from exc
-    category = str(raw.get("suggested_category") or "")
-    category = category if category in codes else ""
+    proposed = str(raw.get("suggested_category") or "").strip().casefold()
+    category = next((code for code in codes if code.casefold() == proposed), "")
+    # A vague or out-of-catalog prediction must not override a citizen's selection.
+    if data.confidence < 0.65 or category in {"receipt", "C028", "C029", "other"}:
+        category = ""
     headline, body = mask(data.summary), mask(data.extracted_text)
     summary, extracted = headline.text[:500], body.text[:1500]
     risky = bool(headline.risky or body.risky or headline.entities or body.entities)
@@ -409,6 +417,12 @@ def sanitize_analysis(raw: dict, codes) -> dict:
     )
 
 
+def review_category(codes):
+    # Nanded routes unresolved reports to district coordination. Fixture packs
+    # have a dedicated catch-all. Never invent a code outside the active pack.
+    return next((code for code in ("other", "C029") if code in codes), "")
+
+
 async def safe_codes(db, pack) -> dict[str, str]:
     """Allowed visible category codes/labels for the active pack; hidden/sensitive excluded."""
     rows = (
@@ -422,4 +436,7 @@ async def safe_codes(db, pack) -> dict[str, str]:
             )
         )
     ).all()
-    return {code: ((pd or {}).get("subcategory") or code) for code, pd in rows}
+    return {
+        code: (pd or {}).get("subcategory") or i18n.category_label(code)
+        for code, pd in rows
+    }

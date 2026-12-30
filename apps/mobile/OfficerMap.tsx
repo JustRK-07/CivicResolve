@@ -132,6 +132,7 @@ export function OfficerMap({
               label={label(row)}
               onPress={() => {
                 select(row.ref);
+                toggle(false);
                 open(true);
               }}
             />
@@ -142,7 +143,8 @@ export function OfficerMap({
             online={c.online}
             lang={lang}
             markers={pins}
-            selected={id}
+            selected={r?.ref}
+            selectedZone={r?.zone}
             onOpen={(ref) => {
               open(false);
               select(ref);
