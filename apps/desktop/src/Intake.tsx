@@ -7,6 +7,9 @@ import { useStreets, useCurrentLocation } from "@civic/design/useMap";
 import { locate } from "./location";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  draftChecks,
+  words,
+  questions,
   fields,
   useCandidates,
   type Client,
@@ -827,8 +830,10 @@ export function IntakeSidebar(props: Props) {
 export function DraftContents({ c, t, lang, onCollapse }: Props) {
   const k = intakeLabelSet(lang);
   const h = c.current!;
+  const checks = draftChecks(h.draft, lang);
   const remote = useMemo(() => fields(h.draft), [h.draft]);
   const [d, setD] = useState<Draft>(remote);
+  const policyFields = Object.keys(questions(c, d));
   const touchedRef = useRef<Record<string, boolean>>({});
   const focused = useRef("");
   const prevRemote = useRef(remote);
@@ -999,6 +1004,43 @@ export function DraftContents({ c, t, lang, onCollapse }: Props) {
             {k.progress}
           </span>
         </div>
+        {!c.isLocal && (
+          <div className="draftChecks" aria-live="polite">
+            <strong>
+              <ShieldCheck aria-hidden />
+              {checks[0]}
+            </strong>
+            {!!h.draft.entities?.length && (
+              <code>{h.draft.entities.join(" ")}</code>
+            )}
+            {dirty && (
+              <small>
+                {words(lang)(
+                  "Checks reflect the last saved draft",
+                  "शेवटच्या जतन केलेल्या मसुद्याची तपासणी",
+                  "अंतिम सहेजे मसौदे की जाँच",
+                )}
+              </small>
+            )}
+            <span>{checks[1]}</span>
+            {policyFields.length > 0 && (
+              <button
+                type="button"
+                className="linkBtn"
+                onClick={(e) =>
+                  e.currentTarget
+                    .closest(".draftCard")
+                    ?.querySelector(".policyPanel")
+                    ?.scrollIntoView({ block: "center" })
+                }
+              >
+                {words(lang)("Policy questions", "धोरणाचे प्रश्न", "नीति प्रश्न")} ·{" "}
+                {policyFields.filter((id) => d.answers?.[id] != null).length}/
+                {policyFields.length} ↓
+              </button>
+            )}
+          </div>
+        )}
         <dl className="slotChips">
           {(
             [
@@ -1232,15 +1274,7 @@ export function DraftContents({ c, t, lang, onCollapse }: Props) {
           </small>
         )}
         <div className="intakeMeta">
-          <small>
-            <ShieldCheck />
-            {c.isLocal
-              ? "Local · " + h.chat
-              : t[26] + " " + (h.draft.entities ?? []).join(" ")}
-          </small>
-          <span className={"badge " + (h.draft.risk ? "risk" : "ok")}>
-            {k.routing}: {h.draft.risk ? k.protectedRoute : k.standardRoute}
-          </span>
+          {c.isLocal && <small>{t[18]}</small>}
           <span className="badge">
             {k.attachments}: {evidenceCount}
             <button
@@ -1300,8 +1334,10 @@ export function DraftContents({ c, t, lang, onCollapse }: Props) {
               className="primary"
               disabled={!valid || c.busy}
               onClick={() => {
-                void c.save(d).then((ok) => {
-                  if (ok) touchedRef.current = {};
+                void c.save(d).then((saved) => {
+                  if (!saved || prevChat.current !== h.chat) return;
+                  touchedRef.current = {};
+                  setD((latest) => (latest === d ? saved : latest));
                 });
               }}
             >

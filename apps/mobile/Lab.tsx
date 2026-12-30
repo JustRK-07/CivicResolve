@@ -17,6 +17,7 @@ import {
   questions,
   promptFor,
   useLab,
+  inspectionHint,
   labCase,
   type Answers,
   type Client,
@@ -193,13 +194,47 @@ export function PolicyCase({ c, lang, r }: Props & { r: Ticket }) {
   const [note, write] = useState(""),
     [values, set] = useState<Answers>({}),
     k = labels(lang),
+    t = words(lang),
     api = labCase(c, r);
-  if (!r.policy_version) return null;
+  if (!r.policy_version && !r.linked_work?.length) return null;
   return (
     <View style={s.panel}>
       <Text style={s.text}>
-        {r.policy_version} · {r.level ?? 0}/3
+        {r.policy_version} · {r.level ?? 0}/3{" "}
+        {r.masked_count != null && " · PII " + r.masked_count}
       </Text>
+      {r.linked_work?.map((x) => (
+        <Text key={x.name} style={s.text}>
+          {x.name} · {x.dept} · {x.frozen ? "⚠" : x.status.replaceAll("_", " ")}
+          {x.status === "blocked" && " ← " + x.depends}
+          {x.deadline
+            ? " · " +
+              t("Due", "मुदत", "नियत तिथि") +
+              " " +
+              new Date(x.deadline).toLocaleString(lang + "-IN")
+            : ""}
+        </Text>
+      ))}
+      {r.needs_human_intervention && (
+        <Text style={s.text}>
+          {t(
+            "Human intervention required",
+            "मानवी हस्तक्षेप आवश्यक",
+            "मानवी हस्तक्षेप आवश्यक",
+          )}
+        </Text>
+      )}
+      {r.awaiting_confirmation && (
+        <Text style={s.text}>
+          {r.reminded
+            ? t("Reminder queued", "स्मरणपत्र रांगेत", "अनुस्मारक कतार में")
+            : t(
+                "Awaiting citizen confirmation",
+                "नागरिकाची पुष्टी बाकी",
+                "नागरिक की पुष्टि बाकी",
+              )}
+        </Text>
+      )}
       {!!r.followup?.length && c.auth?.role === "citizen" && (
         <>
           <Fields {...{ c, lang, values, set }} only={r.followup} d={r} />
@@ -227,14 +262,24 @@ export function PolicyCase({ c, lang, r }: Props & { r: Ticket }) {
       {r.verification && (
         <Text style={s.text}>
           {k.review} · {r.verification.verdict} · {r.verification.similarity}% ·
-          GPS {r.verification.has_gps ? "✓" : "—"}
+          GPS {r.verification.has_gps ? "✓" : "—"} · EXIF{" "}
+          {r.verification.timestamp ? "✓" : "—"}
+          {r.verification.mismatch && " · ⚠ GPS"}
+          {!r.verification.paired &&
+            t(
+              " · Before photo missing",
+              " · पूर्वीचा फोटो नाही",
+              " · पहले की तस्वीर नहीं है",
+            )}
         </Text>
       )}
       {r.verification?.pending &&
         c.auth?.role === "reviewer" &&
-        (["approve", "retry", "flag"] as const).map((x) => (
-          <Action key={x} name={k[x]} click={() => api.decide(x)} />
-        ))}
+        (["approve", "retry", "flag"] as const)
+          .filter((x) => x !== "approve" || r.verification?.paired)
+          .map((x) => (
+            <Action key={x} name={k[x]} click={() => api.decide(x)} />
+          ))}
     </View>
   );
 }
@@ -269,7 +314,17 @@ export function Lab({ c, lang }: Props) {
           }}
         >
           <Action name={"× " + k.title} click={() => show(false)} />
+          <Action name={k.refresh} click={l.load} />
           {!!l.error && <Text style={s.text}>{l.error}</Text>}
+          {c.events
+            .filter((e) => e.kind === "task.loop")
+            .slice(-3)
+            .map((e) => (
+              <Text key={e.seq} style={s.text}>
+                {t("Hand-off loop", "हँडॉफ लूप", "हैंडऑफ़ लूप")}: {e.payload.ref} ·{" "}
+                {e.payload.task} · {e.payload.from} → {e.payload.to}
+              </Text>
+            ))}
           {l.policy && (
             <View style={s.panel}>
               <Text style={s.text}>HackFusion · {l.policy.version}</Text>
@@ -284,13 +339,47 @@ export function Lab({ c, lang }: Props) {
                       />
                     ))}
                   </View>
-                  <Action name={k.preview} click={() => l.change(false)} />
-                  {l.diff?.changes?.map((x) => (
-                    <Text key={x.ref} style={s.text}>
-                      {x.ref} · {x.before} → {x.after} · {x.previous_days} →{" "}
-                      {x.days}
+                  {l.target !== l.policy.version && (
+                    <Action name={k.preview} click={() => l.change(false)} />
+                  )}
+                  <Text style={s.text}>
+                    {t("Invalid V3 examples", "अवैध V3 नमुने", "अमान्य V3 उदाहरण")}
+                  </Text>
+                  <View style={s.row}>
+                    {[
+                      "duplicate_id",
+                      "unknown_department",
+                      "unknown_field",
+                      "unsafe_closure",
+                    ].map((v) => (
+                      <Action
+                        key={v}
+                        name={v.replaceAll("_", " ")}
+                        click={() => l.change(true, v)}
+                      />
+                    ))}
+                  </View>
+                  {l.diff?.error && <Text style={s.text}>{l.diff.error}</Text>}
+                  {l.diff?.changes && (
+                    <Text style={s.text}>
+                      {l.diff.affected} ·{" "}
+                      {t(
+                        "Open cases affected",
+                        "प्रभावित तक्रारी",
+                        "प्रभावित मामले",
+                      )}
                     </Text>
-                  ))}
+                  )}
+                  <ScrollView nestedScrollEnabled style={{ maxHeight: 220 }}>
+                    {l.diff?.changes?.map((x) => (
+                      <Text key={x.ref} style={s.text}>
+                        {x.ref} · {x.before} → {x.after} · {x.previous_days} →{" "}
+                        {x.days} · {x.evidence_mode} ·{" "}
+                        {x.escalation_hours?.join("h → ")}h ·{" "}
+                        {x.missing.join(", ")}
+                      </Text>
+                    ))}
+                  </ScrollView>
                   {l.diff?.status === "preview" && (
                     <Action
                       name={k.activate + " " + l.target}
@@ -299,10 +388,83 @@ export function Lab({ c, lang }: Props) {
                   )}
                 </>
               )}
+              {l.policy.enabled && (
+                <View style={s.panel}>
+                  <Text style={s.text}>
+                    {t("Simulated clock", "चाचणी वेळ", "परीक्षण समय")}
+                  </Text>
+                  {[6, 24, 336, 0].map((hours) => (
+                    <Action
+                      key={hours}
+                      name={
+                        hours
+                          ? "+" + hours + " h"
+                          : t("Check deadlines", "मुदत तपासा", "समय सीमा जाँचें")
+                      }
+                      click={() => l.act("packs/clock", { hours })}
+                    />
+                  ))}
+                </View>
+              )}
+              <Text style={s.text}>
+                {t(
+                  "PII and instruction check · synthetic text only",
+                  "वैयक्तिक माहिती व सूचना तपासा · काल्पनिक मजकूर",
+                  "निजी जानकारी और निर्देश जाँचें · काल्पनिक पाठ",
+                )}
+              </Text>
+              <TextInput
+                style={s.input}
+                maxLength={2000}
+                multiline
+                value={l.sample}
+                onChangeText={(value) => {
+                  l.setSample(value);
+                  l.result("");
+                }}
+              />
+              {!!l.sample.trim() && (
+                <Action
+                  name={t("Check text", "मजकूर तपासा", "पाठ जाँचें")}
+                  click={() => l.screen(l.sample)}
+                />
+              )}
+              {!!l.probe && <Text style={s.text}>{l.probe}</Text>}
               {l.policy.log.slice(0, 5).map((x, i) => (
                 <Text style={s.text} key={i}>
                   {x.version} · {x.error || x.status}
                 </Text>
+              ))}
+              {(l.policy.snapshots ?? []).map((snap) => (
+                <View key={snap.version} style={s.panel}>
+                  <Text style={s.text}>
+                    <Text style={{ fontWeight: "700" }}>{snap.version}</Text> ·{" "}
+                    {snap.title}
+                    {snap.version === l.policy?.version ? " · Active" : ""}
+                  </Text>
+                  <Text style={s.text}>
+                    {snap.departments} {t("departments", "विभाग", "विभाग")} ·{" "}
+                    {snap.categories} {t("categories", "श्रेणी", "श्रेणियाँ")} ·{" "}
+                    {snap.local_rules}{" "}
+                    {t("local rules", "स्थानिक नियम", "स्थानीय नियम")} ·{" "}
+                    {snap.fields} {t("fields", "फील्ड", "फ़ील्ड")}
+                  </Text>
+                  {snap.examples.map((ex) => (
+                    <Text key={ex.code} style={s.text}>
+                      {ex.code} {ex.label} → {ex.department}{" "}
+                      {ex.department_name} · {ex.sla_days}d ·{" "}
+                      {ex.required_fields.length
+                        ? ex.required_fields.join(", ")
+                        : t(
+                            "no extra questions",
+                            "अतिरिक्त प्रश्न नाही",
+                            "कोई अतिरिक्त प्रश्न नहीं",
+                          )}{" "}
+                      · {ex.evidence_mode} · {ex.escalation_hours.join("h → ")}h
+                      {ex.review ? " · human review" : ""}
+                    </Text>
+                  ))}
+                </View>
               ))}
             </View>
           )}
@@ -331,33 +493,78 @@ export function Lab({ c, lang }: Props) {
               />
             </>
           )}
-          {l.tasks.map((x) => (
-            <View key={x.id} style={s.panel}>
-              <Text style={s.text}>
-                {x.ref} · {x.name} · {x.dept} ·{" "}
-                {x.frozen ? "⚠" : x.status.replace("_", " ")}
-              </Text>
-              {(x.frozen
-                ? ["release"]
-                : x.status === "blocked" || x.status === "done"
-                  ? []
-                  : [x.status === "ready" ? "start" : "finish", "transfer"]
-              ).map((action) => (
-                <Action
-                  key={action}
-                  name={action}
-                  click={() =>
-                    l.act("work/" + x.id, {
-                      action,
-                      revision: x.revision ?? 0,
-                      reason,
-                      department: dept,
-                    })
-                  }
-                />
-              ))}
-            </View>
-          ))}
+          {l.tasks.map((x) => {
+            const senior =
+              c.auth?.role === "admin" ||
+              (c.auth?.role === "department_head" && c.auth?.dept === x.dept);
+            return (
+              <View key={x.id} style={s.panel}>
+                <Text style={s.text}>
+                  {x.ref} · {x.name} · {x.dept} ·{" "}
+                  {x.frozen
+                    ? "⚠ " + t("Frozen", "स्थगित", "स्थगित")
+                    : x.status.replace("_", " ")}
+                </Text>
+                {x.deadline && (
+                  <Text style={s.text}>
+                    {t("Owner", "मालक", "स्वामी")}: {x.owner ?? x.dept} ·{" "}
+                    {t("Due", "मुदत", "नियत तिथि")}:{" "}
+                    {new Date(x.deadline).toLocaleString(lang + "-IN")}
+                  </Text>
+                )}
+                {x.depends && (
+                  <Text style={s.text}>
+                    {t("Waits for", "प्रतीक्षा", "प्रतीक्षा")}: {x.depends}
+                  </Text>
+                )}
+                {x.basis && (
+                  <Text style={s.text}>
+                    {x.basis} · {x.verification}
+                  </Text>
+                )}
+                {x.history.map((h, i) => (
+                  <Text key={i} style={s.text}>
+                    {h.from} → {h.to} · {h.reason}
+                    {h.state_hash ? " · " + h.state_hash.slice(0, 10) : ""}
+                  </Text>
+                ))}
+                {x.frozen && !senior && (
+                  <Text style={s.text}>
+                    {t(
+                      "Awaiting department head release",
+                      "विभागप्रमुखांच्या मुक्ततेची प्रतीक्षा",
+                      "विभाग प्रमुख की मुक्ति की प्रतीक्षा",
+                    )}
+                  </Text>
+                )}
+                {(x.frozen
+                  ? senior
+                    ? ["release"]
+                    : []
+                  : x.status === "proposed"
+                    ? ["approve", "dismiss"]
+                    : x.status === "blocked" ||
+                        x.status === "done" ||
+                        x.status === "dismissed"
+                      ? []
+                      : [x.status === "ready" ? "start" : "finish", "transfer"]
+                ).map((action) => (
+                  <Action
+                    key={action}
+                    name={action}
+                    click={() =>
+                      l.act("work/" + x.id, {
+                        action,
+                        revision: x.revision ?? 0,
+                        reason,
+                        department: dept,
+                      })
+                    }
+                  />
+                ))}
+              </View>
+            );
+          })}
           <Text style={s.text}>
             {k.hot} · {l.spots.length}
           </Text>
@@ -382,12 +589,29 @@ export function Lab({ c, lang }: Props) {
                 <Text style={s.text}>
                   {g.recurring ? "🟠" : "🔵"} {g.zone} · {g.category}
                 </Text>
+                {g.simulated && (
+                  <Text style={s.text}>
+                    {t("Simulated dates", "चाचणी तारखा", "परीक्षण तिथियाँ")}
+                  </Text>
+                )}
                 {g.cases.map((x) => (
                   <Text key={x.ref} style={s.text}>
                     {x.ref} · {x.at.slice(0, 10)}
                   </Text>
                 ))}
-                {g.recurring && c.auth?.role !== "district" && (
+                {g.recurring && (
+                  <Text style={s.text}>{inspectionHint(g.category, lang)}</Text>
+                )}
+                {g.scheduled && (
+                  <Text style={s.text}>
+                    {t(
+                      "Inspection scheduled",
+                      "तपासणी नियोजित",
+                      "निरीक्षण तय है",
+                    )}
+                  </Text>
+                )}
+                {g.recurring && !g.scheduled && c.auth?.role !== "district" && (
                   <Action
                     name={k.inspect}
                     click={() =>

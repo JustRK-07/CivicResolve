@@ -315,6 +315,7 @@ export function intakeLabelSet(lang: Locale): Record<IntakeKey, string> {
 }
 
 export type DraftSlots = {
+  answers?: Record<string, string | number | boolean>;
   description?: string;
   category?: string;
   zone?: string;
@@ -354,6 +355,7 @@ export function draftCompletion(d: DraftSlots) {
 }
 
 const SLOT_KEYS = [
+  "answers",
   "description",
   "category",
   "zone",

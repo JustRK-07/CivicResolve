@@ -12,6 +12,7 @@ import { tagLabel, areaMarkers, coordinates } from "@civic/design/useMap";
 import { CivicMap } from "./CivicMap";
 import { StreetLayer } from "./StreetLayer";
 import {
+  words,
   useProof,
   usePassport,
   useDelay,
@@ -3371,7 +3372,9 @@ function App() {
                     onClick={c.simulateOffline}
                     aria-pressed={c.simulated}
                   >
-                    {c.simulated ? j(lang, "online") : t[28]}
+                    {c.simulated
+                      ? words(lang)("Reconnect", "पुन्हा जोडा", "फिर जुड़ें")
+                      : words(lang)("Go offline", "ऑफलाइन जा", "ऑफ़लाइन जाएँ")}
                   </button>
                 )}
                 <small className="connection">

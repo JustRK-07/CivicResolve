@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Client, Draft, Ticket } from "./index";
 export type Locale = "en" | "hi" | "mr";
 export type Question = {
@@ -17,6 +17,63 @@ export const roles = ["neighbor", "family", "anganwadi", "volunteer"] as const;
 export function words(lang: Locale) {
   return (en: string, mr: string, hi: string) =>
     lang === "mr" ? mr : lang === "hi" ? hi : en;
+}
+export function draftChecks(d: Partial<Draft>, lang: Locale) {
+  const t = words(lang);
+  const route =
+    d.risk || d.policy_gate === "RESTRICTED"
+      ? t("Restricted review", "गोपनीय तपासणी", "गोपनीय समीक्षा")
+      : d.policy_gate === "MANUAL"
+        ? t("Human review", "मानवी तपासणी", "मानवी समीक्षा")
+        : d.policy_gate === "MOCK_ONLY"
+          ? t("Verification required", "पडताळणी आवश्यक", "सत्यापन आवश्यक")
+          : d.policy_gate === "ASSIGN"
+            ? t("Department assignment", "विभागाकडे", "विभाग को सौंपें")
+            : t("Pending checks", "तपासणी बाकी", "जाँच बाकी");
+  return [
+    t("PII masked", "वैयक्तिक माहिती लपवली", "निजी जानकारी छिपाई") +
+      " · " +
+      (d.entities?.length ?? 0),
+    [t("Policy", "धोरण", "नीति"), d.policy_version, route]
+      .filter(Boolean)
+      .join(" · "),
+  ];
+}
+export function inspectionHint(code: string, lang: Locale) {
+  const t = words(lang);
+  switch (code) {
+    case "C001":
+      return t(
+        "Check for poor drainage or a failed road patch.",
+        "पाण्याचा निचरा व रस्ता दुरुस्ती तपासा.",
+        "जल निकासी और सड़क की मरम्मत जाँचें।",
+      );
+    case "C003":
+    case "C004":
+      return t(
+        "Check pressure changes, valve faults and pipe joints.",
+        "दाब, झडपा व पाइपचे सांधे तपासा.",
+        "दबाव, वाल्व और पाइप के जोड़ जाँचें।",
+      );
+    case "C008":
+      return t(
+        "Check for silt buildup and blocked outlets.",
+        "गाळ व बंद नाले तपासा.",
+        "गाद और बंद निकास जाँचें।",
+      );
+    case "C009":
+      return t(
+        "Check the feeder and recurring lamp failures.",
+        "वीजपुरवठा व दिवे तपासा.",
+        "बिजली की आपूर्ति और लैंप जाँचें।",
+      );
+    default:
+      return t(
+        "Compare repair records and inspect the site before determining a cause.",
+        "कारण ठरवण्यापूर्वी दुरुस्तीची नोंद व ठिकाण तपासा.",
+        "कारण तय करने से पहले मरम्मत का रिकॉर्ड और स्थल जाँचें।",
+      );
+  }
 }
 export function labels(lang: Locale) {
   const t = words(lang);
@@ -83,10 +140,42 @@ export function questions(c: Client, d: Partial<Draft>) {
       ?.questions ?? {}
   );
 }
+export type PolicySnapshot = {
+  version: string;
+  title: string;
+  source: string;
+  departments: number;
+  categories: number;
+  local_rules: number;
+  fields: number;
+  all_fields: {
+    id: string;
+    prompt: string;
+    type: string;
+    constraint: string;
+  }[];
+  protected_categories: number;
+  examples: {
+    code: string;
+    label: string;
+    category: string;
+    zone: string;
+    department: string;
+    department_name: string;
+    sla_days: number;
+    required_fields: string[];
+    evidence_mode: string;
+    escalation_hours: number[];
+    sensitive: boolean;
+    identity_hiding: boolean;
+    review: boolean;
+  }[];
+};
 export type Snapshot = {
   pack: string;
   version: string;
   enabled: boolean;
+  snapshots?: PolicySnapshot[];
   log: {
     version: string;
     status: string;
@@ -105,6 +194,9 @@ type Diff = {
     after: string;
     days: number;
     previous_days: number;
+    due: string;
+    evidence_mode: string;
+    escalation_hours: number[];
     missing: string[];
     review: boolean;
   }[];
@@ -114,17 +206,30 @@ type Task = {
   id: string;
   name: string;
   dept: string;
+  owner?: string;
+  deadline?: string;
   status: string;
   frozen: boolean;
+  primary?: boolean;
+  verification?: string;
+  basis?: string;
+  review_reason?: string;
   revision?: number;
   depends?: string;
-  history: { from: string; to: string; reason: string }[];
+  history: {
+    from: string;
+    to: string;
+    reason: string;
+    at?: string;
+    state_hash?: string;
+  }[];
 };
 type Hot = {
   scheduled: boolean;
   zone: string;
   category: string;
   recurring: boolean;
+  simulated?: boolean;
   cases: { ref: string; at: string; repair?: string; state: string }[];
 };
 export function useLab(c: Client, lang: Locale) {
@@ -132,17 +237,54 @@ export function useLab(c: Client, lang: Locale) {
     [tasks, work] = useState<Task[]>([]),
     [spots, hot] = useState<Hot[]>([]),
     [diff, show] = useState<Diff>(),
-    [target, pick] = useState("V2"),
+    [target, pick] = useState("V1"),
     [error, fail] = useState(""),
     [busy, wait] = useState(false);
+  const t = words(lang),
+    [sample, setSample] = useState(""),
+    [probe, result] = useState("");
+  const touched = useRef(false);
+  const running = useRef(false);
+  function screen(text: string, command = "") {
+    result("");
+    return c.run(async () => {
+      const p = await c.request<{
+        issue: string;
+        blocked: boolean;
+        entities?: string[];
+        risky?: boolean;
+      }>("packs/check-input", { text });
+      result(
+        [
+          p.issue,
+          p.blocked
+            ? t("Blocked", "रोखले", "रोका गया")
+            : t("No instruction detected", "सूचना आढळली नाही", "निर्देश नहीं मिला"),
+          command,
+          p.entities && "PII · " + p.entities.length,
+          p.risky && t("Sensitive text", "संवेदनशील मजकूर", "संवेदनशील पाठ"),
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      );
+      setSample("");
+    });
+  }
+
   const role = c.auth?.role,
     k = labels(lang);
   async function read() {
-    if (role === "admin") set(await c.request<Snapshot>("packs"));
+    if (role === "admin") {
+      const next = await c.request<Snapshot>("packs");
+      set(next);
+      if (!touched.current) pick(next.version);
+    }
     if (role !== "district") work(await c.request<Task[]>("work"));
     if (role !== "reviewer") hot(await c.request<Hot[]>("hotspots"));
   }
   async function run(fn: () => Promise<void>) {
+    if (running.current) return;
+    running.current = true;
     wait(true);
     fail("");
     try {
@@ -150,6 +292,7 @@ export function useLab(c: Client, lang: Locale) {
     } catch {
       fail(k.error);
     } finally {
+      running.current = false;
       wait(false);
     }
   }
@@ -171,19 +314,30 @@ export function useLab(c: Client, lang: Locale) {
     });
   }
   return {
+    sample,
+    setSample,
+    probe,
+    result,
+    screen,
     policy,
     tasks,
     spots,
     diff,
     target,
     select: (v: string) => {
+      if (busy) return;
+      touched.current = true;
       pick(v);
       show(undefined);
     },
     change,
     error,
     busy,
-    load: () => run(read),
+    load: () =>
+      run(async () => {
+        show(undefined);
+        await read();
+      }),
     act: (path: string, body: object) =>
       run(async () => {
         await c.request(path, body);

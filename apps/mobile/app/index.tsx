@@ -7,6 +7,7 @@ import { StreetLayer } from "../StreetLayer";
 import { AreaChart } from "../Charts";
 import * as Linking from "expo-linking";
 import {
+  draftChecks,
   useProof,
   useCommunity,
   useAdminWorkspace,
@@ -1370,7 +1371,8 @@ function Editor({
             }
           />
           <Text style={s.sub}>
-            {c.isLocal ? t[18] : t[26]} {h.draft.entities?.join(" ")}
+            {c.isLocal ? t[18] : draftChecks(h.draft, lang).join("\n")}{" "}
+            {h.draft.entities?.join(" ")}
           </Text>
           <TextInput
             style={s.input}

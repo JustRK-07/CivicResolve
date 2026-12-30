@@ -4734,3 +4734,119 @@ textarea::placeholder {
 .policyPanel p {
   margin: 0;
 }
+
+.draftChecks {
+  display: grid;
+  gap: 4px;
+  border-inline-start: 3px solid var(--t);
+  padding: 8px 12px;
+  font-size: 13px;
+  line-height: 1.4;
+  background: color-mix(in srgb, var(--t) 7%, var(--paper));
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.draftChecks strong {
+  color: var(--t);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.draftChecks svg {
+  width: 16px;
+  height: 16px;
+}
+.policySnapshotHead,
+.policySnapshotStats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  align-items: center;
+  width: 100%;
+}
+.policySnapshotStats {
+  font-size: 13px;
+  margin-block: 8px;
+}
+.policySnapshots summary {
+  cursor: pointer;
+  margin-block: 8px;
+}
+.policySnapshots details p {
+  margin-block: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.labNav,
+.linkedSummary > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.labNav button,
+.lab .policyPanel button:not(.primary, [aria-pressed="true"]) {
+  border: 1px solid var(--edge);
+  background: var(--soft);
+  border-radius: 10px;
+  font-weight: 600;
+  padding: 8px 12px;
+}
+.labNav button {
+  flex: 1;
+  font-size: 13px;
+}
+.lab .policyPanel button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.lab .policyPanel button:hover:not(:disabled) {
+  border-color: var(--t);
+}
+.lab .policyPanel > small:first-child {
+  color: var(--t);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.policyResults {
+  max-height: min(32vh, 300px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+}
+.policyResults article {
+  padding: 10px 12px;
+  font-size: 13px;
+}
+.policyResults article:first-child {
+  border: 0;
+}
+.policyResults article:nth-child(odd),
+.linkedSummary {
+  background: var(--soft);
+}
+.linkedSummary,
+.policyDiff {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.linkedSummary {
+  padding: 12px;
+  border-radius: 12px;
+  font-size: 13px;
+}
+.linkedSummary strong {
+  color: var(--t);
+}
+.lab details button {
+  margin: 4px 4px 0 0;
+}
+.lab summary {
+  cursor: pointer;
+}
+.lab .policyPanel {
+  scroll-margin-top: 70px;
+}

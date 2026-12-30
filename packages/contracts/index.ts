@@ -24,6 +24,8 @@ export type Draft = {
   consent?: boolean;
   missing?: string[];
   entities?: string[];
+  policy_version?: string;
+  policy_gate?: "RESTRICTED" | "MANUAL" | "MOCK_ONLY" | "ASSIGN";
   risk?: boolean;
   lat?: number | null;
   lon?: number | null;
@@ -61,12 +63,23 @@ export type SlaAlert = {
   acknowledged: boolean;
 };
 export type Ticket = {
+  linked_work?: {
+    name: string;
+    dept: string;
+    owner?: string | null;
+    status: string;
+    depends?: string | null;
+    frozen: boolean;
+    deadline?: string | null;
+  }[];
+  masked_count?: number;
   followup?: string[];
   policy_version?: string;
   evidence_mode?: string;
   level?: number;
   needs_human_intervention?: boolean;
   awaiting_confirmation?: boolean;
+  reminded?: boolean;
   verification?: {
     pending?: boolean;
     verdict: string;
@@ -206,6 +219,10 @@ export type Activity = {
     confidence?: number;
     risky?: boolean;
     suggestion?: VisionSuggestion;
+    task?: string;
+    from?: string;
+    to?: string;
+    state_hash?: string;
   };
 };
 export type Catalog = {
@@ -1320,20 +1337,20 @@ export function useChat(base: string, uuid: () => string, vault?: Vault) {
     });
   }
   async function save(d: Draft) {
-    let saved = false;
+    let saved: Draft | undefined;
     await run(async () => {
       if (isLocal) {
-        localDraft(fields(d));
-        saved = true;
+        saved = fields(d);
+        localDraft(saved);
         return;
       }
-      await request(
+      const response = await request<Chat>(
         "intake/sessions/" + chat + "/draft",
         { ...fields(d), version: current?.version },
         "PUT",
       );
       await refresh();
-      saved = true;
+      saved = fields(response.draft);
     });
     return saved;
   }
